@@ -1,8 +1,3 @@
-use crate::{
-    model::ClusterFlags,
-    utils::{arc_str_option_serde, is_blank_optional_arc_str},
-};
-use std::sync::Arc;
 use strum_macros::{AsRefStr, Display, EnumIter, EnumString};
 
 #[derive(
@@ -23,76 +18,17 @@ use strum_macros::{AsRefStr, Display, EnumIter, EnumString};
 #[serde(rename_all = "snake_case")]
 pub enum InputType {
     #[default]
-    M3u,
     Xtream,
-    M3uBatch,
     XtreamBatch,
-    Stalker,
-    StalkerBatch,
-    Library,
     Emby,
     Jellyfin,
-    Plex,
-    Silo,
-    Staged,
-    /// Provided by a plugin: `type: plugin` plus `plugin: <id>` (plan §18 Q6).
-    ///
-    /// A unit variant on purpose: `Copy`, `Default`, `EnumIter`, `EnumString`,
-    /// `AsRefStr` and `Display` all survive, and the id lives in
-    /// `ConfigInputDto::plugin`. The source editor offers it with a picker over
-    /// the installed plugins that export `input.fetch`.
-    Plugin,
-}
-
-#[derive(Debug, Copy, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default, Display, EnumString)]
-#[strum(serialize_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
-pub enum StagedInputType {
-    #[default]
-    M3u,
-    Xtream,
-}
-
-impl StagedInputType {
-    pub fn is_default(value: &Self) -> bool { matches!(value, Self::M3u) }
-
-    pub const fn input_type(self) -> InputType {
-        match self {
-            Self::M3u => InputType::M3u,
-            Self::Xtream => InputType::Xtream,
-        }
-    }
-}
-
-#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ConfigInputStagedDto {
-    #[serde(
-        default,
-        alias = "provider",
-        skip_serializing_if = "is_blank_optional_arc_str",
-        with = "arc_str_option_serde"
-    )]
-    pub for_input: Option<Arc<str>>,
-    #[serde(default)]
-    pub clusters: ClusterFlags,
 }
 
 impl InputType {
     pub fn is_xtream(&self) -> bool { matches!(self, Self::Xtream | Self::XtreamBatch) }
-    pub fn is_m3u(&self) -> bool { matches!(self, Self::M3u | Self::M3uBatch) }
-    pub fn is_stalker(&self) -> bool { matches!(self, Self::Stalker | Self::StalkerBatch) }
-    pub fn uses_standard_input_url(&self) -> bool {
-        matches!(
-            self,
-            Self::M3u | Self::Xtream | Self::M3uBatch | Self::XtreamBatch | Self::Stalker | Self::StalkerBatch
-        )
-    }
-    pub fn is_library(&self) -> bool { matches!(self, Self::Library) }
-    pub fn is_media_server(&self) -> bool { matches!(self, Self::Emby | Self::Jellyfin | Self::Plex | Self::Silo) }
-    pub fn is_batch(&self) -> bool { matches!(self, Self::M3uBatch | Self::XtreamBatch | Self::StalkerBatch) }
-    pub fn is_staged(&self) -> bool { matches!(self, Self::Staged) }
-    pub fn is_plugin(&self) -> bool { matches!(self, Self::Plugin) }
+    pub fn uses_standard_input_url(&self) -> bool { self.is_xtream() }
+    pub fn is_media_server(&self) -> bool { matches!(self, Self::Emby | Self::Jellyfin) }
+    pub fn is_batch(&self) -> bool { matches!(self, Self::XtreamBatch) }
 
     /// Single source of truth for the categorical behavior of an input type.
     ///
@@ -104,41 +40,13 @@ impl InputType {
     #[must_use]
     pub const fn capabilities(self) -> InputCapabilities {
         match self {
-            Self::M3u | Self::M3uBatch => InputCapabilities {
-                persistence: InputPersistence::M3u,
-                requires_provider_connection_for_probe: true,
-                served_on_custom_provider_endpoint: true,
-            },
             Self::Xtream | Self::XtreamBatch => InputCapabilities {
                 persistence: InputPersistence::Xtream,
                 requires_provider_connection_for_probe: true,
                 served_on_custom_provider_endpoint: true,
             },
-            Self::Stalker | Self::StalkerBatch => InputCapabilities {
-                persistence: InputPersistence::Stalker,
-                requires_provider_connection_for_probe: true,
-                served_on_custom_provider_endpoint: true,
-            },
-            Self::Library => InputCapabilities {
-                persistence: InputPersistence::Library,
-                requires_provider_connection_for_probe: false,
-                served_on_custom_provider_endpoint: false,
-            },
-            Self::Emby | Self::Jellyfin | Self::Plex | Self::Silo => InputCapabilities {
+            Self::Emby | Self::Jellyfin => InputCapabilities {
                 persistence: InputPersistence::MediaServer,
-                requires_provider_connection_for_probe: false,
-                served_on_custom_provider_endpoint: false,
-            },
-            Self::Staged => InputCapabilities {
-                persistence: InputPersistence::M3u,
-                requires_provider_connection_for_probe: false,
-                served_on_custom_provider_endpoint: false,
-            },
-            // Plugin items enter the M3U path (grouping, caching, `on-playlist-loaded`). The plugin, not
-            // a provider account, supplies the playlist and the stream URLs, so the host holds no
-            // provider connection for probing and the custom-provider endpoint has nothing to serve.
-            Self::Plugin => InputCapabilities {
-                persistence: InputPersistence::M3u,
                 requires_provider_connection_for_probe: false,
                 served_on_custom_provider_endpoint: false,
             },
@@ -157,11 +65,8 @@ impl InputType {
 /// persist/load routing can match on this instead of re-listing variants.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum InputPersistence {
-    M3u,
     Xtream,
-    Library,
     MediaServer,
-    Stalker,
 }
 
 /// Categorical capabilities of an [`InputType`], declared once in
@@ -222,23 +127,18 @@ mod tests {
     #[test]
     fn rejects_unsupported_source_types_in_yaml_and_json() {
         for kind in ["m3u", "m3u_batch", "library", "stalker", "stalker_batch", "staged", "plex", "silo", "plugin"] {
-            assert!(serde_saphyr::from_str::<crate::model::ConfigInputDto>(&format!("name: account\ntype: {kind}")).is_err(), "YAML accepted {kind}");
-            assert!(serde_json::from_value::<crate::model::ConfigInputDto>(serde_json::json!({"name":"account", "type":kind})).is_err(), "JSON accepted {kind}");
+            assert!(
+                serde_saphyr::from_str::<crate::model::ConfigInputDto>(&format!("name: account\ntype: {kind}"))
+                    .is_err(),
+                "YAML accepted {kind}"
+            );
+            assert!(
+                serde_json::from_value::<crate::model::ConfigInputDto>(
+                    serde_json::json!({"name":"account", "type":kind})
+                )
+                .is_err(),
+                "JSON accepted {kind}"
+            );
         }
-    }
-
-    #[test]
-    fn input_type_silo_roundtrips_json_and_yaml() {
-        assert_eq!(serde_json::to_string(&InputType::Silo).unwrap(), "\"silo\"");
-        assert_eq!(serde_json::from_str::<InputType>("\"silo\"").unwrap(), InputType::Silo);
-
-        assert_eq!(serde_saphyr::to_string(&InputType::Silo).unwrap().trim(), "silo");
-        assert_eq!(serde_saphyr::from_str::<InputType>("silo").unwrap(), InputType::Silo);
-
-        assert!(InputType::Silo.is_media_server());
-        assert_eq!(InputType::Silo.persistence(), InputPersistence::MediaServer);
-        let caps = InputType::Silo.capabilities();
-        assert!(!caps.requires_provider_connection_for_probe);
-        assert!(!caps.served_on_custom_provider_endpoint);
     }
 }

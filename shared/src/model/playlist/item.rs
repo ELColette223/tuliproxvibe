@@ -3,13 +3,10 @@ use super::{
 };
 use crate::{
     model::{
-        stalker::StalkerStreamKind, stalker_item::StalkerPlaylistItem, CommonPlaylistItem, EpisodeStreamProperties,
-        SeriesStreamProperties, StreamProperties, UUIDType, VideoStreamProperties, VirtualId, XtreamInfoDocument,
+        CommonPlaylistItem, EpisodeStreamProperties, SeriesStreamProperties, StreamProperties, UUIDType,
+        VideoStreamProperties, VirtualId, XtreamInfoDocument,
     },
-    utils::{
-        extract_extension_from_url, generate_provider_playlist_uuid, generate_runtime_playlist_uuid, get_provider_id,
-        Internable,
-    },
+    utils::{extract_extension_from_url, generate_runtime_playlist_uuid, get_provider_id, Internable},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -334,79 +331,6 @@ impl From<&M3uPlaylistItem> for PlaylistItem {
     }
 }
 
-impl PlaylistItem {
-    /// Canonical `StalkerPlaylistItem` → `PlaylistItem` conversion.
-    ///
-    /// This is the single conversion used by both the download path
-    /// (processor) and the disk-load path so the generated identity is stable
-    /// across processing modes: the UUID is always seeded with the owning
-    /// input name and the `input_name` header field is always populated.
-    /// The group falls back to a cluster default only when the portal did
-    /// not supply a category name.
-    pub fn from_stalker(item: &StalkerPlaylistItem, input_name: &str) -> Self {
-        let item_type = match item.stream_kind {
-            StalkerStreamKind::Live | StalkerStreamKind::Archive => PlaylistItemType::Live,
-            StalkerStreamKind::Movie => PlaylistItemType::Video,
-            StalkerStreamKind::Episode => {
-                if item.is_series_root() {
-                    PlaylistItemType::SeriesInfo
-                } else {
-                    PlaylistItemType::Series
-                }
-            }
-        };
-        let xtream_cluster = match item.stream_kind {
-            StalkerStreamKind::Live | StalkerStreamKind::Archive => XtreamCluster::Live,
-            StalkerStreamKind::Movie => XtreamCluster::Video,
-            StalkerStreamKind::Episode => XtreamCluster::Series,
-        };
-        let stream_id_str: Arc<str> = Internable::intern(item.stream_id.to_string());
-        let logo: Arc<str> = item.logo_url.clone().unwrap_or_else(|| Internable::intern(String::new()));
-        // Keep unresolved commands private; playback resolves them from the persisted Stalker metadata.
-        let url = Arc::clone(&item.stream_url);
-        let group: Arc<str> = if item.category_name.is_empty() {
-            let fallback = match item.stream_kind {
-                StalkerStreamKind::Live | StalkerStreamKind::Archive => "Live",
-                StalkerStreamKind::Movie => "Movies",
-                StalkerStreamKind::Episode => "Series",
-            };
-            Internable::intern(fallback.to_string())
-        } else {
-            Arc::clone(&item.category_name)
-        };
-        let header = PlaylistItemHeader {
-            uuid: generate_provider_playlist_uuid(input_name, &stream_id_str, item_type),
-            virtual_id: VirtualId::new(item.stream_id),
-            id: Arc::clone(&stream_id_str),
-            name: Arc::clone(&item.name),
-            title: Arc::clone(&item.name),
-            logo: Arc::clone(&logo),
-            logo_small: Internable::intern(String::new()),
-            group,
-            parent_code: Internable::intern(String::new()),
-            audio_track: Internable::intern(String::new()),
-            time_shift: Internable::intern(String::new()),
-            rec: Internable::intern(String::new()),
-            url,
-            epg_channel_id: item.epg_channel_id.clone(),
-            item_type,
-            xtream_cluster,
-            additional_properties: None,
-            input_name: Internable::intern(input_name.to_string()),
-            chno: item.number,
-            category_id: item.category_id,
-            source_ordinal: 0,
-            input_stream_id: stream_id_str,
-            upstream_user_agent: None,
-            input_url: "".intern(),
-            failover_group: None,
-            failover_group_uuid: None,
-        };
-
-        PlaylistItem { header }
-    }
-}
-
 impl PlaylistEntry for PlaylistItem {
     #[inline]
     fn get_virtual_id(&self) -> VirtualId { self.header.virtual_id }
@@ -444,9 +368,6 @@ impl PlaylistEntry for PlaylistItem {
 
     fn get_resolved_info_document(&self, options: &XtreamMappingOptions) -> Option<XtreamInfoDocument> {
         if self.has_details() {
-            let sampled_extension = self
-                .get_provider_id()
-                .and_then(|provider_id| options.sampled_container_extension(&self.header.input_name, provider_id));
             self.header.additional_properties.as_ref().map(|p| {
                 p.to_info_document(
                     options,
@@ -454,7 +375,6 @@ impl PlaylistEntry for PlaylistItem {
                     self.get_virtual_id(),
                     self.get_category_id().unwrap_or(0),
                     &self.header.url,
-                    sampled_extension,
                     options.default_container_extension(&self.header.input_name),
                 )
             })

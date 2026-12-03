@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn prepare_rejects_blank_media_server_credentials_and_selectors() {
+fn prepare_rejects_blank_media_server_credentials() {
     let mut emby = ConfigInputDto {
         name: "emby_media_server".intern(),
         input_type: InputType::Emby,
@@ -15,19 +15,6 @@ fn prepare_rejects_blank_media_server_credentials_and_selectors() {
     };
     let err = prepare_dto(&mut emby).expect_err("blank token/api_key should be rejected");
     assert!(err.to_string().contains("requires media_server token/api_key"));
-
-    let mut plex = ConfigInputDto {
-        name: "plex_media_server".intern(),
-        input_type: InputType::Plex,
-        media_server: Some(MediaServerInputConfigDto {
-            account_token: Some("   ".to_string()),
-            server_id: Some("   ".to_string()),
-            ..media_server_config_with_library()
-        }),
-        ..ConfigInputDto::default()
-    };
-    let err = prepare_dto(&mut plex).expect_err("blank plex token should be rejected");
-    assert!(err.to_string().contains("requires media_server.account_token"));
 }
 
 #[test]
@@ -54,7 +41,6 @@ fn media_server_defaults_are_conservative() {
     assert_eq!(media_server.catalog.page_size, 100);
     assert_eq!(media_server.catalog.request_delay_ms, 250);
     assert!(media_server.catalog.include_media_sources);
-    assert!(!media_server.allow_relay);
 }
 
 #[test]
@@ -97,6 +83,7 @@ fn media_server_enrichment_block_is_not_part_of_schema() {
 #[test]
 fn removed_media_server_options_are_rejected() {
     for (json, field) in [
+        (r#"{"libraries":["Movies"],"account_token":"obsolete"}"#, "account_token"),
         (r#"{"libraries":["Movies"],"playback":{"allow_transcode":true}}"#, "playback"),
         (r#"{"libraries":["Movies"],"image_policy":"disabled"}"#, "image_policy"),
         (r#"{"libraries":["Movies"],"catalog":{"refresh_mode":"scheduled"}}"#, "refresh_mode"),
@@ -148,14 +135,14 @@ fn prepare_rejects_media_server_without_media_server_block() {
 #[test]
 fn prepare_allows_disabled_media_server_input_with_incomplete_config() {
     let mut dto = ConfigInputDto {
-        name: "disabled_plex".intern(),
-        input_type: InputType::Plex,
+        name: "disabled_jellyfin".intern(),
+        input_type: InputType::Jellyfin,
         enabled: false,
         ..ConfigInputDto::default()
     };
 
     prepare_dto(&mut dto).expect("disabled media_server input should not require active playback/catalog config");
-    assert_eq!(dto.input_type, InputType::Plex);
+    assert_eq!(dto.input_type, InputType::Jellyfin);
     assert!(!dto.enabled);
 }
 
@@ -211,101 +198,6 @@ fn prepare_rejects_media_server_provider_scheme_url() {
 
     let err = prepare_dto(&mut dto).expect_err("media_server input must not use provider URLs");
     assert!(err.to_string().contains("does not support batch:// or provider://"));
-}
-
-#[test]
-fn prepare_rejects_plex_without_token_or_server_selector() {
-    let mut without_token = ConfigInputDto {
-        name: "plex_media_server".intern(),
-        input_type: InputType::Plex,
-        media_server: Some(MediaServerInputConfigDto {
-            server_id: Some("server".to_string()),
-            ..media_server_config_with_library()
-        }),
-        ..ConfigInputDto::default()
-    };
-    let err = prepare_dto(&mut without_token).expect_err("plex token should be mandatory");
-    assert!(err.to_string().contains("requires media_server.account_token"));
-
-    let mut without_selector = ConfigInputDto {
-        name: "plex_media_server".intern(),
-        input_type: InputType::Plex,
-        media_server: Some(MediaServerInputConfigDto {
-            account_token: Some("token".to_string()),
-            ..media_server_config_with_library()
-        }),
-        ..ConfigInputDto::default()
-    };
-    let err = prepare_dto(&mut without_selector).expect_err("plex server selector should be mandatory");
-    assert!(err.to_string().contains("requires a server selector"));
-}
-
-#[test]
-fn prepare_accepts_plex_without_input_url_when_discovery_is_configured() {
-    let mut dto = ConfigInputDto {
-        name: "plex_media_server".intern(),
-        input_type: InputType::Plex,
-        media_server: Some(MediaServerInputConfigDto {
-            account_token: Some("token".to_string()),
-            server_id: Some("server".to_string()),
-            ..media_server_config_with_library()
-        }),
-        ..ConfigInputDto::default()
-    };
-
-    prepare_dto(&mut dto).expect("plex discovery config should not require input.url");
-    assert_eq!(dto.input_type, InputType::Plex);
-}
-
-#[test]
-fn prepare_accepts_plex_media_server_with_direct_url_without_selector() {
-    let mut dto = ConfigInputDto {
-        name: "plex_media_server".intern(),
-        input_type: InputType::Plex,
-        url: "https://plex.example.invalid".to_string(),
-        media_server: Some(MediaServerInputConfigDto {
-            token: Some("token".to_string()),
-            ..media_server_config_with_library()
-        }),
-        ..ConfigInputDto::default()
-    };
-
-    prepare_dto(&mut dto).expect("direct Plex URL should not require MyPlex server selector");
-    assert_eq!(dto.input_type, InputType::Plex);
-}
-
-#[test]
-fn prepare_rejects_plex_direct_url_without_server_token() {
-    let mut dto = ConfigInputDto {
-        name: "plex_media_server".intern(),
-        input_type: InputType::Plex,
-        url: "https://plex.example.invalid".to_string(),
-        media_server: Some(MediaServerInputConfigDto {
-            account_token: Some("account-token".to_string()),
-            ..media_server_config_with_library()
-        }),
-        ..ConfigInputDto::default()
-    };
-
-    let err = prepare_dto(&mut dto).expect_err("direct Plex URL requires the PMS server token");
-    assert!(err.to_string().contains("requires media_server.token"));
-}
-
-#[test]
-fn prepare_rejects_plex_discovery_without_account_token() {
-    let mut dto = ConfigInputDto {
-        name: "plex_media_server".intern(),
-        input_type: InputType::Plex,
-        media_server: Some(MediaServerInputConfigDto {
-            token: Some("server-token".to_string()),
-            server_id: Some("server".to_string()),
-            ..media_server_config_with_library()
-        }),
-        ..ConfigInputDto::default()
-    };
-
-    let err = prepare_dto(&mut dto).expect_err("Plex discovery requires the MyPlex account token");
-    assert!(err.to_string().contains("requires media_server.account_token"));
 }
 
 #[test]

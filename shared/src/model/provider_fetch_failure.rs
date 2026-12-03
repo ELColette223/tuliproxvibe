@@ -3,10 +3,8 @@ use std::sync::Arc;
 
 /// What kind of failure a provider fetch hit.
 ///
-/// Mirrors `tuliprox_iptv::error::ProviderErrorKind`, which cannot live here:
-/// it classifies a `StalkerError` that `shared` does not know about. The
-/// conversion sits beside that enum so adding a variant there is a compile
-/// error rather than a silent fallthrough.
+/// Mirrors the IPTV provider error classification used by backend fetches.
+/// The conversion is exhaustive so new failure kinds cannot silently fall through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ProviderFailureKind {
     /// May not repeat. The only kind worth retrying verbatim.

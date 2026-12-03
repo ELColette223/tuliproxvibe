@@ -23,9 +23,9 @@ pub enum EventKind {
     PlaylistUpdate,
     PlaylistUpdateProgress,
     SystemInfoUpdate,
+    /// Reserved for compatibility with existing event masks. No longer emitted.
     LibraryScanProgress,
-    /// A scan that ended in an error. Separate from the progress kind so a
-    /// subscriber can take scan failures without the tick firehose.
+    /// Reserved for compatibility with existing event masks. No longer emitted.
     LibraryScanFailed,
     RecordingChanged,
     RecordingRulesChanged,

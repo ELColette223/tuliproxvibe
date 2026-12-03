@@ -212,9 +212,8 @@ pub fn create_alias_uuid(base_uuid: &UUIDType, mapping_id: &str) -> UUIDType {
 
 // === FNV-1a 32-bit hash for stable numeric IDs. ===
 //
-// Used when an upstream id is missing (e.g. M3U episodes, Stalker synthetic
-// storage ids). Deterministic across runs; collisions are extremely rare but
-// callers should still de-duplicate within a snapshot batch.
+// Used for stable numeric IDs when a source does not supply one. Deterministic
+// across runs; callers should still de-duplicate within a snapshot batch.
 
 pub fn fnv1a_32(key: &str) -> u32 {
     let hash = key.bytes().fold(2_166_136_261_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(16_777_619));

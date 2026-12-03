@@ -2,12 +2,9 @@
 pub enum ScheduleTaskType {
     #[default]
     PlaylistUpdate,
-    LibraryScan,
     GeoIpUpdate,
     ImdbRatingsUpdate,
     /// A plugin's `tasks:` entry, named by the schedule's `plugin` + `task`
-    /// (plan §7 *Scheduled plugin tasks*). A unit variant, like `InputType::Plugin`
-    /// (§18 Q6), so the enum stays `Copy`.
     PluginTask,
 }
 
@@ -16,7 +13,6 @@ const fn default_schedule_task_type() -> ScheduleTaskType { ScheduleTaskType::Pl
 fn parse_schedule_task_type(value: &str) -> Option<ScheduleTaskType> {
     match value.trim().to_ascii_lowercase().as_str() {
         "playlistupdate" | "playlist_update" | "playlist-update" | "update" => Some(ScheduleTaskType::PlaylistUpdate),
-        "libraryscan" | "library_scan" | "library-scan" | "scan" => Some(ScheduleTaskType::LibraryScan),
         "geoipupdate" | "geo_ip_update" | "geoip_update" | "geoip-update" | "geoip" => {
             Some(ScheduleTaskType::GeoIpUpdate)
         }
@@ -52,7 +48,7 @@ where
                 Ok(task_type)
             } else {
                 Err(serde::de::Error::custom(format!(
-                    "invalid schedule type '{raw}', expected one of: PlaylistUpdate, LibraryScan, GeoIpUpdate, ImdbRatingsUpdate, PluginTask"
+                    "invalid schedule type '{raw}', expected one of: PlaylistUpdate, GeoIpUpdate, ImdbRatingsUpdate, PluginTask"
                 )))
             }
         }
@@ -105,9 +101,9 @@ mod tests {
 
     #[test]
     fn accepts_legacy_task_type_aliases() {
-        let legacy: ScheduleConfigDto = serde_saphyr::from_str("schedule: \"0 0 * * * * *\"\ntask_type: scan")
+        let legacy: ScheduleConfigDto = serde_saphyr::from_str("schedule: \"0 0 * * * * *\"\ntask_type: update")
             .expect("legacy task_type alias should parse");
-        assert_eq!(legacy.task_type, ScheduleTaskType::LibraryScan);
+        assert_eq!(legacy.task_type, ScheduleTaskType::PlaylistUpdate);
     }
 
     #[test]

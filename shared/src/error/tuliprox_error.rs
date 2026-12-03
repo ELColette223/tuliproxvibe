@@ -115,7 +115,6 @@ error_kinds! {
     RepositoryEpg => "repository EPG error",
     RepositoryXtream => "repository XTream error",
     RepositoryM3u => "repository M3U error",
-    RepositoryStalker => "repository Stalker error",
     RepositoryLibrary => "repository Library error",
     RepositoryStorage => "repository Storage error",
     RepositoryNetwork => "repository Network error",
@@ -148,7 +147,6 @@ impl ErrorKind {
             Self::RepositoryEpg
                 | Self::RepositoryXtream
                 | Self::RepositoryM3u
-                | Self::RepositoryStalker
                 | Self::RepositoryLibrary
                 | Self::RepositoryStorage
                 | Self::RepositoryNetwork
@@ -249,7 +247,6 @@ mod tests {
             ErrorKind::RepositoryEpg,
             ErrorKind::RepositoryXtream,
             ErrorKind::RepositoryM3u,
-            ErrorKind::RepositoryStalker,
             ErrorKind::RepositoryLibrary,
             ErrorKind::RepositoryStorage,
             ErrorKind::RepositoryNetwork,

@@ -1,5 +1,8 @@
 use super::*;
-use crate::model::{ClusterFlags, ConfigInputUpdateQualityDto, Prepare, StalkerAuthMode, StalkerDeviceProfileDto};
+use crate::{
+    error::TuliproxError,
+    model::{ConfigInputUpdateQualityDto, Prepare},
+};
 use std::{collections::HashSet, net::IpAddr};
 
 fn create_test_dto() -> ConfigInputDto { ConfigInputDto { name: "test_input".intern(), ..ConfigInputDto::default() } }
@@ -9,5 +12,4 @@ fn prepare_dto(dto: &mut ConfigInputDto) -> Result<u16, TuliproxError> { dto.pre
 mod aliases;
 mod input;
 mod provider;
-mod staged_media_server;
-mod stalker;
+mod validation;

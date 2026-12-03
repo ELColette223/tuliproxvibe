@@ -30,23 +30,6 @@ fn is_series_info_matches_only_series_info_types() {
 }
 
 #[test]
-fn from_stalker_uuid_is_seeded_with_input_name_not_category() {
-    let mut item = StalkerPlaylistItem {
-        stream_id: 42,
-        category_name: Internable::intern("News".to_string()),
-        ..StalkerPlaylistItem::default()
-    };
-    let converted_a = PlaylistItem::from_stalker(&item, "input_a");
-    // A category rename must not change the identity of the channel.
-    item.category_name = Internable::intern("World News".to_string());
-    let converted_b = PlaylistItem::from_stalker(&item, "input_a");
-    assert_eq!(converted_a.header.uuid, converted_b.header.uuid);
-    // A different input owning the same stream id must produce a distinct identity.
-    let converted_c = PlaylistItem::from_stalker(&item, "input_b");
-    assert_ne!(converted_a.header.uuid, converted_c.header.uuid);
-}
-
-#[test]
 fn xtream_playlist_item_conversion_falls_back_to_numeric_id_in_url() {
     let mut item = PlaylistItem {
         header: PlaylistItemHeader {
@@ -242,8 +225,8 @@ fn media_server_item_with_numeric_url_keeps_stable_id_after_xtream_round_trip() 
     let mut item = PlaylistItem {
         header: PlaylistItemHeader {
             id: "media-server:server:lib:movie:14692".intern(),
-            url: "media-server://plex/server/14692?part_key=%2Fparts%2F1".intern(),
-            input_name: "plex".intern(),
+            url: "media-server://jellyfin/server/14692?media_source_id=one".intern(),
+            input_name: "jellyfin".intern(),
             item_type: PlaylistItemType::Video,
             xtream_cluster: XtreamCluster::Video,
             ..PlaylistItemHeader::default()

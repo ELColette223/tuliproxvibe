@@ -1,9 +1,8 @@
 use super::*;
 use crate::{
     model::{
-        stalker::StalkerStreamKind, stalker_item::StalkerPlaylistItem, CatchupAttribute, CatchupProperties,
-        HeaderField, LiveStreamProperties, PlaylistItemType, StreamProperties, VirtualId, XtreamCluster,
-        XtreamMappingFlags,
+        CatchupAttribute, CatchupProperties, HeaderField, LiveStreamProperties, PlaylistItemType, StreamProperties,
+        VirtualId, XtreamCluster, XtreamMappingFlags,
     },
     utils::{concat_path, seal_web_ui_resource_url, Internable},
 };
@@ -21,13 +20,11 @@ fn sample_options() -> XtreamMappingOptions {
         flags: XtreamMappingFlags::RewriteResourceUrl.into(),
         encrypt_secret: [3u8; 16],
         resource_host_policies: Arc::default(),
-        sampled_container_extensions: Arc::default(),
         default_container_extensions: Arc::default(),
         replace_rating: false,
     }
 }
 
-mod groups;
 mod identity;
 mod m3u;
 mod xtream;

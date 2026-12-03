@@ -2,12 +2,10 @@ use crate::model::{InputRefreshPolicy, InputType};
 use serde::{Deserialize, Serialize};
 
 /// One request-local acquisition before the common target pipeline.
-/// Provider actions keep the existing policy domain; Rescan is local discovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "policy", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InputUpdateAction {
     Provider(InputRefreshPolicy),
-    Rescan,
 }
 
 /// Stable input identity and its manual action. Target selection stays on the update request.
@@ -22,8 +20,6 @@ pub struct InputUpdateRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputUpdateCapabilities {
     Manual { policies: &'static [InputRefreshPolicy] },
-    Rescan,
-    BulkOnly,
     Disabled,
 }
 
@@ -34,20 +30,12 @@ impl InputUpdateCapabilities {
             return Self::Disabled;
         }
         match input_type {
-            InputType::Xtream
-            | InputType::Stalker
-            | InputType::M3u
-            | InputType::XtreamBatch
-            | InputType::StalkerBatch
-            | InputType::M3uBatch
-            | InputType::Plugin => Self::Manual {
+            InputType::Xtream | InputType::XtreamBatch => Self::Manual {
                 policies: &[InputRefreshPolicy::NORMAL, InputRefreshPolicy::REFRESH, InputRefreshPolicy::FORCE],
             },
-            InputType::Plex | InputType::Jellyfin | InputType::Emby | InputType::Silo => {
+            InputType::Jellyfin | InputType::Emby => {
                 Self::Manual { policies: &[InputRefreshPolicy::NORMAL, InputRefreshPolicy::REFRESH] }
             }
-            InputType::Library => Self::Rescan,
-            InputType::Staged => Self::BulkOnly,
         }
     }
 
@@ -55,7 +43,7 @@ impl InputUpdateCapabilities {
     pub const fn policies(self) -> &'static [InputRefreshPolicy] {
         match self {
             Self::Manual { policies } => policies,
-            Self::Rescan | Self::BulkOnly | Self::Disabled => &[],
+            Self::Disabled => &[],
         }
     }
 
@@ -66,12 +54,11 @@ impl InputUpdateCapabilities {
     pub fn supports_action(self, action: InputUpdateAction) -> bool {
         match action {
             InputUpdateAction::Provider(policy) => self.supports(policy),
-            InputUpdateAction::Rescan => self == Self::Rescan,
         }
     }
 
     #[must_use]
-    pub const fn rebuilds_targets(self) -> bool { matches!(self, Self::Manual { .. } | Self::Rescan) }
+    pub const fn rebuilds_targets(self) -> bool { matches!(self, Self::Manual { .. }) }
 }
 
 #[cfg(test)]
@@ -80,26 +67,12 @@ mod tests {
 
     #[test]
     fn playlist_update_request_capabilities_cover_all_types_and_never_invent_force() {
-        let cases = [
-            (InputType::Xtream, 3),
-            (InputType::Stalker, 3),
-            (InputType::M3u, 3),
-            (InputType::Plex, 2),
-            (InputType::Library, 0),
-            (InputType::Jellyfin, 2),
-            (InputType::Emby, 2),
-            (InputType::Silo, 2),
-            (InputType::M3uBatch, 3),
-            (InputType::XtreamBatch, 3),
-            (InputType::StalkerBatch, 3),
-            (InputType::Staged, 0),
-            (InputType::Plugin, 3),
-        ];
+        let cases =
+            [(InputType::Xtream, 3), (InputType::Jellyfin, 2), (InputType::Emby, 2), (InputType::XtreamBatch, 3)];
         for (input_type, count) in cases {
             let capabilities = InputUpdateCapabilities::for_input_type(input_type, true);
             assert_eq!(capabilities.policies().len(), count, "{input_type}");
             assert_eq!(capabilities.supports(InputRefreshPolicy::FORCE), count == 3);
-            assert_eq!(capabilities.supports_action(InputUpdateAction::Rescan), input_type == InputType::Library);
             assert_eq!(InputUpdateCapabilities::for_input_type(input_type, false), InputUpdateCapabilities::Disabled);
         }
     }

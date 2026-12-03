@@ -88,9 +88,6 @@ impl ConfigDto {
         if let Some(messaging) = &mut self.messaging {
             messaging.prepare(include_computed)?;
         }
-        if let Some(library) = &mut self.library {
-            library.playlist.prepare();
-        }
         if let Some(failover_groups) = &mut self.failover_groups {
             failover_groups.prepare()?;
         }
@@ -206,8 +203,6 @@ impl ConfigDto {
     }
 
     pub fn is_imdb_enabled(&self) -> bool { self.metadata_update.as_ref().is_some_and(|m| m.imdb.enabled) }
-
-    pub fn is_library_enabled(&self) -> bool { self.library.as_ref().is_some_and(|l| l.enabled) }
 
     pub fn is_stream_history_enabled(&self) -> bool {
         self.reverse_proxy.as_ref().and_then(|r| r.stream_history.as_ref()).is_some_and(|sh| sh.stream_history_enabled)

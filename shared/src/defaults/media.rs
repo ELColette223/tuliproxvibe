@@ -1,18 +1,6 @@
-//! Library defaults: extensions, categories, thumbnails, processing-order
-//! predicate, video-DTO empty predicate, config-target-options predicate.
+//! Shared video and target defaults.
 
-use crate::model::{LibraryMetadataFormat, ProcessingOrder};
-
-pub const DEFAULT_SUPPORTED_LIBRARY_EXTENSIONS: &[&str] = &["mp4", "mkv", "avi", "mov", "ts", "m4v", "webm"];
-
-pub fn default_supported_library_extensions() -> Vec<String> {
-    DEFAULT_SUPPORTED_LIBRARY_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect()
-}
-
-pub fn is_default_supported_library_extensions(v: &[String]) -> bool {
-    v.len() == DEFAULT_SUPPORTED_LIBRARY_EXTENSIONS.len()
-        && v.iter().zip(DEFAULT_SUPPORTED_LIBRARY_EXTENSIONS).all(|(a, b)| a == b)
-}
+use crate::model::ProcessingOrder;
 
 pub const DEFAULT_VIDEO_EXTENSIONS: &[&str] = &["mkv", "avi", "mp4", "mpeg", "divx", "mov"];
 
@@ -23,10 +11,6 @@ pub fn default_supported_video_extensions() -> Vec<String> {
 pub fn is_default_supported_video_extensions(v: &[String]) -> bool {
     v.len() == DEFAULT_VIDEO_EXTENSIONS.len() && v.iter().zip(DEFAULT_VIDEO_EXTENSIONS).all(|(a, b)| a == b)
 }
-
-pub fn default_storage_formats() -> Vec<LibraryMetadataFormat> { vec![] }
-pub fn default_movie_category() -> String { String::from("Local Movies") }
-pub fn default_series_category() -> String { String::from("Local TV Shows") }
 
 pub fn default_thumbnail_width() -> u32 { 320 }
 pub fn default_thumbnail_height() -> u32 { 180 }

@@ -12,8 +12,6 @@ use std::{
     sync::Arc,
 };
 
-const MAX_STAGE_CHAIN_DEPTH: usize = 2;
-
 #[derive(Clone, Copy)]
 struct CredentialOwner<'a> {
     kind: &'static str,
@@ -164,73 +162,19 @@ impl SourcesConfigDto {
             }
         }
 
-        self.validate_staged_providers()?;
-
         for source in &mut self.sources {
             source_index = source.prepare(source_index, include_computed)?;
 
             // Validate referenced inputs
             for name in &source.inputs {
-                let Some(input) = self.inputs.iter().find(|i| &i.name == name) else {
+                if !self.inputs.iter().any(|i| &i.name == name) {
                     return Err(TuliproxError::ConfigSource(format!("Source references unknown input: '{name}'")));
-                };
-                if input.input_type.is_staged() {
-                    return Err(TuliproxError::ConfigSource(format!(
-                        "Source references staged input '{name}' directly; connect staged inputs to an m3u or xtream provider input instead"
-                    )));
                 }
             }
 
             for target in &mut source.targets {
                 target.prepare(target_index, prepared_templates, hdhr_config)?;
                 target_index += 1;
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_staged_providers(&self) -> Result<(), TuliproxError> {
-        if !self.inputs.iter().any(|input| input.input_type.is_staged()) {
-            return Ok(());
-        }
-
-        let by_name: std::collections::HashMap<&str, &ConfigInputDto> =
-            self.inputs.iter().map(|input| (input.name.as_ref(), input)).collect();
-        let mut staged_by_provider = std::collections::HashMap::<&str, &str>::new();
-
-        for input in &self.inputs {
-            if !input.input_type.is_staged() {
-                continue;
-            }
-            let Some(staged) = input.staged.as_ref() else {
-                continue; // already enforced in ConfigInputDto::prepare
-            };
-            let Some(provider_name) = staged.for_input.as_deref() else {
-                continue;
-            };
-            if let Some(existing_staged) = staged_by_provider.insert(provider_name, input.name.as_ref()) {
-                return Err(TuliproxError::ConfigSource(format!(
-                    "provider input '{provider_name}' is referenced by multiple staged inputs: '{existing_staged}' and '{}'",
-                    input.name
-                )));
-            }
-            let Some(provider) = by_name.get(provider_name) else {
-                return Err(TuliproxError::ConfigSource(format!(
-                    "staged input '{}' references unknown provider input '{provider_name}'",
-                    input.name
-                )));
-            };
-            if provider.input_type.is_staged() {
-                return Err(TuliproxError::ConfigSource(format!(
-                    "staged input '{}' cannot use another staged input '{provider_name}' as provider (max chain depth is {MAX_STAGE_CHAIN_DEPTH})",
-                    input.name
-                )));
-            }
-            if !(provider.input_type.is_m3u() || provider.input_type.is_xtream()) {
-                return Err(TuliproxError::ConfigSource(format!(
-                    "staged input '{}' provider '{provider_name}' must be an m3u or xtream input (found: {})",
-                    input.name, provider.input_type
-                )));
             }
         }
         Ok(())
@@ -268,22 +212,9 @@ impl SourcesConfigDto {
 mod tests {
     use super::*;
     use crate::{
-        model::{
-            ConfigInputStagedDto, ConfigRenameDto, ConfigTargetDto, InputType, ItemField, M3uTargetOutputDto,
-            TargetOutputDto,
-        },
+        model::{ConfigRenameDto, ConfigTargetDto, InputType, ItemField, M3uTargetOutputDto, TargetOutputDto},
         utils::Internable,
     };
-
-    fn staged_overlay(provider: &str) -> ConfigInputDto {
-        ConfigInputDto {
-            name: "staged".intern(),
-            input_type: InputType::Staged,
-            url: "http://staged.example/playlist.m3u".to_string(),
-            staged: Some(ConfigInputStagedDto { for_input: Some(provider.intern()), ..Default::default() }),
-            ..Default::default()
-        }
-    }
 
     #[test]
     fn legacy_source_yaml_without_update_quality_round_trips_with_disabled_defaults() {
@@ -314,18 +245,13 @@ sources: []
     fn plugin_config_round_trips_through_source_yaml_with_its_types() {
         let yaml = r#"
 inputs:
-  - name: youtube-live
-    type: plugin
-    plugin: youtube-input
-    url: https://www.youtube.com/@tagesschau
-    plugin_config:
-      mode: live_only
-      max_uploads: 5
-      notify: true
-      groups:
-        - News
+  - name: provider
+    type: xtream
+    url: https://provider.example
+    username: user
+    password: pass
 sources:
-  - inputs: [youtube-live]
+  - inputs: [provider]
     targets:
       - name: t
         output:
@@ -334,23 +260,22 @@ sources:
             plugin_config:
               delimiter: ";"
               header: false
+              limit: 5
+              groups: [News]
 "#;
 
         let parsed: SourcesConfigDto = serde_saphyr::from_str(yaml).expect("plugin config should parse");
-        let input = &parsed.inputs[0];
-        assert_eq!(input.plugin.as_deref(), Some("youtube-input"));
-        assert_eq!(input.plugin_config["max_uploads"], serde_json::json!(5), "an integer stays an integer");
-        assert_eq!(input.plugin_config["notify"], serde_json::json!(true));
-        assert_eq!(input.plugin_config["groups"], serde_json::json!(["News"]));
         let TargetOutputDto::Plugin(output) = &parsed.sources[0].targets[0].output[0] else {
             panic!("a plugin output");
         };
         assert_eq!(output.plugin_config["header"], serde_json::json!(false));
+        assert_eq!(output.plugin_config["limit"], serde_json::json!(5));
+        assert_eq!(output.plugin_config["groups"], serde_json::json!(["News"]));
 
         let serialized = serde_saphyr::to_string(&parsed).expect("plugin config should serialize");
         let reparsed: SourcesConfigDto = serde_saphyr::from_str(&serialized).expect("and parse again");
         assert_eq!(reparsed, parsed);
-        assert!(serialized.contains("max_uploads: 5"), "the value keeps its type: {serialized}");
+        assert!(serialized.contains("limit: 5"), "the value keeps its type: {serialized}");
     }
 
     #[test]
@@ -358,7 +283,7 @@ sources:
         let yaml = r"
 inputs:
   - name: guarded-provider
-    type: stalker
+    type: xtream
     url: https://provider.example
     username: user
     password: password
@@ -479,8 +404,10 @@ sources: []
             templates: Some(templates.clone()),
             inputs: vec![ConfigInputDto {
                 name: "input_1".intern(),
-                input_type: InputType::M3u,
-                url: "http://example.com/playlist.m3u".to_string(),
+                input_type: InputType::Xtream,
+                url: "https://provider.example".to_string(),
+                username: Some("user".to_string()),
+                password: Some("pass".to_string()),
                 ..Default::default()
             }],
             sources: vec![ConfigSourceDto {
@@ -514,118 +441,5 @@ sources: []
             sources.sources[0].targets[0].rename.as_ref().expect("rename should exist after prepare")[0].pattern,
             original_rename_pattern
         );
-    }
-
-    #[test]
-    fn prepare_rejects_multiple_staged_inputs_for_one_provider() {
-        let mut sources = SourcesConfigDto {
-            inputs: vec![
-                ConfigInputDto {
-                    name: "provider".intern(),
-                    input_type: InputType::M3u,
-                    url: "http://example.com/playlist.m3u".to_string(),
-                    ..Default::default()
-                },
-                ConfigInputDto {
-                    name: "staged_live".intern(),
-                    input_type: InputType::Staged,
-                    url: "http://staged.example/live.m3u".to_string(),
-                    staged: Some(ConfigInputStagedDto { for_input: Some("provider".intern()), ..Default::default() }),
-                    ..Default::default()
-                },
-                ConfigInputDto {
-                    name: "staged_vod".intern(),
-                    input_type: InputType::Staged,
-                    url: "http://staged.example/vod.m3u".to_string(),
-                    staged: Some(ConfigInputStagedDto { for_input: Some("provider".intern()), ..Default::default() }),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-
-        let err =
-            sources.prepare(false, None, None).expect_err("one provider must not accept multiple staged overlays");
-        assert!(err.to_string().contains("referenced by multiple staged inputs"), "Error: {err}");
-    }
-
-    #[test]
-    fn prepare_rejects_staged_unknown_provider() {
-        let mut sources = SourcesConfigDto { inputs: vec![staged_overlay("missing_provider")], ..Default::default() };
-
-        let err = sources.prepare(false, None, None).expect_err("unknown staged provider must be rejected");
-        assert!(err.to_string().contains("references unknown provider input 'missing_provider'"), "Error: {err}");
-    }
-
-    #[test]
-    fn prepare_rejects_staged_provider_that_is_staged() {
-        let mut sources = SourcesConfigDto {
-            inputs: vec![
-                ConfigInputDto {
-                    name: "root".intern(),
-                    input_type: InputType::M3u,
-                    url: "http://root.example/playlist.m3u".to_string(),
-                    ..Default::default()
-                },
-                ConfigInputDto {
-                    name: "provider".intern(),
-                    input_type: InputType::Staged,
-                    url: "http://provider.example/playlist.m3u".to_string(),
-                    staged: Some(ConfigInputStagedDto { for_input: Some("root".intern()), ..Default::default() }),
-                    ..Default::default()
-                },
-                staged_overlay("provider"),
-            ],
-            ..Default::default()
-        };
-
-        let err = sources.prepare(false, None, None).expect_err("staged provider must not be staged");
-        assert!(err.to_string().contains("cannot use another staged input 'provider' as provider"), "Error: {err}");
-    }
-
-    #[test]
-    fn prepare_rejects_staged_provider_that_is_not_m3u_or_xtream() {
-        let mut sources = SourcesConfigDto {
-            inputs: vec![
-                ConfigInputDto {
-                    name: "provider".intern(),
-                    input_type: InputType::Library,
-                    url: "/media".to_string(),
-                    ..Default::default()
-                },
-                staged_overlay("provider"),
-            ],
-            ..Default::default()
-        };
-
-        let err = sources.prepare(false, None, None).expect_err("non-provider input must be rejected");
-        assert!(err.to_string().contains("provider 'provider' must be an m3u or xtream input"), "Error: {err}");
-    }
-
-    #[test]
-    fn prepare_rejects_staged_input_referenced_by_source() {
-        let mut sources = SourcesConfigDto {
-            inputs: vec![
-                ConfigInputDto {
-                    name: "provider".intern(),
-                    input_type: InputType::M3u,
-                    url: "http://example.com/playlist.m3u".to_string(),
-                    ..Default::default()
-                },
-                staged_overlay("provider"),
-            ],
-            sources: vec![ConfigSourceDto {
-                inputs: vec!["staged".intern()],
-                targets: vec![ConfigTargetDto {
-                    filter: r#"name ~ ".*""#.into(),
-                    output: vec![TargetOutputDto::M3u(M3uTargetOutputDto::default())],
-                    ..Default::default()
-                }],
-            }],
-            ..Default::default()
-        };
-
-        let err = sources.prepare(false, None, None).expect_err("sources must not reference staged inputs directly");
-        assert!(err.to_string().contains("Source references staged input 'staged'"), "Error: {err}");
     }
 }

@@ -1,14 +1,9 @@
 use super::PanelApiConfigDto;
 use crate::{
     defaults::{default_as_true, is_true, is_zero_i16, is_zero_u16},
-    error::TuliproxError,
-    model::{config::media_server_catalog::MediaServerInputConfigDto, EpgConfigDto, StalkerInputConfigDto},
-    utils::{
-        arc_str_option_serde, arc_str_serde, deserialize_timestamp, is_blank_optional_arc_str,
-        is_blank_optional_string, Internable,
-    },
+    model::{config::media_server_catalog::MediaServerInputConfigDto, EpgConfigDto},
+    utils::{arc_str_serde, deserialize_timestamp, is_blank_optional_string, Internable},
 };
-use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
 #[macro_export]
@@ -113,10 +108,6 @@ pub struct ConfigInputDto {
     pub max_connections: u16,
     #[serde(default, skip_serializing_if = "InputFetchMethod::is_default")]
     pub method: InputFetchMethod,
-    #[serde(default, skip_serializing_if = "StagedInputType::is_default")]
-    pub staged_type: StagedInputType,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub staged: Option<ConfigInputStagedDto>,
     #[serde(default, deserialize_with = "deserialize_timestamp", skip_serializing_if = "Option::is_none")]
     pub exp_date: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,28 +118,9 @@ pub struct ConfigInputDto {
     /// produced by mappings, when neither the input nor an alias URL uses `provider://`.
     #[serde(default, skip_serializing_if = "is_blank_optional_string")]
     pub playback_provider: Option<String>,
-    /// Stalker/Ministra portal configuration. Required when `input_type`
-    /// is `Stalker` or `StalkerBatch`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stalker: Option<StalkerInputConfigDto>,
-    /// Id of the plugin that provides this input. Set if and only if
-    /// `input_type` is `Plugin` (checked in `prepare`). For a plugin input
-    /// `url`, `username` and `password` are optional and are handed to the
-    /// plugin as they are.
-    #[serde(default, skip_serializing_if = "is_blank_optional_arc_str", with = "arc_str_option_serde")]
-    pub plugin: Option<Arc<str>>,
-    /// The plugin's settings for this input only, as the plugin's
-    /// `ui.input_form` schemas describe them. Handed to the plugin as
-    /// `input-request.options` (see [`plugin_options`](crate::model::plugin_options)).
-    /// Set if and only if `input_type` is `Plugin`.
-    #[serde(default, skip_serializing_if = "is_empty_map")]
-    pub plugin_config: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub managed_channels: Vec<crate::model::PluginRef>,
 }
-
-/// `true` when `map` has no entries; a `skip_serializing_if` helper.
-fn is_empty_map(map: &Map<String, Value>) -> bool { map.is_empty() }
 
 impl Default for ConfigInputDto {
     fn default() -> Self {
@@ -173,15 +145,10 @@ impl Default for ConfigInputDto {
             priority: 0,
             max_connections: 0,
             method: InputFetchMethod::default(),
-            staged_type: StagedInputType::default(),
-            staged: None,
             exp_date: None,
             panel_api: None,
             provider: None,
             playback_provider: None,
-            stalker: None,
-            plugin: None,
-            plugin_config: Map::new(),
             managed_channels: Vec::new(),
         }
     }
@@ -189,30 +156,11 @@ impl Default for ConfigInputDto {
 
 impl ConfigInputDto {
     pub fn new_with_type(input_type: InputType) -> Self {
-        let stalker = input_type.is_stalker().then(StalkerInputConfigDto::default);
         Self {
             input_type,
             media_server: input_type.is_media_server().then(MediaServerInputConfigDto::default),
-            stalker,
             ..Self::default()
         }
-    }
-
-    /// Validate and normalize the `stalker` sub-struct.
-    ///
-    /// Stalker/Ministra portals require *some* identity anchor — a MAC address
-    /// or account credentials. The derived fields (`device_id`, `signature`,
-    /// `device_id2`) are filled by the network layer at runtime; we only
-    /// verify the user-supplied inputs here.
-    pub fn prepare_stalker_input(&mut self) -> Result<(), TuliproxError> {
-        prepare_stalker_config(
-            &self.name,
-            &self.input_type,
-            &mut self.stalker,
-            false,
-            self.username.as_deref(),
-            self.password.as_deref(),
-        )
     }
 }
 
@@ -224,20 +172,11 @@ mod kind;
 mod options;
 mod prepare;
 mod provider;
-mod stalker;
 pub use aliases::ConfigInputAliasDto;
-pub use kind::{
-    ConfigInputStagedDto, InputCapabilities, InputFetchMethod, InputPersistence, InputType, StagedInputType,
-};
-pub use options::{
-    default_flussonic_hls_catchup_max_duration_secs, ConfigInputOptionsDto, ContainerExtensionSamplingDto,
-    FlussonicHlsCatchup, DEFAULT_CONTAINER_EXTENSION_SAMPLING_MAX_CALLS,
-    DEFAULT_CONTAINER_EXTENSION_SAMPLING_MIN_INTERVAL_SECS, DEFAULT_CONTAINER_EXTENSION_SAMPLING_STOP_AFTER_REFUSALS,
-    MAX_CONTAINER_EXTENSION_SAMPLING_CALLS,
-};
+pub use kind::{InputCapabilities, InputFetchMethod, InputPersistence, InputType};
+pub use options::{default_flussonic_hls_catchup_max_duration_secs, ConfigInputOptionsDto, FlussonicHlsCatchup};
 pub use provider::{
     default_provider_dns_refresh_secs, is_default_dns_prefer, is_default_on_connect_error, is_default_on_resolve_error,
     is_default_provider_dns_refresh_secs, is_default_provider_url_selection_policy, ConfigProviderDto, DnsPrefer,
     DnsScheme, OnConnectErrorPolicy, OnResolveErrorPolicy, ProviderDnsDto, ProviderUrlSelectionPolicy,
 };
-use stalker::prepare_stalker_config;
