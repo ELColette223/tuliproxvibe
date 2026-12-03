@@ -52,7 +52,7 @@ Tuliprox is built for more than playlist conversion. It is designed to become th
 ## 🚀 At a Glance
 
 | Area           | What Tuliprox gives you                                                                                      |
-|:---------------|:-------------------------------------------------------------------------------------------------------------|
+| :------------- | :----------------------------------------------------------------------------------------------------------- |
 | **Web UI**     | Setup wizard, editors for every setting, dashboard, playlist explorer, live logs, stream and QoS views       |
 | **Inputs**     | Xtream, Xtream Batch, Jellyfin and Emby                                                                      |
 | **Outputs**    | M3U/M3U8, Xtream Codes API, HDHomeRun, STRM                                                                  |
@@ -60,7 +60,7 @@ Tuliprox is built for more than playlist conversion. It is designed to become th
 | **Streaming**  | Reverse proxy, redirects, shared MPEG-TS/HLS, HLS cache/prefetch, catchup proxying, live failover groups     |
 | **Users**      | Multi-user gateway, plans, connection limits, priorities, output clusters, category access, network policies |
 | **Player API** | User `/api/v1/me` routes, dedicated switches, source switching, split, progress, events, DVR, rules          |
-| **Plugins**    | Sandboxed WebAssembly plugins, marketplace, SDK, custom outputs, pipeline hooks, UI panels, MCP tools |
+| **Plugins**    | Sandboxed WebAssembly plugins, marketplace, SDK, custom outputs, pipeline hooks, UI panels, MCP tools        |
 | **AI**         | Optional MCP server for AI assistants, read-only by default, with the REST API's permissions                 |
 | **Operations** | REST API, scheduler, health/readiness probes, notifications, QoS, stream history, DVR, watchdog              |
 | **Storage**    | Embedded B+Tree engine, WAL protection, mmap scans, compression, compaction — no external DB required        |
@@ -187,7 +187,7 @@ down.
 ### 6. One Catalog, Four Built-in Output Formats
 
 | Format               | Best for                                                                               |
-|----------------------|----------------------------------------------------------------------------------------|
+| -------------------- | -------------------------------------------------------------------------------------- |
 | **M3U/M3U8**         | IPTV players such as VLC, TiviMate, iMPlayer, and similar clients                      |
 | **Xtream Codes API** | Clients expecting Live, VOD, Series, Catchup, EPG, categories, and account information |
 | **HDHomeRun**        | Plex, Jellyfin, Emby, and compatible tuner-based integrations with SSDP discovery      |

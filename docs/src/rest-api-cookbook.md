@@ -523,7 +523,7 @@ curl -s -X POST -G "$BASE_URL/api/v1/failover/apply" "${AUTH[@]}" --data-urlenco
 ```
 
 | Method   | Path                                  | Parameters                                          | Purpose                                                                                                                                                                                                                                               |
-|:---------|:--------------------------------------|:----------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :------- | :------------------------------------ | :-------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`    | `/api/v1/failover/targets`            | ---------------------------------------------       | Used files, load error, targets with `etag`, `applied_etag`, `file`, `group_count`, `problem_count`, validation findings; sections of targets without failover groups or of unknown targets are listed with `state: "disabled"` or `state: "orphan"`. |
 | `GET`    | `/api/v1/failover/groups`             | `target`                                            | Effective groups (`key`, origin, policy, metadata, members) of the saved state, diagnostics, `etag`, `applied_etag` and `display_stale`.                                                                                                              |
 | `GET`    | `/api/v1/failover/overrides`          | `target`                                            | The stored section with `etag` and `file`; an empty section without `etag` when none exists.                                                                                                                                                          |
@@ -538,7 +538,7 @@ curl -s -X POST -G "$BASE_URL/api/v1/failover/apply" "${AUTH[@]}" --data-urlenco
 Status codes:
 
 | Status | Meaning                                                                                                                                                                                                                                                                                                                                              |
-|:-------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :----- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `404`  | Target unknown or failover groups not enabled for it; `health`: group not found; `reassign`: `to` is no target with failover groups enabled.                                                                                                                                                                                                         |
 | `409`  | `PUT`, `DELETE`, `reassign`: the section changed since `expected_etag` (also by a hand edit on disk). `reassign` also answers `409` when the target `to` already has a section. The body is `{"current_etag": "..."}`. `groups`, `preview`, `candidates`: no channel catalog yet, run a playlist update first. `apply`: an update is already queued. |
 | `422`  | `PUT`: the section is invalid. The body lists the findings, for example `[{"error": "invalid_manual_id", "detail": "Zdf"}]`.                                                                                                                                                                                                                         |
@@ -646,7 +646,7 @@ Example response:
 Status codes:
 
 | Status | Meaning                                                                                                                                         |
-|:-------|:------------------------------------------------------------------------------------------------------------------------------------------------|
+| :----- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `200`  | Success.                                                                                                                                        |
 | `401`  | Missing or invalid Bearer token.                                                                                                                |
 | `403`  | Player API disabled for user (`api_enabled: false` or global `player_api_enabled: false`; returns `principal does not have the required role`). |
@@ -683,9 +683,9 @@ Example response:
 
 Status codes:
 
-| Status   | Meaning                                                                                   |
-|:---------|:------------------------------------------------------------------------------------------|
-| `200`    | Success. Only streams belonging to the caller are returned (never other users' streams).  |
+| Status | Meaning                                                                                  |
+| :----- | :--------------------------------------------------------------------------------------- |
+| `200`  | Success. Only streams belonging to the caller are returned (never other users' streams). |
 
 #### Stop an own stream (`DELETE /api/v1/me/streams/{uid}`)
 
@@ -698,10 +698,10 @@ curl -s -X DELETE "$BASE_URL/api/v1/me/streams/104" \
 
 Status codes:
 
-| Status   | Meaning                                                                   |
-|:---------|:--------------------------------------------------------------------------|
-| `204`    | Stream terminated successfully.                                           |
-| `404`    | Stream `uid` does not exist or belongs to another user (foreign stream).  |
+| Status | Meaning                                                                  |
+| :----- | :----------------------------------------------------------------------- |
+| `204`  | Stream terminated successfully.                                          |
+| `404`  | Stream `uid` does not exist or belongs to another user (foreign stream). |
 
 #### Query failover sources for a channel (`GET /api/v1/me/channels/{vid}/failover-members`)
 
@@ -762,11 +762,11 @@ Each member includes an optional `health` object reflecting in-memory telemetry 
 
 Status codes:
 
-| Status   | Meaning                                                                                           |
-|:---------|:--------------------------------------------------------------------------------------------------|
-| `200`    | Success. Returns redacted member DTO without input names, provider IDs, or internal stream IDs.   |
-| `403`    | `feature_disabled` (`player_features.source_switch: false`).                                      |
-| `404`    | Channel is not a failover group or is hidden/excluded by user's content filter.                   |
+| Status | Meaning                                                                                         |
+| :----- | :---------------------------------------------------------------------------------------------- |
+| `200`  | Success. Returns redacted member DTO without input names, provider IDs, or internal stream IDs. |
+| `403`  | `feature_disabled` (`player_features.source_switch: false`).                                    |
+| `404`  | Channel is not a failover group or is hidden/excluded by user's content filter.                 |
 
 #### Query failover sources for an active stream (`GET /api/v1/me/streams/{uid}/failover-members`)
 
@@ -779,12 +779,12 @@ curl -s -X GET "$BASE_URL/api/v1/me/streams/104/failover-members" \
 
 Status codes:
 
-| Status   | Meaning                                                                      |
-|:---------|:-----------------------------------------------------------------------------|
-| `200`    | Success.                                                                     |
-| `400`    | `not a failover group stream` (channel is not a failover group).             |
-| `403`    | `feature_disabled` (`player_features.source_switch: false`).                 |
-| `404`    | `stream not found` (stream `uid` does not exist or belongs to another user). |
+| Status | Meaning                                                                      |
+| :----- | :--------------------------------------------------------------------------- |
+| `200`  | Success.                                                                     |
+| `400`  | `not a failover group stream` (channel is not a failover group).             |
+| `403`  | `feature_disabled` (`player_features.source_switch: false`).                 |
+| `404`  | `stream not found` (stream `uid` does not exist or belongs to another user). |
 
 #### Switch failover stream source (`POST /api/v1/me/streams/{uid}/failover-switch`)
 
@@ -799,16 +799,16 @@ curl -s -X POST "$BASE_URL/api/v1/me/streams/104/failover-switch" \
 
 Status codes:
 
-| Status   | Meaning                                                                                                 |
-|:---------|:--------------------------------------------------------------------------------------------------------|
-| `200`    | Switch completed and new member binding published.                                                      |
-| `400`    | `member not in group` (target member VID is not in this group).                                         |
-| `403`    | `feature_disabled` (`player_features.source_switch: false`).                                            |
-| `404`    | Stream not found or foreign.                                                                            |
-| `409`    | `switch_in_progress` (another switch is already executing on this stream).                              |
-| `409`    | `shared_stream_switch_refused` (the stream is shared with other viewers and cannot switch exclusively). |
-| `429`    | `switch_cooldown` with `Retry-After: <seconds>` header (switch attempted within 2-second cooldown).     |
-| `502`    | Driver failure or timeout.                                                                              |
+| Status | Meaning                                                                                                 |
+| :----- | :------------------------------------------------------------------------------------------------------ |
+| `200`  | Switch completed and new member binding published.                                                      |
+| `400`  | `member not in group` (target member VID is not in this group).                                         |
+| `403`  | `feature_disabled` (`player_features.source_switch: false`).                                            |
+| `404`  | Stream not found or foreign.                                                                            |
+| `409`  | `switch_in_progress` (another switch is already executing on this stream).                              |
+| `409`  | `shared_stream_switch_refused` (the stream is shared with other viewers and cannot switch exclusively). |
+| `429`  | `switch_cooldown` with `Retry-After: <seconds>` header (switch attempted within 2-second cooldown).     |
+| `502`  | Driver failure or timeout.                                                                              |
 
 #### List joinable shared streams (`GET /api/v1/me/streams/joinable`)
 
@@ -836,10 +836,10 @@ Example response:
 
 Status codes:
 
-| Status   | Meaning                                                                                                           |
-|:---------|:------------------------------------------------------------------------------------------------------------------|
-| `200`    | Success. Returns running shared streams passing the user's content filter. Redacts usernames and viewer counts.   |
-| `403`    | `feature_disabled` (`player_features.joinable_streams: false`).                                                   |
+| Status | Meaning                                                                                                         |
+| :----- | :-------------------------------------------------------------------------------------------------------------- |
+| `200`  | Success. Returns running shared streams passing the user's content filter. Redacts usernames and viewer counts. |
+| `403`  | `feature_disabled` (`player_features.joinable_streams: false`).                                                 |
 
 #### Search channels (`GET /api/v1/me/channels`)
 
@@ -879,16 +879,16 @@ via `Access-Control-Expose-Headers`.
 
 Possible values for `X-Tuliprox-Fallback`:
 
-| Value                              | Meaning                                                                   |
-|:-----------------------------------|:--------------------------------------------------------------------------|
-| `channel_unavailable`              | Upstream provider channel failed to start or returned an error.           |
-| `user_connections_exhausted`       | Client reached their `max_connections` concurrent limit.                  |
-| `provider_connections_exhausted`   | All upstream provider connections are in use.                             |
-| `low_priority_preempted`           | Stream was preempted by a higher-priority stream or recording.            |
-| `user_account_expired`             | Account expiry date has passed.                                           |
-| `provisioning`                     | Provider account is currently undergoing provisioning.                    |
-| `hls_session_or_lease_expired`     | HLS lease or session expired or was explicitly terminated.                |
-| `maintenance`                      | Origin input is currently in maintenance mode.                            |
+| Value                            | Meaning                                                         |
+| :------------------------------- | :-------------------------------------------------------------- |
+| `channel_unavailable`            | Upstream provider channel failed to start or returned an error. |
+| `user_connections_exhausted`     | Client reached their `max_connections` concurrent limit.        |
+| `provider_connections_exhausted` | All upstream provider connections are in use.                   |
+| `low_priority_preempted`         | Stream was preempted by a higher-priority stream or recording.  |
+| `user_account_expired`           | Account expiry date has passed.                                 |
+| `provisioning`                   | Provider account is currently undergoing provisioning.          |
+| `hls_session_or_lease_expired`   | HLS lease or session expired or was explicitly terminated.      |
+| `maintenance`                    | Origin input is currently in maintenance mode.                  |
 
 #### MPEG-TS vs HLS behavior
 
@@ -1075,7 +1075,7 @@ several of these routes as tools for AI assistants; see the [MCP operator refere
 ### System and diagnostics
 
 | Method | Path                                          | Purpose                                                                                                                     |
-|--------|-----------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| ------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/healthcheck`                                | Liveness probe — 200 while the process is running. Used by Docker via the `--healthcheck` CLI flag.                         |
 | `GET`  | `/ready`                                      | Readiness probe — 200 when at least one input group has spare connection capacity; 503 when every input group is exhausted. |
 | `GET`  | `/api/v1/status`                              | Server status, version, active users, provider connections, cache state                                                     |
@@ -1091,7 +1091,7 @@ several of these routes as tools for AI assistants; see the [MCP operator refere
 ### Maintenance mode
 
 | Method   | Path                          | Purpose                                                                                                 |
-|----------|-------------------------------|---------------------------------------------------------------------------------------------------------|
+| -------- | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `GET`    | `/api/v1/maintenance`         | Inputs in maintenance and all known input names (`maintenance.read`)                                    |
 | `PUT`    | `/api/v1/maintenance/{input}` | Put an input (or `*` for all) into maintenance, optional `{"reason": "..."}` body (`maintenance.write`) |
 | `DELETE` | `/api/v1/maintenance/{input}` | Take an input (or `*` for all) out of maintenance (`maintenance.write`)                                 |
@@ -1109,23 +1109,23 @@ materialization routes act on the shared *file* and are administrator-only;
 the id for them appears solely in the administrator block of a snapshot, so
 a regular user's DTO can never be used to reach one.
 
-| Method   | Path                                                   | Purpose                                                                           |
-|----------|--------------------------------------------------------|-----------------------------------------------------------------------------------|
-| `POST`   | `/api/v1/recording/requests`                           | Request a recording from server-owned source ids                                  |
-| `PATCH`  | `/api/v1/recording/requests/{id}`                      | Edit an upcoming recording                                                        |
-| `POST`   | `/api/v1/recording/requests/{id}/cancel`               | Cancel the caller's recording                                                     |
-| `DELETE` | `/api/v1/recording/requests/{id}`                      | Remove the caller's library entry                                                 |
-| `POST`   | `/api/v1/recording/materializations/{id}/pause`        | Pause a transfer (admin; never Live)                                              |
-| `POST`   | `/api/v1/recording/materializations/{id}/resume`       | Resume a paused transfer (admin; never Live)                                      |
-| `POST`   | `/api/v1/recording/materializations/{id}/retry`        | Retry a failed transfer (admin; never Live)                                       |
-| `DELETE` | `/api/v1/recording/materializations/{id}`              | Delete the physical recording (admin; refused while referenced)                   |
-| `POST`   | `/api/v1/recording/conflicts/preview`                  | Advisory conflict preview (severity, optional provider scope, overlap segments)   |
-| `GET`    | `/api/v1/recording/availability`                       | Whether recording is available to the caller                                      |
-| `GET`    | `/api/v1/recording/health`                             | Supervisor and recovery health (admin)                                            |
-| `GET`    | `/api/v1/recording/rules`                              | List visible recurring recording rules                                            |
-| `POST`   | `/api/v1/recording/rules`                              | Create a weekly recurring recording rule                                          |
-| `PATCH`  | `/api/v1/recording/rules/{id}`                         | Edit a recurring recording rule                                                   |
-| `DELETE` | `/api/v1/recording/rules/{id}?future=retain\           | cancel`                                                                           |
+| Method   | Path                                                 | Purpose                                                                         |
+| -------- | ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `POST`   | `/api/v1/recording/requests`                         | Request a recording from server-owned source ids                                |
+| `PATCH`  | `/api/v1/recording/requests/{id}`                    | Edit an upcoming recording                                                      |
+| `POST`   | `/api/v1/recording/requests/{id}/cancel`             | Cancel the caller's recording                                                   |
+| `DELETE` | `/api/v1/recording/requests/{id}`                    | Remove the caller's library entry                                               |
+| `POST`   | `/api/v1/recording/materializations/{id}/pause`      | Pause a transfer (admin; never Live)                                            |
+| `POST`   | `/api/v1/recording/materializations/{id}/resume`     | Resume a paused transfer (admin; never Live)                                    |
+| `POST`   | `/api/v1/recording/materializations/{id}/retry`      | Retry a failed transfer (admin; never Live)                                     |
+| `DELETE` | `/api/v1/recording/materializations/{id}`            | Delete the physical recording (admin; refused while referenced)                 |
+| `POST`   | `/api/v1/recording/conflicts/preview`                | Advisory conflict preview (severity, optional provider scope, overlap segments) |
+| `GET`    | `/api/v1/recording/availability`                     | Whether recording is available to the caller                                    |
+| `GET`    | `/api/v1/recording/health`                           | Supervisor and recovery health (admin)                                          |
+| `GET`    | `/api/v1/recording/rules`                            | List visible recurring recording rules                                          |
+| `POST`   | `/api/v1/recording/rules`                            | Create a weekly recurring recording rule                                        |
+| `PATCH`  | `/api/v1/recording/rules/{id}`                       | Edit a recurring recording rule                                                 |
+| `DELETE` | `/api/v1/recording/rules/{id}?future=retain\|cancel` | Delete a recurring recording rule with a future-policy choice                   |
 
 Every route is gated by `recording.enabled`. With recording switched off they
 answer `501 Not Implemented` with the code `recording_disabled`, which
@@ -1185,8 +1185,8 @@ form's scheduled interval, never as a hard block.
 ### Playlist and web-player helpers
 
 | Method | Path                                                      | Purpose                                                                                             |
-|--------|-----------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
-| `POST` | `/api/v1/playlist/live`                                   | Query live playlist content for the Web UI                                |
+| ------ | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `POST` | `/api/v1/playlist/live`                                   | Query live playlist content for the Web UI                                                          |
 | `POST` | `/api/v1/playlist/vod`                                    | Query VOD playlist content                                                                          |
 | `POST` | `/api/v1/playlist/series`                                 | Query series playlist content                                                                       |
 | `POST` | `/api/v1/playlist/resolve_url`                            | Resolve provider-backed stream URLs                                                                 |
@@ -1211,7 +1211,7 @@ libraries route makes two sequential calls, each with a 15-second bound (total u
 answers `504`. The routes never return tokens, passwords or URLs.
 
 | Method | Path                                     | Purpose                                                                                                                                        |
-|--------|------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| ------ | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/api/v1/media-server/{input}/libraries` | Visible libraries as `[{id, name, kind, selected}]`, `selected` marking the libraries the input imports (`playlist.read`)                      |
 | `GET`  | `/api/v1/media-server/{input}/status`    | Discovered server as `{kind, server_id, name, version, reachable}` (`playlist.read`)                                                           |
 | `POST` | `/api/v1/media-server/{input}/refresh`   | Queue a playlist update for that input; body `{"action": "normal"}` or `{"action": "refresh"}`; answers `202` with a run id (`playlist.write`) |
@@ -1219,7 +1219,7 @@ answers `504`. The routes never return tokens, passwords or URLs.
 ### Failover groups
 
 | Method   | Path                                  | Purpose                                                            |
-|----------|---------------------------------------|--------------------------------------------------------------------|
+| -------- | ------------------------------------- | ------------------------------------------------------------------ |
 | `GET`    | `/api/v1/failover/targets`            | Failover files, load error and per-target status (`playlist.read`) |
 | `GET`    | `/api/v1/failover/groups`             | Effective groups and diagnostics of a target (`playlist.read`)     |
 | `GET`    | `/api/v1/failover/overrides`          | Stored section of a target (`playlist.read`)                       |
@@ -1234,7 +1234,7 @@ answers `504`. The routes never return tokens, passwords or URLs.
 ### Configuration
 
 | Method | Path                                     | Purpose                                  |
-|--------|------------------------------------------|------------------------------------------|
+| ------ | ---------------------------------------- | ---------------------------------------- |
 | `GET`  | `/api/v1/config`                         | Read effective configuration             |
 | `GET`  | `/api/v1/config/batchContent/{input_id}` | Inspect batch input content              |
 | `POST` | `/api/v1/config/xtream/login-info`       | Test or inspect Xtream login information |
@@ -1254,7 +1254,7 @@ The examples request JSON with `Accept: application/json`. Responses also suppor
 and `PUT` accepts CBOR with `Content-Type: application/cbor`.
 
 | Method   | Path                                 | Purpose                                                  |
-|----------|--------------------------------------|----------------------------------------------------------|
+| -------- | ------------------------------------ | -------------------------------------------------------- |
 | `GET`    | `/api/v1/me/settings`                | Read the caller's preferences and per-table version tags |
 | `GET`    | `/api/v1/me/settings/tables/{table}` | Read one table layout and its `ETag` header              |
 | `PUT`    | `/api/v1/me/settings/tables/{table}` | Replace one table layout; requires `If-Match`            |
@@ -1361,7 +1361,7 @@ Settings validation and storage errors return a JSON object such as `{"error":"s
 when requesting JSON. Authentication errors return a plain-text error message.
 
 | Status        | Error code                                                                                                                           | Meaning                                                                 |
-|---------------|--------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------|
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
 | `400`         | `settings_precondition_invalid`                                                                                                      | `If-Match` is malformed or supplied more than once                      |
 | `400`         | `settings_payload_invalid`                                                                                                           | Invalid layout payload, unknown fields, or duplicate ordered column IDs |
 | `400`         | `settings_id_invalid`                                                                                                                | Invalid table or column ID                                              |
@@ -1381,7 +1381,7 @@ For storage locations and backup guidance, see [Personal table layouts](features
 ### API proxy users
 
 | Method   | Path                               | Purpose                      |
-|----------|------------------------------------|------------------------------|
+| -------- | ---------------------------------- | ---------------------------- |
 | `POST`   | `/api/v1/user/{target}`            | Create a target user         |
 | `PUT`    | `/api/v1/user/{target}`            | Update or move a target user |
 | `DELETE` | `/api/v1/user/{target}/{username}` | Delete a target user         |
@@ -1392,7 +1392,7 @@ recurring recording rule they own.
 ### Player API (/api/v1/me)
 
 | Method   | Path                                         | Purpose                                                          |
-|----------|----------------------------------------------|------------------------------------------------------------------|
+| -------- | -------------------------------------------- | ---------------------------------------------------------------- |
 | `GET`    | `/api/v1/me/capabilities`                    | Effective features, permissions, connection limits, and quotas   |
 | `GET`    | `/api/v1/me/streams`                         | Active playback streams owned by the caller                      |
 | `DELETE` | `/api/v1/me/streams/{uid}`                   | Terminate caller's own stream and release connection slot        |
@@ -1406,7 +1406,7 @@ recurring recording rule they own.
 ### RBAC management
 
 | Method   | Path                            | Purpose                    |
-|----------|---------------------------------|----------------------------|
+| -------- | ------------------------------- | -------------------------- |
 | `GET`    | `/api/v1/rbac/users`            | List Web UI users          |
 | `POST`   | `/api/v1/rbac/users`            | Create a Web UI user       |
 | `PUT`    | `/api/v1/rbac/users/{username}` | Update a Web UI user       |

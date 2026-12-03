@@ -81,7 +81,9 @@ curl -s "$S/xmltv.php?$U"
 ### 3.1 Regroup sport channels (`after-filter`, scope)
 
 Expect in the M3U `group-title` lines: `⚽ Football` (Sky Sports Premier League, TNT Sports 1, LaLiga TV HD, Planet Football),
-`🏀 Basketball` (ESPN NBA, NBA TV), `🏈 American Football` (NFL Network), `🎾 Tennis` (Eurosport Tennis and Eurosport Tennis HD). `Arena Highlights` stays in `UK Sports` (no sport keyword, no fixture), `BBC One` and `CNN International`
+`🏀 Basketball` (ESPN NBA, NBA TV), `🏈 American Football` (NFL Network), `🎾 Tennis` (Eurosport Tennis and
+Eurosport Tennis HD). `Arena Highlights` stays in `UK Sports` (no sport keyword, no fixture), `BBC One` and
+`CNN International`
 stay in `News`, `Movie Max` in `Movies`, and the groups `Sports`, `Sport HD` and `Provider Sports` are gone.
 
 - `TNT Sports 1` has no sport in its name: it is regrouped because it broadcasts a cached fixture (EPG id `tnt.sports.1.uk`).

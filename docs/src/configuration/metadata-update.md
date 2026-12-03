@@ -31,14 +31,14 @@ metadata_update:
 
 ### Global Options (Flat Keys)
 
-| Parameter                      | Type     | Default      | Technical Impact & Background                                                                                                                                                          |
-|:-------------------------------|:---------|:-------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cache_path`                   | String   | `"metadata"` | Directory where TMDB cache files and metadata are stored. Relative paths are resolved against `storage_dir`. Used by all metadata resolution paths (Xtream VOD/Series). |
-| `retry_delay`                  | Duration | `"2s"`       | General minimum wait time when the worker encounters temporary runtime errors (e.g. socket timeout). Prevents very fast retry loops in case of transient network issues.               |
-| `worker_idle_timeout`          | Duration | `"1m"`       | Time of inactivity (empty queue) after which the background worker kills itself to free RAM/CPU resources.                                                                             |
-| `max_queue_size`               | Int      | `100000`     | RAM Safety Limit: Maximum number of metadata tasks kept in memory per input simultaneously. New tasks are rejected once this limit is reached.                                         |
-| `no_change_cache_ttl_secs`     | Int      | `3600`       | How long (seconds) a "No Change" status is cached to avoid unnecessary DB checks across subsequent playlist updates. Identical reason sets are skipped while valid.                    |
-| `probe_fairness_resolve_burst` | Int      | `200`        | After 200 consecutive Resolve tasks (API), 1 Probe task (FFprobe) is forcibly prioritized so probes don't starve in large libraries.                                                   |
+| Parameter                      | Type     | Default      | Technical Impact & Background                                                                                                                                            |
+| :----------------------------- | :------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cache_path`                   | String   | `"metadata"` | Directory where TMDB cache files and metadata are stored. Relative paths are resolved against `storage_dir`. Used by all metadata resolution paths (Xtream VOD/Series).  |
+| `retry_delay`                  | Duration | `"2s"`       | General minimum wait time when the worker encounters temporary runtime errors (e.g. socket timeout). Prevents very fast retry loops in case of transient network issues. |
+| `worker_idle_timeout`          | Duration | `"1m"`       | Time of inactivity (empty queue) after which the background worker kills itself to free RAM/CPU resources.                                                               |
+| `max_queue_size`               | Int      | `100000`     | RAM Safety Limit: Maximum number of metadata tasks kept in memory per input simultaneously. New tasks are rejected once this limit is reached.                           |
+| `no_change_cache_ttl_secs`     | Int      | `3600`       | How long (seconds) a "No Change" status is cached to avoid unnecessary DB checks across subsequent playlist updates. Identical reason sets are skipped while valid.      |
+| `probe_fairness_resolve_burst` | Int      | `200`        | After 200 consecutive Resolve tasks (API), 1 Probe task (FFprobe) is forcibly prioritized so probes don't starve in large libraries.                                     |
 
 > **Note on Durations:** Duration fields support `s`, `m`, `h`, `d` or plain seconds (e.g. `30s`, `10m`, `1h`, `7d`).
 > Exception: `ffprobe.analyze_duration` and `ffprobe.live_analyze_duration` require explicit unit suffix.
@@ -58,7 +58,7 @@ metadata_update:
 ```
 
 | Parameter           | Type     | Default | Description                                                                                 |
-|:--------------------|:---------|:--------|:--------------------------------------------------------------------------------------------|
+| :------------------ | :------- | :------ | :------------------------------------------------------------------------------------------ |
 | `queue_interval`    | Duration | `"30s"` | Interval to log the current queue size and pending task status of the metadata worker.      |
 | `progress_interval` | Duration | `"15s"` | Interval for progress reports while tasks are being processed (successful/failed resolves). |
 
@@ -78,7 +78,7 @@ metadata_update:
 ```
 
 | Parameter              | Type     | Default | Description                                                                                |
-|:-----------------------|:---------|:--------|:-------------------------------------------------------------------------------------------|
+| :--------------------- | :------- | :------ | :----------------------------------------------------------------------------------------- |
 | `max_retry_backoff`    | Duration | `"1h"`  | Upper limit for exponential wait time between repeated API failures.                       |
 | `min_retry_base`       | Duration | `"5s"`  | Initial wait time on the very first failure before exponential backoff kicks in.           |
 | `max_attempts`         | Int (u8) | `3`     | Max attempts per cycle before a resolve task is marked as "exhausted" for the current run. |
@@ -104,7 +104,7 @@ metadata_update:
 ```
 
 | Parameter                | Type     | Default | Description                                                                                                                                                       |
-|:-------------------------|:---------|:--------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :----------------------- | :------- | :------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cooldown`               | Duration | `"7d"`  | Hard lock time (cooldown) after probe attempts are exhausted. The stream is ignored for this period to protect the provider.                                      |
 | `retry_load_retry_delay` | Duration | `"1m"`  | Wait time before re-attempting to load the internal `metadata_retry_state.db` after a load failure.                                                               |
 | `retry_backoff_step_1`   | Duration | `"10m"` | Wait time after the 1st FFprobe failure.                                                                                                                          |
@@ -133,7 +133,7 @@ metadata_update:
 ```
 
 | Parameter             | Type      | Default      | Description                                                                                    |
-|:----------------------|:----------|:-------------|:-----------------------------------------------------------------------------------------------|
+| :-------------------- | :-------- | :----------- | :--------------------------------------------------------------------------------------------- |
 | `enabled`             | Bool      | `false`      | Global master switch for TMDB resolution.                                                      |
 | `api_key`             | String    | *(Internal)* | Your own TMDB API Key. If omitted, Tuliprox uses a built-in default placeholder.               |
 | `rate_limit_ms`       | Int (u64) | `250`        | Minimum wait between TMDB API calls to prevent IP rate-limiting or bans (milliseconds).        |
@@ -160,7 +160,7 @@ metadata_update:
 ```
 
 | Parameter        | Type   | Default                                            | Description                                                                                                      |
-|:-----------------|:-------|:---------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------|
+| :--------------- | :----- | :------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
 | `enabled`        | Bool   | `false`                                            | Master switch for the IMDb ratings. When disabled, the table is never read.                                      |
 | `url`            | String | `https://datasets.imdbws.com/title.ratings.tsv.gz` | Download source of the dataset. An empty value uses the default URL.                                             |
 | `min_votes`      | Int    | `1000`                                             | IMDb ratings with fewer votes are ignored. `0` keeps all ratings.                                                |
@@ -294,7 +294,7 @@ metadata_update:
 ```
 
 | Parameter               | Type      | Default  | Description                                                                                                        |
-|:------------------------|:----------|:---------|:-------------------------------------------------------------------------------------------------------------------|
+| :---------------------- | :-------- | :------- | :----------------------------------------------------------------------------------------------------------------- |
 | `enabled`               | Bool      | `false`  | Global master switch for ALL stream probing. Must be `true` for input flags like `probe_vod` to work.              |
 | `timeout`               | Int (u64) | `60`     | Hard timeout (in seconds) for the OS FFprobe process. Prevents zombie processes.                                   |
 | `analyze_duration`      | Duration  | `"10s"`  | Passes `-analyzeduration` to FFprobe for VODs/Series. *Warning: Requires unit suffix (`s`, `m`)!*                  |

@@ -45,7 +45,6 @@ normal tuliprox -> shared
 normal tuliprox -> tuliprox-media-server
 normal tuliprox -> tuliprox-mpegts
 normal tuliprox -> tuliprox-core
-normal tuliprox -> tuliprox-library
 normal tuliprox -> tuliprox-iptv
 normal tuliprox-iptv -> shared
 normal tuliprox-iptv -> tuliprox-core
