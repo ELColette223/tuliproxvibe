@@ -9,8 +9,6 @@ use std::{fmt, sync::Arc};
 pub enum MediaServerKind {
     Emby,
     Jellyfin,
-    Plex,
-    Silo,
 }
 
 impl MediaServerKind {
@@ -18,8 +16,6 @@ impl MediaServerKind {
         match self {
             Self::Emby => InputType::Emby,
             Self::Jellyfin => InputType::Jellyfin,
-            Self::Plex => InputType::Plex,
-            Self::Silo => InputType::Silo,
         }
     }
 }
@@ -31,17 +27,7 @@ impl TryFrom<InputType> for MediaServerKind {
         match value {
             InputType::Emby => Ok(Self::Emby),
             InputType::Jellyfin => Ok(Self::Jellyfin),
-            InputType::Plex => Ok(Self::Plex),
-            InputType::Silo => Ok(Self::Silo),
-            InputType::M3u
-            | InputType::Xtream
-            | InputType::M3uBatch
-            | InputType::XtreamBatch
-            | InputType::Stalker
-            | InputType::StalkerBatch
-            | InputType::Library
-            | InputType::Staged
-            | InputType::Plugin => Err("input type is not a media-server input"),
+            InputType::Xtream | InputType::XtreamBatch => Err("input type is not a media-server input"),
         }
     }
 }
@@ -52,7 +38,6 @@ pub struct MediaServerStatus {
     pub server_id: Arc<str>,
     pub display_name: Option<Arc<str>>,
     pub version: Option<Arc<str>>,
-    pub owned: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,8 +258,6 @@ pub struct MediaServerEpisode {
 pub enum MediaServerStreamRef {
     Emby { input_name: Arc<str>, server_id: Arc<str>, item_id: Arc<str>, media_source_id: Option<Arc<str>> },
     Jellyfin { input_name: Arc<str>, server_id: Arc<str>, item_id: Arc<str>, media_source_id: Option<Arc<str>> },
-    Plex { input_name: Arc<str>, server_id: Arc<str>, rating_key: Arc<str>, part_key: Arc<str> },
-    Silo { input_name: Arc<str>, server_id: Arc<str>, item_id: Arc<str>, media_source_id: Option<Arc<str>> },
     Plugin { input_name: Arc<str>, plugin_id: Arc<str>, item_id: Arc<str>, stream_key: Option<Arc<str>> },
 }
 
@@ -288,19 +271,6 @@ pub enum MediaServerImageRef {
         tag: Option<Arc<str>>,
     },
     Jellyfin {
-        input_name: Arc<str>,
-        server_id: Arc<str>,
-        item_id: Arc<str>,
-        image_kind: Arc<str>,
-        tag: Option<Arc<str>>,
-    },
-    Plex {
-        input_name: Arc<str>,
-        server_id: Arc<str>,
-        rating_key: Arc<str>,
-        image_path: Arc<str>,
-    },
-    Silo {
         input_name: Arc<str>,
         server_id: Arc<str>,
         item_id: Arc<str>,

@@ -1,6 +1,6 @@
 //! Media-server anti-corruption layer.
 //!
-//! This module keeps Emby/Jellyfin/Plex wire DTOs and transport concerns at the
+//! This module keeps Emby and Jellyfin wire DTOs and transport concerns at the
 //! Source Acquisition boundary. Playlist Curation and Stream Brokerage should
 //! depend on the typed concepts exported here instead of provider-specific DTOs.
 
@@ -14,12 +14,8 @@ pub(crate) mod library_selection;
 pub(crate) mod operation;
 pub mod playback;
 pub mod playlist_mapper;
-pub mod plex;
 pub mod redaction;
-pub mod silo;
 pub mod types;
-
-pub use silo::{Silo, SiloCatalogClient};
 
 #[cfg(test)]
 pub mod test_fixtures;
@@ -37,9 +33,8 @@ pub(crate) fn non_blank_arc(value: Option<&str>) -> Option<Arc<str>> {
 /// rules of [RFC 3986 §2.3]: alphanumeric, `-`, `.`, `_`, `~` are passed
 /// through; every other byte becomes `%XX`.
 ///
-/// Used by the Plex client (when assembling media URLs) and by the internal
-/// playlist mapper (when building `/playlist/mapper/...` lookup paths) — both
-/// need identical percent-encoding semantics for path segments.
+/// Used for internal stream and image references and `/playlist/mapper/...`
+/// lookup paths.
 pub fn encode_url_path_segment(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {

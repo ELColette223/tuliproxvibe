@@ -200,7 +200,7 @@ fn release_date(premiere_date: Option<&str>) -> Option<Arc<str>> {
     NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|_| Arc::<str>::from(date))
 }
 
-/// Unix seconds of `DateCreated`, the same meaning as Plex `addedAt`.
+/// Convert `DateCreated` to Unix seconds for playlist output.
 fn source_version_hint(date_created: Option<&str>) -> Option<Arc<str>> {
     let seconds = DateTime::parse_from_rfc3339(date_created?.trim()).ok()?.timestamp();
     (seconds > 0).then(|| Arc::<str>::from(seconds.to_string()))
@@ -580,9 +580,18 @@ mod tests {
     }
 
     #[test]
-    fn requested_media_sources_missing_yields_no_stream_ref() {
-        let movie = with_ctx(true, |ctx| emby_item_to_movie::<Emby>(ctx, &items(EMBY_MOVIES_PAGE_JSON)[1])).unwrap();
-        assert!(movie.stream_ref.is_none());
+    fn requested_media_sources_missing_preserves_identity_and_technical_facts_without_stream_ref() {
+        let mut item = bare_item("movie-metadata-only");
+        item.run_time_ticks = Some(72_000_000_000);
+
+        with_ctx(true, |ctx| {
+            for movie in [emby_item_to_movie::<Emby>(ctx, &item), emby_item_to_movie::<Jellyfin>(ctx, &item)] {
+                let movie = movie.expect("movie identity remains valid");
+                assert_eq!(movie.item_id.as_ref(), "movie-metadata-only");
+                assert!(movie.stream_ref.is_none());
+                assert_eq!(movie.technical_facts.expect("runtime remains valid").duration_secs, Some(7200));
+            }
+        });
     }
 
     #[test]

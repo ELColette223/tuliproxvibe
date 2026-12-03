@@ -127,7 +127,6 @@ where
         }
     }
 
-    client.post_process_catalog(&mut snapshot);
     Ok(snapshot)
 }
 
@@ -185,7 +184,6 @@ mod tests {
                 server_id: "server-redacted".into(),
                 display_name: None,
                 version: None,
-                owned: None,
             }))
         }
 

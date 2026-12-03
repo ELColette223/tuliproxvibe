@@ -172,8 +172,8 @@ mod tests {
     #[test]
     fn detail_is_redacted_before_display() {
         let err = MediaServerError::new(MediaServerErrorKind::MediaServerStreamOpenFailed)
-            .provider("plex")
-            .detail("https://media.example.invalid/stream?X-Plex-Token=secret-token&api_key=secret-key");
+            .provider("emby")
+            .detail("https://media.example.invalid/stream?X-Emby-Token=secret-token&api_key=secret-key");
         let rendered = err.to_string();
 
         assert!(!rendered.contains("secret-token"));
