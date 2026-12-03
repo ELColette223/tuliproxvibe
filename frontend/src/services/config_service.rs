@@ -12,8 +12,8 @@ use log::error;
 use shared::{
     foundation::{get_filter, prepare_templates, MapperScript},
     model::{
-        permission::Permission, ApiProxyConfigDto, AppConfigDto, ConfigDto, ConfigInputDto, IpCheckDto, LibraryStatus,
-        PlansConfigDto, SourcesConfigDto, TargetOutputDto, XtreamLoginInfo, XtreamLoginRequest,
+        permission::Permission, ApiProxyConfigDto, AppConfigDto, ConfigDto, ConfigInputDto, IpCheckDto, PlansConfigDto,
+        SourcesConfigDto, TargetOutputDto, XtreamLoginInfo, XtreamLoginRequest,
     },
     utils::{
         concat_path, concat_path_leading_slash, HEADER_CONFIG_API_PROXY_REVISION, HEADER_CONFIG_MAIN_REVISION,
@@ -65,7 +65,6 @@ pub struct ConfigService {
     batch_input_content_path: String,
     xtream_login_info_path: String,
     geoip_path: String,
-    library_path: String,
     setup_complete_path: String,
     event_service: Rc<EventService>,
 }
@@ -93,7 +92,6 @@ impl ConfigService {
             xtream_login_info_path: api_config("xtream/login-info"),
             ip_check_path: api("ipinfo"),
             geoip_path: api("geoip/update"),
-            library_path: api("library"),
             setup_complete_path: api("setup/complete"),
             event_service,
         }
@@ -486,10 +484,6 @@ impl ConfigService {
 
     pub async fn update_geoip(&self) -> Result<Option<()>, Error> {
         request_get::<()>(&self.geoip_path, None, None).await
-    }
-
-    pub async fn get_library_status(&self) -> Result<Option<LibraryStatus>, Error> {
-        request_get(&concat_path(&self.library_path, "status"), None, None).await
     }
 
     pub async fn complete_setup(&self, payload: SetupCompleteRequestDto) -> Result<(), Error> {

@@ -98,7 +98,7 @@ pub(super) fn XtreamInputForm(props: &XtreamInputFormProps) -> Html {
     };
 
     html! {
-        <CommonInputForm state={state} allow_write={props.allow_write} credentials={true}
-            connection={true} cache_duration={true} exp_date_tool_action={Some(exp_date_tool_action)} />
+        <CommonInputForm state={state} allow_write={props.allow_write}
+            exp_date_tool_action={Some(exp_date_tool_action)} />
     }
 }

@@ -20,10 +20,9 @@ use crate::{
 };
 use shared::{
     model::{
-        ImdbRatingSource, InputRefreshPolicy, InputUpdateAction, ItemFieldsDto, ItemOverridePatch, ItemPatchDto,
-        OverrideFieldOp, OverrideItemKind, OverrideProvenanceDto, OverrideSaveRequest, OverrideScopeDto, Permission,
-        PlaylistRequest, SeriesStreamProperties, UiOverrideState, UiPlaylistCategories, UiPlaylistGroup,
-        UiPlaylistItem, XtreamCluster,
+        ImdbRatingSource, InputRefreshPolicy, ItemFieldsDto, ItemOverridePatch, ItemPatchDto, OverrideFieldOp,
+        OverrideItemKind, OverrideProvenanceDto, OverrideSaveRequest, OverrideScopeDto, Permission, PlaylistRequest,
+        SeriesStreamProperties, UiOverrideState, UiPlaylistCategories, UiPlaylistGroup, UiPlaylistItem, XtreamCluster,
     },
     utils::parse_localized_float,
 };
@@ -1298,11 +1297,7 @@ pub fn ExplorerEditPanel(props: &ExplorerEditPanelProps) -> Html {
                 } else if let Some(cfg) = config_ctx.as_ref().and_then(|c| c.config.as_ref()) {
                     if let Some(input) = cfg.sources.inputs.iter().find(|i| i.name.as_ref() == item.input_name.as_ref())
                     {
-                        if services
-                            .playlist
-                            .update_input(&[], input.id, InputUpdateAction::Provider(InputRefreshPolicy::NORMAL), None)
-                            .await
-                            .is_ok()
+                        if services.playlist.update_input(&[], input.id, InputRefreshPolicy::NORMAL, None).await.is_ok()
                         {
                             triggered = true;
                         }

@@ -48,22 +48,6 @@
     }
   }
 
-  &__source-custom-options {
-    display: flex;
-    flex-flow: row nowrap;
-    gap: 0;
-    box-sizing: border-box;
-
-    button:not(:first-child) {
-      border-top-left-radius: 0;
-      border-bottom-left-radius: 0;
-    }
-    button:not(:last-child) {
-      border-top-right-radius: 0;
-      border-bottom-right-radius: 0;
-    }
-  }
-
   &__source-custom {
     display: flex;
     flex-flow: column;

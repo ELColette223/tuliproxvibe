@@ -867,12 +867,9 @@ pub struct SchemaFormProps {
     pub errors: Vec<PluginFieldErrorDto>,
     /// The whole edited object after every change.
     pub on_change: Callback<Value>,
-    /// The plugin id when rendering an input form.
+    /// The plugin id used by fields that load options through RPC.
     #[prop_or_default]
     pub plugin_id: Option<String>,
-    /// The unsaved input values for x-options-rpc.
-    #[prop_or_default]
-    pub input_draft: Option<Value>,
 }
 
 /// Everything a field needs to render and to report a change.
@@ -881,7 +878,6 @@ struct FormContext<'a> {
     secrets: &'a [PluginSecretDto],
     errors: &'a [PluginFieldErrorDto],
     plugin_id: Option<&'a str>,
-    input_draft: Option<&'a Value>,
     on_change: &'a Callback<Value>,
 }
 
@@ -1115,8 +1111,6 @@ struct OptionsRpcFieldProps {
     rpc_name: String,
     #[prop_or_default]
     plugin_id: Option<String>,
-    #[prop_or_default]
-    input_draft: Option<Value>,
     on_change: Callback<Option<Value>>,
 }
 
@@ -1143,7 +1137,6 @@ fn OptionsRpcField(props: &OptionsRpcFieldProps) -> Html {
         let fallback_text = fallback_text.clone();
         let plugin_id = props.plugin_id.clone();
         let rpc_name = props.rpc_name.clone();
-        let input_draft = props.input_draft.clone();
         let service = service.clone();
         let request_gen = request_gen.clone();
 
@@ -1162,11 +1155,7 @@ fn OptionsRpcField(props: &OptionsRpcFieldProps) -> Html {
             let rpc_name = rpc_name.clone();
             let service = service.clone();
 
-            let mut payload_map = serde_json::Map::new();
-            if let Some(draft) = input_draft.clone() {
-                payload_map.insert("input_draft".to_string(), draft);
-            }
-            let payload = Value::Object(payload_map);
+            let payload = Value::Object(serde_json::Map::new());
 
             loading.set(true);
             fetch_error.set(None);
@@ -1568,7 +1557,6 @@ fn render_field(ctx: &FormContext<'_>, field: &FieldModel) -> Html {
             <OptionsRpcField key={field.path.clone()} field={Rc::new(field.clone())}
                 value={value} errors={errors} rpc_name={rpc_name.clone()}
                 plugin_id={ctx.plugin_id.map(str::to_owned)}
-                input_draft={ctx.input_draft.cloned()}
                 on_change={ctx.setter(field)} />
         };
     }
@@ -1642,7 +1630,6 @@ pub fn SchemaForm(props: &SchemaFormProps) -> Html {
                 secrets: &props.secrets,
                 errors: &props.errors,
                 plugin_id: props.plugin_id.as_deref(),
-                input_draft: props.input_draft.as_ref(),
                 on_change: &props.on_change,
             };
             let loose = unmatched_errors(&model, &props.errors);

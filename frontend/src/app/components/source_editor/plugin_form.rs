@@ -1,10 +1,7 @@
-//! The forms a plugin ships for its `type: plugin` inputs and outputs.
+//! Forms shipped by plugins for `type: plugin` target outputs.
 //!
-//! A plugin declares `ui.input_form` / `ui.output_form` sections in its
-//! manifest. Each section is a JSON Schema over the input's or output's
-//! `plugin_config` object, rendered with the same `SchemaForm` the plugin's
-//! settings use. The host always shows the fields it owns (plugin, name,
-//! enabled, …); the sections only add what the plugin needs.
+//! `ui.output_form` sections use JSON Schema to edit the output's `plugin_config`.
+//! Host-owned fields are rendered independently of the plugin's schema.
 //!
 //! * `main` and `options` are the host's panels: a section with that id is
 //!   shown in the same panel, below the host fields.
@@ -29,23 +26,6 @@ use shared::{
 };
 use std::collections::BTreeMap;
 use yew::{component, html, use_state, Callback, Html, Properties};
-
-/// Which form of a plugin a section belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PluginFormKind {
-    Input,
-    Output,
-}
-
-impl PluginFormKind {
-    /// The `form` of a [`PluginFormActionRequestDto`].
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Input => "input",
-            Self::Output => "output",
-        }
-    }
-}
 
 /// A section with this id is shown inside the host's Main panel.
 pub const SECTION_MAIN: &str = "main";
@@ -120,25 +100,21 @@ fn localized(strings: &BTreeMap<String, String>, key: Option<&String>, literal: 
     key.and_then(|key| strings.get(key)).or(literal).filter(|text| !text.trim().is_empty()).cloned()
 }
 
-/// The sections a plugin declares for `kind`, in manifest order. Empty when the
+/// The output sections a plugin declares, in manifest order. Empty when the
 /// plugin is unknown, declares no form, or the UI list was not loaded.
 #[must_use]
-pub fn plugin_sections(
+pub fn plugin_output_sections(
     ui: Option<&PluginUiContext>,
     plugin: &str,
-    kind: PluginFormKind,
     host_title: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<PluginSection> {
     let Some(ui) = ui else { return Vec::new() };
     let Some(entry) = ui.plugin(plugin) else { return Vec::new() };
     let strings = ui.strings_for(plugin);
-    let sections = match kind {
-        PluginFormKind::Input => &entry.input_form,
-        PluginFormKind::Output => &entry.output_form,
-    };
     let needs_write =
         |rpc: &str| entry.rpc_exports.iter().any(|export| export.name == rpc && export.kind == PluginRpcKindDto::Write);
-    sections
+    entry
+        .output_form
         .iter()
         .map(|section| {
             let mut rendered = PluginSection::new(
@@ -304,10 +280,6 @@ pub struct PluginSectionCardProps {
     /// The plugin the form belongs to, for the actions.
     #[prop_or_default]
     pub plugin_id: String,
-    #[prop_or(PluginFormKind::Input)]
-    pub form: PluginFormKind,
-    #[prop_or_default]
-    pub input_draft: Option<Value>,
 }
 
 /// One section's fields. A host-panel section renders bare, so it sits inside the
@@ -324,10 +296,10 @@ pub fn PluginSectionCard(props: &PluginSectionCardProps) -> Html {
             }
             <fieldset class="tp__plugin-ext__fields" disabled={!props.allow_write}>
                 <SchemaForm schema={props.section.schema.clone()} value={props.value.clone()} {errors} {on_change}
-                    {plugin_id} input_draft={props.input_draft.clone()} />
+                    {plugin_id} />
             </fieldset>
             if !props.section.actions.is_empty() {
-                <PluginFormActions plugin_id={props.plugin_id.clone()} form={props.form}
+                <PluginFormActions plugin_id={props.plugin_id.clone()}
                     section={props.section.id.clone()} actions={props.section.actions.clone()}
                     config={props.value.clone()} allow_write={props.allow_write} />
             }
@@ -350,11 +322,15 @@ pub fn PluginSectionCard(props: &PluginSectionCardProps) -> Html {
 #[derive(Properties, Clone, PartialEq)]
 struct PluginFormActionsProps {
     plugin_id: String,
-    form: PluginFormKind,
     section: String,
     actions: Vec<PluginSectionAction>,
     config: Value,
     allow_write: bool,
+}
+
+fn output_action_payload(section: String, action: String, config: Value) -> Value {
+    serde_json::to_value(PluginFormActionRequestDto { form: "output".to_owned(), section, action, config })
+        .unwrap_or(Value::Null)
 }
 
 /// The buttons of a section and the answer of the last one clicked.
@@ -369,7 +345,7 @@ fn PluginFormActions(props: &PluginFormActionsProps) -> Html {
         let running = running.clone();
         let outcome = outcome.clone();
         let actions = props.actions.clone();
-        let request = (props.plugin_id.clone(), props.form, props.section.clone(), props.config.clone());
+        let request = (props.plugin_id.clone(), props.section.clone(), props.config.clone());
         let done = translate.t("MESSAGES.PLUGIN_ACTION_DONE");
         Callback::from(move |id: String| {
             let (Some(ui), Some(action)) = (ui.clone(), actions.iter().find(|action| action.id == id).cloned()) else {
@@ -378,14 +354,8 @@ fn PluginFormActions(props: &PluginFormActionsProps) -> Html {
             if running.is_some() {
                 return;
             }
-            let (plugin_id, form, section, config) = request.clone();
-            let payload = serde_json::to_value(PluginFormActionRequestDto {
-                form: form.name().to_owned(),
-                section,
-                action: action.id.clone(),
-                config,
-            })
-            .unwrap_or(Value::Null);
+            let (plugin_id, section, config) = request.clone();
+            let payload = output_action_payload(section, action.id.clone(), config);
             running.set(Some(action.id.clone()));
             outcome.set(None);
             let running = running.clone();
@@ -565,17 +535,12 @@ mod tests {
     }
 
     #[test]
-    fn the_action_request_names_its_form() {
-        assert_eq!(PluginFormKind::Input.name(), "input");
-        assert_eq!(PluginFormKind::Output.name(), "output");
-        let request = serde_json::to_value(PluginFormActionRequestDto {
-            form: "input".into(),
-            section: "main".into(),
-            action: "check".into(),
-            config: json!({"a": 1}),
-        })
-        .unwrap();
-        assert_eq!(request, json!({"form": "input", "section": "main", "action": "check", "config": {"a": 1}}));
+    fn output_form_actions_send_current_configuration_and_name_the_output_form() {
+        let request = output_action_payload("main".into(), "check".into(), json!({"delimiter": ";"}));
+        assert_eq!(
+            request,
+            json!({"form": "output", "section": "main", "action": "check", "config": {"delimiter": ";"}})
+        );
     }
 
     #[test]

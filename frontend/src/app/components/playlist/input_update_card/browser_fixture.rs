@@ -1,15 +1,12 @@
 //! Test-build-only controlled host for the actual details renderer and product CSS.
 use super::*;
 use crate::model::{build_input_update_card_models, build_input_update_run_views, PlaylistUpdateCardStatuses};
-use shared::model::{
-    ConfigInputDto, InputType, LibraryScanResult, LibraryStatus, PlaylistUpdateStatusDto, ProcessingOrder,
-    SourcesConfigDto,
-};
+use shared::model::{ConfigInputDto, InputType, PlaylistUpdateStatusDto, ProcessingOrder, SourcesConfigDto};
 use std::sync::Arc;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-fn fixture(name: &str) -> (InputUpdateRunView, InputUpdateCapabilities) {
-    let source_type = if name.starts_with("library") { InputType::Library } else { InputType::Xtream };
+fn fixture(name: &str) -> InputUpdateRunView {
+    let source_type = if name == "clusterless" { InputType::Jellyfin } else { InputType::Xtream };
     let sources = SourcesConfigDto {
         inputs: vec![ConfigInputDto {
             id: 1,
@@ -93,42 +90,17 @@ fn fixture(name: &str) -> (InputUpdateRunView, InputUpdateCapabilities) {
     } else {
         view.target_results.truncate(1);
     }
-    if name.starts_with("library") {
-        view.cluster_results.clear();
-        view.library_catalog =
-            Some(LibraryStatus { enabled: true, movies: 2, series: 3, episodes: 19, total_items: 5, path: None });
-        view.library_scan_result = Some(LibraryScanResult {
-            files_scanned: 11,
-            groups_scanned: 7,
-            files_added: 3,
-            files_updated: 2,
-            files_removed: 1,
-            errors: 4,
-        });
-        if name == "library-partial" {
-            view.library_scan_result = None;
-        }
-        if name == "library-unknown" {
-            view.library_scan_result = None;
-            view.library_catalog = None;
-        }
-    }
-    if name == "clusterless" {
-        view.source_type = InputType::Plex;
-        view.cluster_results.clear();
-    }
     if name == "context" {
         view.refresh_policy = Some(InputRefreshPolicy::REFRESH);
         view.run_id = Some("controlled-run".into());
         view.localized_progress_details = vec![PlaylistUpdateProgressDetail::InputCompletedPartially];
     }
-    (view, cards[0].capabilities)
+    view
 }
 
 #[derive(Properties, PartialEq)]
 struct FixtureProps {
     view: Rc<InputUpdateRunView>,
-    capabilities: InputUpdateCapabilities,
     locale: String,
 }
 
@@ -150,7 +122,7 @@ fn ActualDetailsFixture(props: &FixtureProps) -> Html {
     };
     html! {<div class="tp__playlist-update-view"><div class="tp__playlist-update-view__cards"><div class="tp__playlist-update-view__cards-grid">
         <Card class={classes!("tp__playlist-update-view__input-card")}><article><div class="tp__playlist-update-view__input-card-body">
-            {input_content(&props.view,props.capabilities,Html::default(),Html::default(),Html::default(),translate)}
+            {input_content(&props.view,Html::default(),Html::default(),Html::default(),translate)}
         </div></article></Card>
     </div></div></div>}
 }
@@ -159,11 +131,11 @@ fn ActualDetailsFixture(props: &FixtureProps) -> Html {
 pub fn ap4_mount(scene: &str, locale: &str) {
     wasm_logger::init(wasm_logger::Config::default());
     std::panic::set_hook(Box::new(|info| log::error!("{info}")));
-    let (view, capabilities) = fixture(scene);
+    let view = fixture(scene);
     let root = web_sys::window().unwrap().document().unwrap().get_element_by_id("fixture-root").unwrap();
     yew::Renderer::<ActualDetailsFixture>::with_root_and_props(
         root,
-        FixtureProps { view: Rc::new(view), capabilities, locale: locale.to_string() },
+        FixtureProps { view: Rc::new(view), locale: locale.to_string() },
     )
     .render();
 }

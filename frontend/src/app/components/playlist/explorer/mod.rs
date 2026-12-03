@@ -2507,7 +2507,7 @@ mod tests {
 
     #[test]
     fn explorer_resets_bulk_scope_when_source_changes() {
-        use shared::model::{PlaylistRequestM3u, PlaylistRequestXtream};
+        use shared::model::PlaylistRequestXtream;
 
         assert_eq!(default_bulk_scope(None), OverrideScopeDto::Input);
         assert_eq!(default_bulk_scope(Some(&PlaylistRequest::Target(7))), OverrideScopeDto::Target);
@@ -2517,12 +2517,6 @@ mod tests {
                 username: "u".to_string(),
                 password: "p".to_string(),
                 url: "http://example.com".to_string(),
-            }))),
-            OverrideScopeDto::Input
-        );
-        assert_eq!(
-            default_bulk_scope(Some(&PlaylistRequest::CustomM3u(PlaylistRequestM3u {
-                url: "http://example.com/list.m3u".to_string(),
             }))),
             OverrideScopeDto::Input
         );

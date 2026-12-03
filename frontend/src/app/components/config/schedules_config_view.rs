@@ -338,7 +338,6 @@ pub fn SchedulesConfigView() -> Html {
                                     ScheduleColumn::Schedule => html! {&entry.schedule},
                                     ScheduleColumn::Type => html! {translator.t(match entry.task_type {
                                         ScheduleTaskType::PlaylistUpdate => "LABEL.PLAYLIST_UPDATE",
-                                        ScheduleTaskType::LibraryScan => "LABEL.LIBRARY",
                                         ScheduleTaskType::GeoIpUpdate => "LABEL.GEOIP",
                                         ScheduleTaskType::ImdbRatingsUpdate => "LABEL.IMDB",
                                         ScheduleTaskType::PluginTask => "LABEL.PLUGINS",
@@ -386,11 +385,6 @@ pub fn SchedulesConfigView() -> Html {
                 selected: *selected_type == ScheduleTaskType::PlaylistUpdate,
             },
             DropDownOption {
-                id: "LibraryScan".to_string(),
-                label: html! { translate.t("LABEL.LIBRARY") },
-                selected: *selected_type == ScheduleTaskType::LibraryScan,
-            },
-            DropDownOption {
                 id: "GeoIpUpdate".to_string(),
                 label: html! { translate.t("LABEL.GEOIP") },
                 selected: *selected_type == ScheduleTaskType::GeoIpUpdate,
@@ -412,8 +406,6 @@ pub fn SchedulesConfigView() -> Html {
                       on_select={Callback::from(move |(_name, selections): (String, DropDownSelection)| if let DropDownSelection::Single(option) = selections {
                           if option == "PlaylistUpdate" {
                               set_selected_type.set(ScheduleTaskType::PlaylistUpdate);
-                          } else if option == "LibraryScan" {
-                              set_selected_type.set(ScheduleTaskType::LibraryScan);
                           } else if option == "GeoIpUpdate" {
                               set_selected_type.set(ScheduleTaskType::GeoIpUpdate);
                           } else if option == "ImdbRatingsUpdate" {

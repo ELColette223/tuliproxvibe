@@ -422,15 +422,10 @@ mod scss_tests {
 
     #[test]
     fn every_theme_colours_plugin_bricks_and_no_plugin_hue_meets_a_built_in_one() {
-        const BUILT_IN_BRICKS: [&str; 13] = [
+        const BUILT_IN_BRICKS: [&str; 8] = [
             "--theme-palette-graph-input-xtream",
-            "--theme-palette-graph-input-m3u",
-            "--theme-palette-graph-input-library",
-            "--theme-palette-graph-input-staged",
-            "--theme-palette-graph-input-stalker",
             "--theme-palette-graph-input-jellyfin",
             "--theme-palette-graph-input-emby",
-            "--theme-palette-graph-input-plex",
             "--theme-palette-graph-target",
             "--theme-palette-graph-output-xtream",
             "--theme-palette-graph-output-m3u",
@@ -469,8 +464,6 @@ mod scss_tests {
             let name = format!("--brick-plugin-{suffix}-color");
             assert!(bricks.contains(&name), "no brick or block rule uses {name}");
         }
-        for block_type in ["InputPlugin", "OutputPlugin"] {
-            assert!(bricks.contains(&format!("&-{block_type}")), "{block_type} has no brick rule");
-        }
+        assert!(bricks.contains("&-OutputPlugin"), "the plugin output has no brick rule");
     }
 }

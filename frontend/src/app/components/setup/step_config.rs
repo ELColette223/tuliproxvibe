@@ -6,10 +6,9 @@ use crate::{
     app::{
         components::{
             config::{
-                ApiConfigView, ConfigForm, ConfigViewContext, HdHomerunConfigView, IpCheckConfigView,
-                LibraryConfigView, LogConfigView, MainConfigView, McpConfigView, MessagingConfigView,
-                MetadataUpdateConfigView, ProxyConfigView, RecordingConfigView, ReverseProxyConfigView,
-                SchedulesConfigView, WebUiConfigView,
+                ApiConfigView, ConfigForm, ConfigViewContext, HdHomerunConfigView, IpCheckConfigView, LogConfigView,
+                MainConfigView, McpConfigView, MessagingConfigView, MetadataUpdateConfigView, ProxyConfigView,
+                RecordingConfigView, ReverseProxyConfigView, SchedulesConfigView, WebUiConfigView,
             },
             Card, SetupContext, SetupStep, TextButton,
         },
@@ -39,7 +38,6 @@ fn render_config_page(step: SetupStep) -> Html {
         SetupStep::Video => html! { <RecordingConfigView/> },
         SetupStep::MetadataUpdate => html! { <MetadataUpdateConfigView/> },
         SetupStep::HdHomerun => html! { <HdHomerunConfigView/> },
-        SetupStep::Library => html! { <LibraryConfigView/> },
         SetupStep::Mcp => html! { <McpConfigView/> },
         SetupStep::Schedules => html! { <SchedulesConfigView/> },
         _ => html! {},
@@ -78,7 +76,6 @@ pub fn ConfigStep(props: &ConfigStepProps) -> Html {
                 ConfigForm::IpCheck(_, _) => setup_ctx.config_forms.slots.ipcheck.as_ref(),
                 ConfigForm::Mcp(_, _) => setup_ctx.config_forms.slots.mcp.as_ref(),
                 ConfigForm::Panel(..) => setup_ctx.config_forms.slots.panel.as_ref(),
-                ConfigForm::Library(_, _) => setup_ctx.config_forms.slots.library.as_ref(),
                 ConfigForm::FailoverGroups(_, _) => setup_ctx.config_forms.slots.failover_groups.as_ref(),
             };
             if current_slot == Some(&form_data) {

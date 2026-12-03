@@ -30,15 +30,11 @@
     gap: var(--gap-default);
   }
 
-  &__library-status {
+  &__scope-error {
     padding: var(--gap-small) var(--gap-default);
-    border-left: 2px solid var(--tag-active-color);
+    border-left: 2px solid var(--error-color);
     background-color: var(--background-color);
     color: var(--modest-text-color);
-
-    &--error {
-      border-left-color: var(--error-color);
-    }
   }
 
   &__cards {

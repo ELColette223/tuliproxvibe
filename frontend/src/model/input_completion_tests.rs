@@ -12,44 +12,45 @@ use shared::model::{
 use std::rc::Rc;
 use yew::Reducible;
 
-// This exact fixture is checked against a real parent/staged acquisition,
-// canonical status.json and exec_processing's emitted global completion in
-// tuliprox-processing::...::staged_completion_tests (playlist_update_status).
+// Representative serialized Xtream update events with mixed results across inputs.
 #[derive(Deserialize)]
-struct StagedTrace {
+struct InputTrace {
     progress: Vec<PlaylistUpdateProgressEvent>,
     completed: PlaylistUpdateRunStateEvent,
     persisted_input_result: PersistedPlaylistUpdateInputResult,
 }
 
-impl StagedTrace {
+impl InputTrace {
     fn card_statuses(&self, connection_context: WebSocketConnectionContext) -> Rc<PlaylistUpdateCardStatuses> {
-        let revision = self.completed.scope_revision.as_deref().expect("staged trace includes the run revision");
+        let revision = self.completed.scope_revision.as_deref().expect("input trace includes the run revision");
         Rc::new(PlaylistUpdateCardStatuses::for_connection(connection_context))
             .reduce(PlaylistUpdateCardStatusAction::ResetScope { connection_context, revision: Rc::from(revision) })
     }
 }
 
-fn traces() -> Vec<StagedTrace> {
-    let traces: Vec<_> = serde_json::from_str(include_str!("test_data/staged_completions.json")).unwrap();
-    assert_eq!(traces.len(), 3, "processing fixture must cover Partial, Success and Failure");
+fn traces() -> Vec<InputTrace> {
+    let traces: Vec<_> = serde_json::from_str(include_str!("test_data/input_completions.json")).unwrap();
+    assert_eq!(traces.len(), 3, "fixture must cover Partial, Success and Failure");
     traces
 }
 
 fn sources() -> SourcesConfigDto {
     SourcesConfigDto {
         // Names and order differ from the captured events: identities must carry.
-        inputs: [(8, "renamed-staged", InputType::Staged), (9, "other", InputType::M3u), (7, "parent", InputType::M3u)]
-            .into_iter()
-            .map(|(id, name, input_type)| ConfigInputDto {
-                id,
-                name: name.into(),
-                input_type,
-                staged_type: shared::model::StagedInputType::Xtream,
-                enabled: true,
-                ..ConfigInputDto::default()
-            })
-            .collect(),
+        inputs: [
+            (8, "renamed-xtream", InputType::Xtream),
+            (9, "other", InputType::XtreamBatch),
+            (7, "companion", InputType::XtreamBatch),
+        ]
+        .into_iter()
+        .map(|(id, name, input_type)| ConfigInputDto {
+            id,
+            name: name.into(),
+            input_type,
+            enabled: true,
+            ..ConfigInputDto::default()
+        })
+        .collect(),
         ..SourcesConfigDto::default()
     }
 }
@@ -104,7 +105,7 @@ fn playlist_update_status_pipeline_transparency_reload_restores_running_target_r
 #[test]
 fn playlist_update_status_reload_restores_updating_but_never_overwrites_live_or_completed_run() {
     let connection = WebSocketConnectionContext::new(2, true);
-    let snapshot = PlaylistUpdateProgressEvent::for_run_input("current".into(), 7.into(), 8, "staged", "snapshot");
+    let snapshot = PlaylistUpdateProgressEvent::for_run_input("current".into(), 7.into(), 8, "xtream", "snapshot");
     let restore = || PlaylistUpdateCardStatusAction::RestoreActive {
         connection_context: connection,
         progress: vec![snapshot.clone()],
@@ -118,7 +119,7 @@ fn playlist_update_status_reload_restores_updating_but_never_overwrites_live_or_
         7.into(),
         8,
         PlaylistUpdateState::Partial,
-        "staged",
+        "xtream",
         "newer live fact",
     );
     let progressed =
@@ -138,7 +139,7 @@ fn playlist_update_status_reload_restores_updating_but_never_overwrites_live_or_
 }
 
 #[test]
-fn playlist_update_status_pipeline_transparency_real_staged_trace_keeps_own_result_after_global_failure_and_reload() {
+fn playlist_update_status_pipeline_transparency_xtream_trace_keeps_own_result_after_global_failure_and_reload() {
     for trace in traces() {
         let connection = WebSocketConnectionContext::new(1, true);
         let mut state = trace.card_statuses(connection);
@@ -165,9 +166,9 @@ fn playlist_update_status_pipeline_transparency_real_staged_trace_keeps_own_resu
         assert_eq!(before_terminal.input_state, expected);
         assert_eq!(before_terminal.overall_state, InputUpdateCardStatus::Updating);
         assert_eq!(before_terminal.input_id, 8);
-        let staged_telemetry = state.for_input(8).input_telemetry().cloned().unwrap();
-        assert_eq!(staged_telemetry.source, None, "must not inherit the M3U parent's provider label");
-        assert_eq!(staged_telemetry.clusters.len(), 3);
+        let input_telemetry = state.for_input(8).input_telemetry().cloned().unwrap();
+        assert_eq!(input_telemetry.source, None, "must not inherit another input's provider label");
+        assert_eq!(input_telemetry.clusters.len(), 3);
 
         assert_eq!(trace.completed.state, PlaylistUpdateState::Failure);
         let run_id = trace.completed.run_id.clone();
@@ -181,9 +182,9 @@ fn playlist_update_status_pipeline_transparency_real_staged_trace_keeps_own_resu
         assert_eq!(live.overall_state, InputUpdateCardStatus::Failed);
         assert_eq!(live.run_id, run_id);
         assert_eq!(live.execution_order, order);
-        assert_eq!(state.for_input(8).input_telemetry(), Some(&staged_telemetry));
-        assert_eq!(live.cluster_results.len(), staged_telemetry.clusters.len());
-        for (visible, recorded) in live.cluster_results.iter().zip(&staged_telemetry.clusters) {
+        assert_eq!(state.for_input(8).input_telemetry(), Some(&input_telemetry));
+        assert_eq!(live.cluster_results.len(), input_telemetry.clusters.len());
+        for (visible, recorded) in live.cluster_results.iter().zip(&input_telemetry.clusters) {
             assert_eq!(visible.cluster, recorded.cluster);
             assert_eq!(visible.outcome, recorded.decision);
             assert_eq!(visible.active_count, recorded.active_count);
@@ -214,7 +215,7 @@ fn playlist_update_status_pipeline_transparency_unknown_completion_still_uses_gl
         observed |= progress.input_id == Some(8);
         state = state.reduce(PlaylistUpdateCardStatusAction::Progress { connection_context: connection, progress });
     }
-    assert!(observed, "the actual Rejection-progress observes the staged input without completing it");
+    assert!(observed, "the rejection progress observes the xtream input without completing it");
     state = state.reduce(PlaylistUpdateCardStatusAction::Completed {
         connection_context: connection,
         completed: trace.completed,

@@ -18,8 +18,7 @@ use gloo_timers::callback::Interval;
 use log::warn;
 use shared::{
     model::{
-        permission::Permission, InputRefreshPolicy, InputUpdateCapabilities, LibraryScanProgressEvent,
-        LibraryScanSummaryStatus, LibraryStatus, OperationRunAccepted, PlaylistUpdateRunId, PlaylistUpdateStatusDto,
+        permission::Permission, InputRefreshPolicy, OperationRunAccepted, PlaylistUpdateRunId, PlaylistUpdateStatusDto,
         PlaylistUpdateViewSnapshotDto,
     },
     utils::current_time_secs,
@@ -111,13 +110,6 @@ fn current_status_response(
     requested_connection == current_connection && requested_revision == current_revision
 }
 
-fn visible_library_progress(progress: Option<&LibraryScanProgressEvent>) -> Option<(&str, bool)> {
-    progress.and_then(|progress| {
-        let message = progress.summary.message.trim();
-        (!message.is_empty()).then_some((message, progress.summary.status == LibraryScanSummaryStatus::Error))
-    })
-}
-
 fn playlist_update_card_status_action(
     message: &EventMessage,
     connection_context: WebSocketConnectionContext,
@@ -140,10 +132,8 @@ pub fn PlaylistUpdateView() -> Html {
     let config_ctx = use_context::<ConfigContext>().expect("Config context not found");
     let services_ctx = use_service_context();
     let can_write_playlist = services_ctx.auth.has_permission(Permission::PlaylistWrite);
-    let can_write_library = services_ctx.auth.has_permission(Permission::LibraryWrite);
     let breadcrumbs = use_state(|| Rc::new(vec![translate.t("LABEL.PLAYLISTS"), translate.t("LABEL.UPDATE")]));
     let bulk_submission = use_reducer(PlaylistUpdateBulkSubmissionState::default);
-    let library_progress = use_state(|| None::<LibraryScanProgressEvent>);
     let initial_connection_context = services_ctx.websocket.connection_context();
     let connection_context = use_state(|| initial_connection_context);
     let card_statuses = use_reducer(move || PlaylistUpdateCardStatuses::for_connection(initial_connection_context));
@@ -151,7 +141,6 @@ pub fn PlaylistUpdateView() -> Html {
     let scope_load_failed = use_state(|| false);
     let scope_revision = use_mut_ref(|| None::<Rc<str>>);
     let status_request_revision = use_mut_ref(|| 0_u64);
-    let library_catalog = use_state(|| None::<LibraryStatus>);
     let now = use_state(current_time_secs);
 
     let reload_update_status = {
@@ -159,7 +148,6 @@ pub fn PlaylistUpdateView() -> Html {
         let update_snapshot = update_snapshot.clone();
         let scope_load_failed = scope_load_failed.clone();
         let scope_revision = scope_revision.clone();
-        let library_catalog = library_catalog.clone();
         let card_statuses = card_statuses.clone();
         let status_request_revision = status_request_revision.clone();
         Callback::from(move |(): ()| {
@@ -167,7 +155,6 @@ pub fn PlaylistUpdateView() -> Html {
             let update_snapshot = update_snapshot.clone();
             let scope_load_failed = scope_load_failed.clone();
             let scope_revision = scope_revision.clone();
-            let library_catalog = library_catalog.clone();
             let card_statuses = card_statuses.clone();
             let status_request_revision = status_request_revision.clone();
             let request_connection = services.websocket.connection_context();
@@ -213,23 +200,6 @@ pub fn PlaylistUpdateView() -> Html {
                         warn!("Failed to load playlist update status: {err}");
                     }
                 }
-                if services.auth.has_permission(Permission::LibraryRead) {
-                    let response = services.config.get_library_status().await;
-                    if !current_status_response(
-                        request_connection,
-                        services.websocket.connection_context(),
-                        request_revision,
-                        *status_request_revision.borrow(),
-                    ) {
-                        return;
-                    }
-                    match response {
-                        Ok(status) => library_catalog.set(status),
-                        Err(err) => {
-                            warn!("Failed to load Library catalog status: {err}");
-                        }
-                    }
-                }
             });
         })
     };
@@ -246,7 +216,6 @@ pub fn PlaylistUpdateView() -> Html {
     // context bounds their run identity and execution order to one connection.
     {
         let card_statuses = card_statuses.clone();
-        let library_progress = library_progress.clone();
         let reload_update_status = reload_update_status.clone();
         let services = services_ctx.clone();
         let connection_context = connection_context.clone();
@@ -273,12 +242,6 @@ pub fn PlaylistUpdateView() -> Html {
                     EventMessage::PlaylistUpdate(_) | EventMessage::ConfigChange(_) => {
                         reload_update_status.emit(());
                     }
-                    EventMessage::LibraryScanProgress(progress) => {
-                        if progress.summary.result.is_some() {
-                            reload_update_status.emit(());
-                        }
-                        library_progress.set(Some(progress));
-                    }
                     _ => {}
                 }
             });
@@ -297,7 +260,6 @@ pub fn PlaylistUpdateView() -> Html {
         });
     }
 
-    let library_enabled = config_ctx.config.as_ref().is_some_and(|c| c.config.is_library_enabled());
     let imdb_enabled = config_ctx.config.as_ref().is_some_and(|c| c.config.is_imdb_enabled());
     let imdb_updating = use_state(|| false);
     let (input_update_cards, input_update_run_views, bulk_scope) = config_ctx.config.as_ref().map_or_else(
@@ -441,8 +403,6 @@ pub fn PlaylistUpdateView() -> Html {
         })
     };
 
-    let library_progress_view = visible_library_progress(library_progress.as_ref());
-
     let cards_grid = use_node_ref();
     update_card_layout::use_update_card_layout(
         cards_grid.clone(),
@@ -471,31 +431,15 @@ pub fn PlaylistUpdateView() -> Html {
         })}
         </div>
          {html_if!(*scope_load_failed, {
-             <section class="tp__playlist-update-view__library-status tp__playlist-update-view__library-status--error">
+             <section class="tp__playlist-update-view__scope-error">
                  <p role="alert">{translate.t("MESSAGES.PLAYLIST_UPDATE.SCOPE_LOAD_FAILED")}</p>
                  <TextButton name="retry_playlist_update_scope" icon="Refresh" title={translate.t("LABEL.RETRY")}
                      onclick={reload_update_status.reform(|_: String| ())} />
              </section>
          })}
-         {if let Some((message, is_error)) = library_progress_view {
-             html! {
-                 <section
-                     class={classes!(
-                         "tp__playlist-update-view__library-status",
-                         is_error.then_some("tp__playlist-update-view__library-status--error"),
-                     )}
-                     role="status"
-                     aria-live="polite"
-                 >
-                     {message}
-                 </section>
-             }
-         } else {
-             Html::default()
-         }}
          <div class="tp__playlist-update-view__cards">
          <div ref={cards_grid} class="tp__playlist-update-view__cards-grid">
-            {for input_update_run_views.into_iter().map(|view| view.with_library_catalog(library_catalog.as_ref())).filter_map(|view| {
+            {for input_update_run_views.into_iter().filter_map(|view| {
                 let input_id = view.input_id;
                 input_update_cards_by_id.get(&input_id).map(|model| html! {
                     <InputUpdateCard
@@ -507,8 +451,7 @@ pub fn PlaylistUpdateView() -> Html {
                         on_request_accepted={on_request_accepted.clone()}
                         update_revision={available_revision.clone()}
                         on_scope_changed={on_scope_changed.clone()}
-                        can_submit={can_write_playlist && (model.capabilities != InputUpdateCapabilities::Rescan
-                            || (can_write_library && library_enabled))}
+                        can_submit={can_write_playlist}
                     />
                 })
             })}
@@ -531,8 +474,8 @@ mod tests {
 
     use super::{
         classify_bulk_outcome, current_bulk_outcome, playlist_update_card_status_action,
-        reduce_playlist_update_bulk_submission, visible_library_progress, PlaylistUpdateBulkOutcome,
-        PlaylistUpdateBulkSubmissionAction, PlaylistUpdateBulkSubmissionState,
+        reduce_playlist_update_bulk_submission, PlaylistUpdateBulkOutcome, PlaylistUpdateBulkSubmissionAction,
+        PlaylistUpdateBulkSubmissionState,
     };
     use crate::{
         error::Error,
@@ -543,23 +486,14 @@ mod tests {
         services::WebSocketConnectionContext,
     };
     use shared::model::{
-        InputRefreshPolicy, LibraryScanProgressEvent, LibraryScanSummary, LibraryScanSummaryStatus,
-        OperationRunAccepted, PlaylistUpdateProgressEvent, PlaylistUpdateRunId, PlaylistUpdateRunOrder,
-        PlaylistUpdateRunStateEvent, PlaylistUpdateState,
+        InputRefreshPolicy, OperationRunAccepted, PlaylistUpdateProgressEvent, PlaylistUpdateRunId,
+        PlaylistUpdateRunOrder, PlaylistUpdateRunStateEvent, PlaylistUpdateState,
     };
     use std::rc::Rc;
     use yew::Reducible;
 
     #[test]
-    fn playlist_update_action_library_card_uses_common_update_endpoint_not_header_scan() {
-        let source = include_str!("input_update_card.rs");
-        assert!(source.split_whitespace().collect::<String>().contains("services.playlist.update_input("));
-        assert!(!source.contains("props.on_update_library"));
-        assert!(source.contains("InputUpdateCapabilities::Rescan"));
-    }
-
-    #[test]
-    fn playlist_update_view_header_has_only_bulk_action_and_keeps_library_read_and_progress() {
+    fn playlist_update_view_header_keeps_bulk_and_imdb_actions() {
         let source = include_str!("playlist_update_view.rs").split("#[cfg(test)]").next().unwrap();
         let header = source
             .split_once("<div class=\"tp__playlist-update-view__header\">")
@@ -577,20 +511,10 @@ mod tests {
         assert!(header.contains("!connection_context.is_connected()"));
         assert!(!header.contains("tp__config-view__header-tools"));
         assert!(!source.contains("handle_update_content"));
-        assert!(!source.contains("ACTION_UPDATE_LIBRARY"));
-        assert!(!source.contains("library_updating"));
-        assert!(source.contains("services.config.get_library_status().await"));
         assert!(source.contains("services.playlist.update_imdb_ratings().await"));
         assert!(source.contains("MESSAGES.IMDB.SUCCESS"));
         assert!(source.contains("MESSAGES.IMDB.ALREADY_RUNNING"));
         assert!(source.contains("MESSAGES.IMDB.FAIL"));
-        assert!(source.contains("EventMessage::LibraryScanProgress(progress)"));
-        assert!(source.contains("can_write_library && library_enabled"));
-
-        let service = include_str!("../../../services/config_service.rs");
-        assert!(!service.contains("pub async fn update_library("));
-        assert!(service.contains("pub async fn get_library_status("));
-        assert!(!service.contains("pub async fn update_imdb_ratings("));
 
         let playlist_service = include_str!("../../../services/playlist_service.rs");
         assert!(playlist_service.contains("pub async fn update_imdb_ratings("));
@@ -636,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn playlist_update_view_mixed_input_capabilities_keep_run_results_and_library_progress_separate() {
+    fn playlist_update_view_mixed_providers_keep_run_results_separate() {
         use crate::model::{build_input_update_card_models, playlist_update_bulk_scope};
         use shared::{
             model::{ConfigInputDto, ConfigSourceDto, ConfigTargetDto, InputType, SourcesConfigDto},
@@ -644,10 +568,10 @@ mod tests {
         };
         let sources = SourcesConfigDto {
             inputs: [
-                (41, InputType::M3u),
-                (7, InputType::Stalker),
+                (41, InputType::Jellyfin),
+                (7, InputType::Xtream),
                 (3, InputType::XtreamBatch),
-                (9, InputType::Library),
+                (9, InputType::Emby),
             ]
             .into_iter()
             .map(|(id, input_type)| ConfigInputDto {
@@ -676,7 +600,7 @@ mod tests {
             refresh_policy: InputRefreshPolicy::NORMAL,
         }));
         for (input_id, outcome, message) in [
-            (41, PlaylistUpdateState::Success, "M3U completed"),
+            (41, PlaylistUpdateState::Success, "Jellyfin completed"),
             (7, PlaylistUpdateState::Partial, "cluster rejected"),
             (3, PlaylistUpdateState::Failure, "technical input error"),
         ] {
@@ -703,7 +627,7 @@ mod tests {
             context,
         );
         for (input_id, status, detail) in [
-            (41, InputUpdateCardStatus::Success, "M3U completed"),
+            (41, InputUpdateCardStatus::Success, "Jellyfin completed"),
             (7, InputUpdateCardStatus::Partial, "cluster rejected"),
             (3, InputUpdateCardStatus::Failed, "technical input error"),
         ] {
@@ -712,18 +636,6 @@ mod tests {
         }
         assert_eq!(state.for_input(9).status(), InputUpdateCardStatus::Ready);
         assert_eq!(state.for_input(9).details().len(), 0);
-        let library = LibraryScanProgressEvent {
-            summary: LibraryScanSummary {
-                status: LibraryScanSummaryStatus::Success,
-                message: "Library completed".to_owned(),
-                result: None,
-            },
-        };
-        assert!(
-            playlist_update_card_status_action(&EventMessage::LibraryScanProgress(library.clone()), context).is_none()
-        );
-        assert_eq!(visible_library_progress(Some(&library)), Some(("Library completed", false)));
-        assert_eq!(visible_library_progress(None), None);
     }
 
     #[test]
@@ -926,29 +838,6 @@ mod tests {
 
         assert_eq!(state.for_input(7).status(), InputUpdateCardStatus::Failed);
         assert_eq!(state.for_input(7).details(), ["r2 started", "r2 failed"]);
-    }
-
-    #[test]
-    fn library_update_progress_is_absent_without_an_event_and_visible_with_content() {
-        assert_eq!(visible_library_progress(None), None);
-
-        let progress = LibraryScanProgressEvent {
-            summary: LibraryScanSummary {
-                status: LibraryScanSummaryStatus::Success,
-                message: "Scan completed".to_string(),
-                result: None,
-            },
-        };
-        assert_eq!(visible_library_progress(Some(&progress)), Some(("Scan completed", false)));
-
-        let empty = LibraryScanProgressEvent {
-            summary: LibraryScanSummary {
-                status: LibraryScanSummaryStatus::Error,
-                message: "  ".to_string(),
-                result: None,
-            },
-        };
-        assert_eq!(visible_library_progress(Some(&empty)), None);
     }
 
     #[test]

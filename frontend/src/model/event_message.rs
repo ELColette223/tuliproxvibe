@@ -1,7 +1,7 @@
 use crate::model::BusyStatus;
 use shared::model::{
-    ActiveUserConnectionChange, ConfigType, LibraryScanProgressEvent, PlaylistUpdateProgressEvent,
-    PlaylistUpdateRunStateEvent, RecordingTaskDto, StatusCheck, StreamMeterEntry, SystemInfo,
+    ActiveUserConnectionChange, ConfigType, PlaylistUpdateProgressEvent, PlaylistUpdateRunStateEvent, RecordingTaskDto,
+    StatusCheck, StreamMeterEntry, SystemInfo,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -20,7 +20,6 @@ pub enum EventMessage {
     PlaylistUpdateProgress(PlaylistUpdateProgressEvent),
     WebSocketStatus(bool),
     SystemInfoUpdate(SystemInfo),
-    LibraryScanProgress(LibraryScanProgressEvent),
     StreamMeterBatch(Rc<[StreamMeterEntry]>),
     RecordingSnapshot {
         revision: u64,

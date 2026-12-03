@@ -31,8 +31,7 @@ use log::error;
 use shared::{
     model::{
         permission::{Permission, PERM_ALL},
-        ApiProxyConfigDto, AppConfigDto, ConfigType, LibraryScanSummaryStatus, PlaylistUpdateState, StatusCheck,
-        SystemInfo,
+        ApiProxyConfigDto, AppConfigDto, ConfigType, PlaylistUpdateState, StatusCheck, SystemInfo,
     },
     utils::Internable,
 };
@@ -270,10 +269,6 @@ pub fn Home() -> Html {
                     PlaylistUpdateState::Partial => {
                         services_ctx_clone.toastr.warning(translate_clone.t("MESSAGES.PLAYLIST_UPDATE.PARTIAL_FINISH"));
                     }
-                },
-                EventMessage::LibraryScanProgress(progress) => match progress.summary.status {
-                    LibraryScanSummaryStatus::Success => services_ctx_clone.toastr.success(progress.summary.message),
-                    LibraryScanSummaryStatus::Error => services_ctx_clone.toastr.error(progress.summary.message),
                 },
                 _ => {}
             });

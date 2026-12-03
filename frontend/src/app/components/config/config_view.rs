@@ -9,10 +9,9 @@ use crate::{
                     save_modified_plugins, use_plugin_settings, PluginConfigExtensions, PluginConfigTab,
                     PluginSettingsContext,
                 },
-                ApiConfigView, FailoverGroupsConfigView, HdHomerunConfigView, IpCheckConfigView, LibraryConfigView,
-                LogConfigView, MainConfigView, McpConfigView, MessagingConfigView, MetadataUpdateConfigView,
-                PanelConfigView, ProxyConfigView, RecordingConfigView, ReverseProxyConfigView, SchedulesConfigView,
-                WebUiConfigView,
+                ApiConfigView, FailoverGroupsConfigView, HdHomerunConfigView, IpCheckConfigView, LogConfigView,
+                MainConfigView, McpConfigView, MessagingConfigView, MetadataUpdateConfigView, PanelConfigView,
+                ProxyConfigView, RecordingConfigView, ReverseProxyConfigView, SchedulesConfigView, WebUiConfigView,
             },
             input::Input,
             plugin_available, plugin_id_of_tab, use_plugin_ui, validate_credentials, Card, NoSubmitForm, TabItem,
@@ -70,7 +69,6 @@ fn builtin_config_page_view(page: ConfigPage) -> Html {
         ConfigPage::Panel => html! { <PanelConfigView/> },
         ConfigPage::Recording => html! { <RecordingConfigView/> },
         ConfigPage::MetadataUpdate => html! { <MetadataUpdateConfigView/> },
-        ConfigPage::Library => html! { <LibraryConfigView/> },
         ConfigPage::FailoverGroups => html! { <FailoverGroupsConfigView/> },
     }
 }

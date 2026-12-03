@@ -1,23 +1,12 @@
 use super::{is_managed_channel_available, ManagedChannelsEditor};
 mod common;
-mod library;
-mod m3u;
 mod media_server;
 pub(super) use media_server::media_server_flavor_label_key;
-mod staged;
-mod stalker;
 mod xtream;
 
 use self::{
-    common::{InputOptionsForm, OptionsKind},
-    library::LibraryInputForm,
-    m3u::M3uInputForm,
+    common::InputOptionsForm,
     media_server::{MediaServerInputForm, MediaServerSettingsForm},
-    staged::StagedInputForm,
-    stalker::{
-        empty_device_form_state, stalker_options_fields, StalkerDeviceFormAction, StalkerDeviceFormState,
-        StalkerDeviceInputForm, StalkerInputForm,
-    },
     xtream::XtreamInputForm,
 };
 use crate::{
@@ -37,10 +26,9 @@ use shared::{
     concat_string,
     error::TuliproxError,
     model::{
-        ConfigInputAliasDto, ConfigInputDto, ConfigInputOptionsDto, ConfigInputStagedDto, ConfigInputUpdateQualityDto,
-        ConfigProviderDto, EpgSmartMatchConfigDto, EpgSourceDto, FlussonicHlsCatchup, InputFetchMethod, InputType,
-        MediaServerInputConfigDto, MediaServerLibrarySelector, OnConnectErrorPolicy, PluginSummaryDto,
-        ProviderUrlSelectionPolicy, StagedInputType, StalkerDeviceProfileDto, StalkerInputConfigDto,
+        ConfigInputAliasDto, ConfigInputDto, ConfigInputOptionsDto, ConfigInputUpdateQualityDto, ConfigProviderDto,
+        EpgSmartMatchConfigDto, EpgSourceDto, InputFetchMethod, InputType, MediaServerInputConfigDto,
+        MediaServerLibrarySelector, OnConnectErrorPolicy, PluginSummaryDto, ProviderUrlSelectionPolicy,
     },
     utils::{Internable, BATCH_SCHEME_PREFIX},
 };
@@ -107,11 +95,6 @@ const LABEL_PROBE_LIVE: &str = "LABEL.PROBE_LIVE";
 const LABEL_PROBE_VOD: &str = "LABEL.PROBE_VOD";
 const LABEL_PROBE_SERIES: &str = "LABEL.PROBE_SERIES";
 const LABEL_CONTAINER_EXTENSION: &str = "LABEL.CONTAINER_EXTENSION";
-const LABEL_CONTAINER_EXTENSION_SAMPLING: &str = "LABEL.CONTAINER_EXTENSION_SAMPLING";
-const LABEL_CONTAINER_EXTENSION_SAMPLING_MAX_CALLS: &str = "LABEL.CONTAINER_EXTENSION_SAMPLING_MAX_CALLS";
-const LABEL_CONTAINER_EXTENSION_SAMPLING_MIN_INTERVAL: &str = "LABEL.CONTAINER_EXTENSION_SAMPLING_MIN_INTERVAL";
-const LABEL_CONTAINER_EXTENSION_SAMPLING_STOP_AFTER_REFUSALS: &str =
-    "LABEL.CONTAINER_EXTENSION_SAMPLING_STOP_AFTER_REFUSALS";
 const LABEL_RESOLVE_VOD: &str = "LABEL.RESOLVE_VOD";
 const LABEL_RESOLVE_SERIES: &str = "LABEL.RESOLVE_SERIES";
 const LABEL_METADATA: &str = "LABEL.METADATA";
@@ -122,61 +105,21 @@ const LABEL_OPTIONS: &str = "LABEL.OPTIONS";
 const LABEL_EPG: &str = "LABEL.EPG";
 const LABEL_ALIAS: &str = "LABEL.ALIAS";
 const LABEL_MANAGED_CHANNELS: &str = "LABEL.MANAGED_CHANNELS";
-const LABEL_TYPE: &str = "LABEL.TYPE";
-const LABEL_CLUSTER: &str = "LABEL.CLUSTER";
 const LABEL_MEDIA_SERVER: &str = "LABEL.MEDIA_SERVER";
 const LABEL_LIBRARIES: &str = "LABEL.LIBRARIES";
 const LABEL_TOKEN: &str = "LABEL.TOKEN";
 const LABEL_API_KEY: &str = "LABEL.API_KEY";
 const LABEL_USER_ID: &str = "LABEL.USER_ID";
-const LABEL_ACCOUNT_TOKEN: &str = "LABEL.ACCOUNT_TOKEN";
-const LABEL_SERVER_ID: &str = "LABEL.SERVER_ID";
-const LABEL_SERVER_NAME: &str = "LABEL.SERVER_NAME";
-const LABEL_PREFER_HTTPS: &str = "LABEL.PREFER_HTTPS";
-const LABEL_ALLOW_RELAY: &str = "LABEL.ALLOW_RELAY";
 const LABEL_CATALOG_OPTIONS: &str = "LABEL.CATALOG_OPTIONS";
 const LABEL_PAGE_SIZE: &str = "LABEL.PAGE_SIZE";
 const LABEL_REQUEST_DELAY_MS: &str = "LABEL.REQUEST_DELAY_MS";
 const LABEL_INCLUDE_MEDIA_SOURCES: &str = "LABEL.INCLUDE_MEDIA_SOURCES";
-
-fn input_persist_hint_key(staged_input: bool) -> &'static str {
-    if staged_input {
-        "INPUT_FORM.STAGED_PERSIST"
-    } else {
-        "INPUT_FORM.PERSIST"
-    }
-}
 
 fn input_url_hint_key(simple_input: bool) -> &'static str {
     if simple_input {
         "INPUT_FORM.SIMPLE_INPUT.URL"
     } else {
         "INPUT_FORM.URL"
-    }
-}
-
-fn staged_type_options() -> Rc<Vec<String>> {
-    Rc::new(vec![StagedInputType::M3u.to_string(), StagedInputType::Xtream.to_string()])
-}
-
-fn staged_type_from_selection(selections: &[String]) -> StagedInputType {
-    selections.first().and_then(|value| value.parse::<StagedInputType>().ok()).unwrap_or_default()
-}
-
-fn options_kind_for(input_type: InputType, staged_type: StagedInputType) -> OptionsKind {
-    match input_type {
-        InputType::Xtream | InputType::XtreamBatch => OptionsKind::Xtream,
-        InputType::Stalker | InputType::StalkerBatch => OptionsKind::Stalker,
-        InputType::Staged if staged_type == StagedInputType::Xtream => OptionsKind::Xtream,
-        InputType::M3u | InputType::M3uBatch => OptionsKind::M3u,
-        InputType::Staged if staged_type == StagedInputType::M3u => OptionsKind::M3u,
-        InputType::Library
-        | InputType::Emby
-        | InputType::Jellyfin
-        | InputType::Silo
-        | InputType::Plex
-        | InputType::Staged
-        | InputType::Plugin => OptionsKind::Basic,
     }
 }
 
@@ -221,15 +164,6 @@ fn mutate_media_server(
     Some(media_server)
 }
 
-fn mutate_staged(
-    current: &Option<ConfigInputStagedDto>,
-    change: impl FnOnce(&mut ConfigInputStagedDto),
-) -> Option<ConfigInputStagedDto> {
-    let mut staged = current.clone().unwrap_or_default();
-    change(&mut staged);
-    Some(staged)
-}
-
 fn provider_url_selection_policy_label_key(policy: ProviderUrlSelectionPolicy) -> &'static str {
     match policy {
         ProviderUrlSelectionPolicy::ResumeLastWorking => LABEL_PROVIDER_URL_SELECTION_RESUME_LAST_WORKING,
@@ -263,7 +197,6 @@ const LABEL_EDIT_EPG_SMART_MATCH: &str = "LABEL.EDIT_EPG_SMART_MATCH";
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum InputFormPage {
     Main,
-    Device,
     Options,
     Libraries,
     Epg,
@@ -274,7 +207,6 @@ enum InputFormPage {
 
 impl InputFormPage {
     const MAIN: &str = "Main";
-    const DEVICE: &str = "Device";
     const OPTIONS: &str = "Options";
     const LIBRARIES: &str = "Libraries";
     const EPG: &str = "Epg";
@@ -289,7 +221,6 @@ impl FromStr for InputFormPage {
     fn from_str(s: &str) -> Result<Self, TuliproxError> {
         match s {
             Self::MAIN => Ok(InputFormPage::Main),
-            Self::DEVICE => Ok(InputFormPage::Device),
             Self::OPTIONS => Ok(InputFormPage::Options),
             Self::LIBRARIES => Ok(InputFormPage::Libraries),
             Self::EPG => Ok(InputFormPage::Epg),
@@ -308,7 +239,6 @@ impl Display for InputFormPage {
             "{}",
             match *self {
                 InputFormPage::Main => Self::MAIN,
-                InputFormPage::Device => Self::DEVICE,
                 InputFormPage::Options => Self::OPTIONS,
                 InputFormPage::Libraries => Self::LIBRARIES,
                 InputFormPage::Epg => Self::EPG,
@@ -324,7 +254,6 @@ impl Internable for InputFormPage {
     fn intern(self) -> Arc<str> {
         match self {
             Self::Main => Self::MAIN,
-            Self::Device => Self::DEVICE,
             Self::Options => Self::OPTIONS,
             Self::Libraries => Self::LIBRARIES,
             Self::Epg => Self::EPG,
@@ -336,53 +265,20 @@ impl Internable for InputFormPage {
     }
 }
 
-fn input_form_pages(input_type: shared::model::InputType) -> Vec<InputFormPage> {
-    let mut pages = vec![InputFormPage::Main];
-    if input_type.is_stalker() {
-        pages.push(InputFormPage::Device);
+fn input_form_pages(input_type: InputType) -> Vec<InputFormPage> {
+    match input_type {
+        InputType::Xtream | InputType::XtreamBatch => vec![
+            InputFormPage::Main,
+            InputFormPage::Alias,
+            InputFormPage::Options,
+            InputFormPage::Epg,
+            InputFormPage::Provider,
+            InputFormPage::ManagedChannels,
+        ],
+        InputType::Jellyfin | InputType::Emby => {
+            vec![InputFormPage::Main, InputFormPage::Libraries, InputFormPage::ManagedChannels]
+        }
     }
-    if input_type.is_media_server() {
-        pages.push(InputFormPage::Libraries);
-    }
-    if !input_type.is_library() && !input_type.is_staged() && !input_type.is_media_server() {
-        pages.push(InputFormPage::Alias);
-    }
-    if !input_type.is_library() && !input_type.is_media_server() {
-        pages.push(InputFormPage::Options);
-    }
-    if !input_type.is_library() && !input_type.is_staged() && !input_type.is_media_server() {
-        pages.extend([InputFormPage::Epg, InputFormPage::Provider]);
-    }
-    if !input_type.is_staged() {
-        pages.push(InputFormPage::ManagedChannels);
-    }
-    pages
-}
-
-fn normalize_optional_device_field(value: &mut Option<String>) {
-    *value = value.take().and_then(|value| {
-        let value = value.trim();
-        (!value.is_empty()).then(|| value.to_string())
-    });
-}
-
-fn materialize_stalker_config(
-    mut config: StalkerInputConfigDto,
-    mut device: StalkerDeviceProfileDto,
-) -> StalkerInputConfigDto {
-    config.catalog_max_pages = config.catalog_max_pages.filter(|value| *value > 0);
-    normalize_optional_device_field(&mut device.mac_address);
-    normalize_optional_device_field(&mut device.device_profile);
-    normalize_optional_device_field(&mut device.serial_number);
-    normalize_optional_device_field(&mut device.device_id);
-    normalize_optional_device_field(&mut device.device_id2);
-    normalize_optional_device_field(&mut device.signature);
-    normalize_optional_device_field(&mut device.timezone);
-    normalize_optional_device_field(&mut device.locale);
-    normalize_optional_device_field(&mut device.user_agent);
-    normalize_optional_device_field(&mut device.x_user_agent);
-    config.device = (!device.is_empty()).then_some(device);
-    config
 }
 
 generate_form_reducer!(
@@ -396,8 +292,8 @@ generate_form_reducer!(
       XtreamLiveStreamUsePrefix => xtream_live_stream_use_prefix: bool,
       XtreamLiveStreamWithoutExtension => xtream_live_stream_without_extension: bool,
       DisableHlsStreaming => disable_hls_streaming: bool,
-      FlussonicHlsCatchup => flussonic_hls_catchup: FlussonicHlsCatchup,
-      FlussonicHlsCatchupMaxDurationSecs => flussonic_hls_catchup_max_duration_secs: u32,
+
+
       UserAgentStreamIndex => user_agent_stream_index: bool,
       FlussonicHlsAudioTracks => flussonic_hls_audio_tracks: bool,
       ResolveTmdb => resolve_tmdb: bool,
@@ -412,9 +308,9 @@ generate_form_reducer!(
       ProbeLiveIntervalHours => probe_live_interval_hours: u32,
       ResolveFilter => resolve_filter: Option<String>,
       ProbeFilter => probe_filter: Option<String>,
-      StalkerBulkEpg => stalker_bulk_epg: bool,
+
       DefaultContainerExtension => default_container_extension: Option<String>,
-      ContainerExtensionSampling => container_extension_sampling: shared::model::ContainerExtensionSamplingDto,
+
     }
 );
 
@@ -435,8 +331,8 @@ generate_form_reducer!(
         MaxConnections => max_connections: u16,
         SequentialGroup => sequential_group: Option<u32>,
         Method => method: InputFetchMethod,
-        StagedType => staged_type: StagedInputType,
-        Staged => staged: Option<ConfigInputStagedDto>,
+
+
         MediaServer => media_server: Option<MediaServerInputConfigDto>,
         ExpDate => exp_date: Option<i64>,
         CacheDuration => cache_duration: Option<String>,
@@ -491,9 +387,7 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
     let input_options_state: UseReducerHandle<ConfigInputOptionsDtoFormState> =
         use_reducer(|| ConfigInputOptionsDtoFormState { form: ConfigInputOptionsDto::default(), modified: false });
 
-    let is_staged = input_form_state.form.input_type == InputType::Staged || input_form_state.form.staged.is_some();
-    let show_managed =
-        !is_staged && is_managed_channel_available(&plugins, !input_form_state.form.managed_channels.is_empty());
+    let show_managed = is_managed_channel_available(&plugins, !input_form_state.form.managed_channels.is_empty());
     {
         let view_visible = view_visible.clone();
         use_effect_with(show_managed, move |show| {
@@ -509,8 +403,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
     let headers_state = use_state(HashMap::<String, String>::new);
     let providers_state = use_state(Vec::<ConfigProviderDto>::new);
     let providers_dirty_state = use_state(|| false);
-    let stalker_config_state = use_state(StalkerInputConfigDto::default);
-    let stalker_device_state: UseReducerHandle<StalkerDeviceFormState> = use_reducer(empty_device_form_state);
 
     let epg_smart_match_state = use_state(|| None::<EpgSmartMatchConfigDto>);
     let show_smart_match_form_state = use_state(|| false);
@@ -531,8 +423,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
         let headers_state = headers_state.clone();
         let providers_state = providers_state.clone();
         let providers_dirty_state = providers_dirty_state.clone();
-        let stalker_config_state = stalker_config_state.clone();
-        let stalker_device_state = stalker_device_state.clone();
         let deps = (props.block_id, props.input.clone(), config_ctx.clone());
         let view_visible = view_visible.clone();
         use_effect_with(deps, move |(_, cfg, config_ctx)| {
@@ -585,10 +475,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
                 }
                 providers_state.set(display_providers);
                 providers_dirty_state.set(false);
-                stalker_config_state.set(input.stalker.clone().unwrap_or_default());
-                stalker_device_state.dispatch(StalkerDeviceFormAction::SetAll(
-                    input.stalker.as_ref().and_then(|config| config.device.clone()).unwrap_or_default(),
-                ));
             } else {
                 input_form_state.dispatch(ConfigInputFormAction::SetAll(ConfigInputDto::default()));
                 input_options_state.dispatch(ConfigInputOptionsFormAction::SetAll(ConfigInputOptionsDto::default()));
@@ -598,8 +484,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
                 aliases_state.set(Vec::new());
                 providers_state.set(Vec::new());
                 providers_dirty_state.set(false);
-                stalker_config_state.set(StalkerInputConfigDto::default());
-                stalker_device_state.dispatch(StalkerDeviceFormAction::SetAll(StalkerDeviceProfileDto::default()));
             }
             || ()
         });
@@ -920,51 +804,21 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
         })
     };
 
-    let library_input = input_form_state.form.input_type.is_library();
     let media_server_input = input_form_state.form.input_type.is_media_server();
-    let stalker_input = input_form_state.form.input_type.is_stalker();
-    let staged_input = input_form_state.form.input_type.is_staged();
-    let options_input = !library_input && !media_server_input;
 
     let render_main = || match input_form_state.form.input_type {
-        // A plugin input has its own view (`PluginInputView`), chosen in `SourceEditorForm`; this
-        // form only renders the built-in downloaders.
-        shared::model::InputType::Plugin => html! {},
-        shared::model::InputType::M3u | shared::model::InputType::M3uBatch => {
-            html! {
-                <M3uInputForm state={input_form_state.clone()} allow_write={props.allow_write} />
-            }
-        }
-        shared::model::InputType::Xtream | shared::model::InputType::XtreamBatch => html! {
+        InputType::Xtream | InputType::XtreamBatch => html! {
             <XtreamInputForm state={input_form_state.clone()} providers={(*providers_state).clone()} allow_write={props.allow_write} />
         },
-        shared::model::InputType::Stalker | shared::model::InputType::StalkerBatch => html! {
-            <StalkerInputForm state={input_form_state.clone()} config={stalker_config_state.clone()} allow_write={props.allow_write} />
-        },
-        shared::model::InputType::Staged => html! {
-            <StagedInputForm state={input_form_state.clone()} allow_write={props.allow_write} />
-        },
-        shared::model::InputType::Emby
-        | shared::model::InputType::Jellyfin
-        | shared::model::InputType::Silo
-        | shared::model::InputType::Plex => html! {
+        InputType::Emby | InputType::Jellyfin => html! {
             <MediaServerInputForm state={input_form_state.clone()} allow_write={props.allow_write} />
-        },
-        shared::model::InputType::Library => html! {
-            <LibraryInputForm state={input_form_state.clone()} allow_write={props.allow_write} />
         },
     };
 
     let render_options = || {
-        let kind = options_kind_for(input_form_state.form.input_type, input_form_state.form.staged_type);
-        let extra = if stalker_input {
-            stalker_options_fields(&stalker_config_state, props.allow_write, &translate)
-        } else {
-            Html::default()
-        };
         html! {
             <InputOptionsForm state={input_options_state.clone()} headers={headers_state.clone()}
-                allow_write={props.allow_write} kind={kind} {extra} />
+                allow_write={props.allow_write} />
         }
     };
 
@@ -977,8 +831,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
              <Card class="tp__config-view__card">
               if *show_alias_form {
                     <AliasItemForm
-                        input_type={input_form_state.form.input_type}
-                        stalker_auth_mode={stalker_config_state.auth_mode}
                         providers={(*providers_state).clone()}
                         initial={(*edit_alias).clone()}
                         on_submit={handle_add_alias_item}
@@ -1318,8 +1170,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
         let aliases_state = aliases_state.clone();
         let providers_state = providers_state.clone();
         let providers_dirty_state = providers_dirty_state.clone();
-        let stalker_config_state = stalker_config_state.clone();
-        let stalker_device_state = stalker_device_state.clone();
 
         Callback::from(move |_| {
             let mut input = input_form_state.data().clone();
@@ -1327,12 +1177,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
             let options = input_options_state.data();
             input.options = if options.is_empty() { None } else { Some(options.clone()) };
 
-            if input.input_type.is_staged() {
-                input.staged.get_or_insert_with(ConfigInputStagedDto::default);
-                input.sequential_group = None;
-            } else {
-                input.staged = None;
-            }
             if input.input_type.is_media_server() {
                 input.media_server.get_or_insert_with(MediaServerInputConfigDto::default);
             } else {
@@ -1367,15 +1211,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
                 input.provider = Some(providers);
             }
 
-            if input.input_type.is_stalker() {
-                input.stalker = Some(materialize_stalker_config(
-                    (*stalker_config_state).clone(),
-                    stalker_device_state.data().clone(),
-                ));
-            } else {
-                input.stalker = None;
-            }
-
             if let Some(on_apply) = &on_apply {
                 on_apply.emit(input);
             } else if let (Some(ctx), Some(block_id)) = (&source_editor_ctx, block_id) {
@@ -1397,9 +1232,6 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
     };
 
     let render_managed = || {
-        if input_form_state.form.input_type == InputType::Staged || input_form_state.form.staged.is_some() {
-            return Html::default();
-        }
         html! {<ManagedChannelsEditor target={false} allow_write={props.allow_write}
         bindings={input_form_state.form.managed_channels.iter().cloned().map(|plugin|shared::model::ManagedChannelBinding{plugin,stage:shared::model::ManagedChannelStage::AfterFilter}).collect::<Vec<_>>()}
         on_change={{let state=input_form_state.clone();Callback::from(move |bindings:Vec<shared::model::ManagedChannelBinding>|state.dispatch(ConfigInputFormAction::ManagedChannels(bindings.into_iter().map(|binding|binding.plugin).collect())))}}/>}
@@ -1413,29 +1245,24 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
                 <Panel value={InputFormPage::Main.intern()} active={view_visible.intern()}>
                     {render_main()}
                 </Panel>
-                { html_if!(stalker_input, {
-                    <Panel value={InputFormPage::Device.intern()} active={view_visible.intern()}>
-                        <StalkerDeviceInputForm state={stalker_device_state.clone()} allow_write={props.allow_write} />
-                    </Panel>
-                })}
                 { html_if!(media_server_input, {
                     <Panel value={InputFormPage::Libraries.intern()} active={view_visible.intern()}>
                     <MediaServerSettingsForm state={input_form_state.clone()} allow_write={props.allow_write} />
                     </Panel>
                 })}
-                { html_if!(!library_input && !staged_input && !media_server_input, {
+                { html_if!(!media_server_input, {
                     <Panel value={InputFormPage::Alias.intern()} active={view_visible.intern()}>
                     {render_alias()}
                     </Panel>
                 })}
-                { html_if!(options_input, {
+                { html_if!(!media_server_input, {
                  <>
                   <Panel value={InputFormPage::Options.intern()} active={view_visible.intern()}>
                    {render_options()}
                   </Panel>
                     </>
                 })}
-                { html_if!(!library_input && !staged_input && !media_server_input, {
+                { html_if!(!media_server_input, {
                  <>
                   <Panel value={InputFormPage::Provider.intern()} active={view_visible.intern()}>
                    {render_provider()}
@@ -1462,21 +1289,18 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
         html! {
             <div class={concat_string!("tp__source-editor-form__sidebar", if button_disabled {" disabled"} else {""})}>
             <IconButton class={format!("tp__app-sidebar-menu--{}{}", InputFormPage::Main, if *view_visible == InputFormPage::Main { " active" } else {""})}  icon="Settings" hint={translate.t(LABEL_MAIN)} name={InputFormPage::Main.to_string()} onclick={&handle_menu_click}></IconButton>
-            {html_if!(stalker_input, {
-            <IconButton class={format!("tp__app-sidebar-menu--{}{}", InputFormPage::Device, if *view_visible == InputFormPage::Device { " active" } else {""})} icon="Receiver" hint={translate.t("LABEL.DEVICE")} name={InputFormPage::Device.to_string()} onclick={&handle_menu_click}></IconButton>
-            })}
             {html_if!(media_server_input, {
             <IconButton class={format!("tp__app-sidebar-menu--{}{}", InputFormPage::Libraries, if *view_visible == InputFormPage::Libraries { " active" } else {""})}  icon="VideoConfig" hint={translate.t(LABEL_MEDIA_SERVER)} name={InputFormPage::Libraries.to_string()} onclick={&handle_menu_click}></IconButton>
             })}
-            {html_if!(!library_input && !staged_input && !media_server_input, {
+            {html_if!(!media_server_input, {
             <IconButton class={format!("tp__app-sidebar-menu--{}{}", InputFormPage::Alias, if *view_visible == InputFormPage::Alias { " active" } else {""})}  icon="Alias" hint={translate.t(LABEL_ALIAS)} name={InputFormPage::Alias.to_string()} onclick={&handle_menu_click}></IconButton>
             })}
-            { html_if!(options_input, {
+            { html_if!(!media_server_input, {
                 <>
             <IconButton class={format!("tp__app-sidebar-menu--{}{}", InputFormPage::Options, if *view_visible == InputFormPage::Options { " active" } else {""})}  icon="Options" hint={translate.t(LABEL_OPTIONS)} name={InputFormPage::Options.to_string()} onclick={&handle_menu_click}></IconButton>
                 </>
              })}
-            { html_if!(!library_input && !staged_input && !media_server_input, {
+            { html_if!(!media_server_input, {
                 <>
             <IconButton class={format!("tp__app-sidebar-menu--{}{}", InputFormPage::Epg, if *view_visible == InputFormPage::Epg { " active" } else {""})}  icon="Epg" hint={translate.t(LABEL_EPG)} name={InputFormPage::Epg.to_string()} onclick={&handle_menu_click}></IconButton>
             <IconButton class={format!("tp__app-sidebar-menu--{}{}", InputFormPage::Provider, if *view_visible == InputFormPage::Provider { " active" } else {""})}  icon="Dns" hint={translate.t(LABEL_PROVIDER)} name={InputFormPage::Provider.to_string()} onclick={&handle_menu_click}></IconButton>
@@ -1514,7 +1338,7 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::model::{MediaServerLibraryKind, MediaServerLibrarySelectorDetailsDto, StalkerAuthMode};
+    use shared::model::{MediaServerLibraryKind, MediaServerLibrarySelectorDetailsDto};
     use yew::Reducible;
 
     #[test]
@@ -1528,44 +1352,6 @@ mod tests {
         assert_eq!(InputFormPage::from_str(InputFormPage::MANAGED_CHANNELS).ok(), Some(InputFormPage::ManagedChannels));
         assert_eq!(InputFormPage::ManagedChannels.to_string(), InputFormPage::MANAGED_CHANNELS);
         assert!(input_form_pages(shared::model::InputType::Xtream).contains(&InputFormPage::ManagedChannels));
-        assert!(!input_form_pages(shared::model::InputType::Staged).contains(&InputFormPage::ManagedChannels));
-    }
-
-    #[test]
-    fn stalker_device_page_is_directly_after_main() {
-        assert_eq!(InputFormPage::from_str(InputFormPage::DEVICE).ok(), Some(InputFormPage::Device));
-        assert_eq!(InputFormPage::Device.to_string(), InputFormPage::DEVICE);
-        assert_eq!(
-            input_form_pages(shared::model::InputType::Stalker)[..2],
-            [InputFormPage::Main, InputFormPage::Device]
-        );
-        assert!(!input_form_pages(shared::model::InputType::Xtream).contains(&InputFormPage::Device));
-    }
-
-    #[test]
-    fn stalker_materialization_normalizes_device_without_losing_settings() {
-        let config = StalkerInputConfigDto {
-            auth_mode: StalkerAuthMode::CredentialsOnly,
-            size_caps: Some(shared::model::stalker::StalkerActionSizeCapDto::default()),
-            catalog_max_pages: Some(0),
-            ..Default::default()
-        };
-        let device = StalkerDeviceProfileDto {
-            mac_address: Some("  ".to_string()),
-            signature: Some(" signature ".to_string()),
-            ..Default::default()
-        };
-
-        let materialized = materialize_stalker_config(config, device);
-
-        assert_eq!(materialized.auth_mode, StalkerAuthMode::CredentialsOnly);
-        assert!(materialized.size_caps.is_some());
-        assert_eq!(materialized.catalog_max_pages, None);
-        assert_eq!(materialized.device.as_ref().and_then(|value| value.mac_address.as_deref()), None);
-        assert_eq!(materialized.device.and_then(|value| value.signature), Some("signature".to_string()));
-        assert!(materialize_stalker_config(StalkerInputConfigDto::default(), StalkerDeviceProfileDto::default())
-            .device
-            .is_none());
     }
 
     #[test]
@@ -1575,57 +1361,24 @@ mod tests {
     }
 
     #[test]
-    fn staged_inputs_use_staged_persist_hint() {
-        assert_eq!(input_persist_hint_key(true), "INPUT_FORM.STAGED_PERSIST");
-        assert_eq!(input_persist_hint_key(false), "INPUT_FORM.PERSIST");
-    }
-
-    #[test]
-    fn m3u_update_quality_is_visible_only_for_cluster_capable_input_types() {
-        let cases = [
-            (InputType::Xtream, StagedInputType::M3u, true),
-            (InputType::XtreamBatch, StagedInputType::M3u, true),
-            (InputType::Stalker, StagedInputType::M3u, true),
-            (InputType::StalkerBatch, StagedInputType::M3u, true),
-            (InputType::Staged, StagedInputType::Xtream, true),
-            (InputType::M3u, StagedInputType::M3u, true),
-            (InputType::M3uBatch, StagedInputType::M3u, true),
-            (InputType::Staged, StagedInputType::M3u, true),
-            (InputType::Library, StagedInputType::M3u, false),
-            (InputType::Emby, StagedInputType::M3u, false),
-            (InputType::Jellyfin, StagedInputType::M3u, false),
-            (InputType::Silo, StagedInputType::M3u, false),
-            (InputType::Plex, StagedInputType::M3u, false),
-        ];
-
-        for (input_type, staged_type, expected) in cases {
-            assert_eq!(options_kind_for(input_type, staged_type).supports_update_quality(), expected);
-        }
-    }
-
-    #[test]
-    fn container_extension_sampling_is_visible_only_for_stalker_inputs() {
-        let cases = [
-            (InputType::Stalker, StagedInputType::M3u, true),
-            (InputType::StalkerBatch, StagedInputType::M3u, true),
-            (InputType::Xtream, StagedInputType::M3u, false),
-            (InputType::XtreamBatch, StagedInputType::M3u, false),
-            (InputType::M3u, StagedInputType::M3u, false),
-            (InputType::M3uBatch, StagedInputType::M3u, false),
-            (InputType::Staged, StagedInputType::Xtream, false),
-            (InputType::Staged, StagedInputType::M3u, false),
-            (InputType::Library, StagedInputType::M3u, false),
-            (InputType::Emby, StagedInputType::M3u, false),
-            (InputType::Jellyfin, StagedInputType::M3u, false),
-            (InputType::Silo, StagedInputType::M3u, false),
-            (InputType::Plex, StagedInputType::M3u, false),
-        ];
-
-        for (input_type, staged_type, expected) in cases {
+    fn supported_inputs_offer_their_existing_editor_pages() {
+        for kind in [InputType::Xtream, InputType::XtreamBatch] {
             assert_eq!(
-                options_kind_for(input_type, staged_type).supports_container_extension_sampling(),
-                expected,
-                "unexpected sampling visibility for {input_type:?} / {staged_type:?}"
+                input_form_pages(kind),
+                [
+                    InputFormPage::Main,
+                    InputFormPage::Alias,
+                    InputFormPage::Options,
+                    InputFormPage::Epg,
+                    InputFormPage::Provider,
+                    InputFormPage::ManagedChannels
+                ]
+            );
+        }
+        for kind in [InputType::Jellyfin, InputType::Emby] {
+            assert_eq!(
+                input_form_pages(kind),
+                [InputFormPage::Main, InputFormPage::Libraries, InputFormPage::ManagedChannels]
             );
         }
     }
@@ -1648,31 +1401,6 @@ mod tests {
         assert!(state.modified());
         let applied = state.form.clone();
         assert_eq!(applied.update_quality, updated);
-    }
-
-    #[test]
-    fn flussonic_catchup_reducer_loads_changes_and_serializes_select_values() -> Result<(), serde_json::Error> {
-        let loaded = ConfigInputOptionsDto {
-            flussonic_hls_catchup: FlussonicHlsCatchup::BoundedArchive,
-            user_agent_stream_index: true,
-            ..ConfigInputOptionsDto::default()
-        };
-        let state = Rc::new(ConfigInputOptionsDtoFormState { form: ConfigInputOptionsDto::default(), modified: false })
-            .reduce(ConfigInputOptionsFormAction::SetAll(loaded.clone()));
-        assert_eq!(state.form, loaded);
-        assert!(!state.modified());
-        let state = state.reduce(ConfigInputOptionsFormAction::FlussonicHlsCatchupMaxDurationSecs(1800));
-        assert!(state.modified());
-        for value in [FlussonicHlsCatchup::Native, FlussonicHlsCatchup::BoundedArchive] {
-            let changed = state.clone().reduce(ConfigInputOptionsFormAction::FlussonicHlsCatchup(value));
-            assert!(changed.modified());
-            assert!(changed.form.user_agent_stream_index);
-            let saved = serde_json::to_string(changed.data())?;
-            let reloaded: ConfigInputOptionsDto = serde_json::from_str(&saved)?;
-            assert_eq!(reloaded.flussonic_hls_catchup, value);
-            assert_eq!(reloaded.flussonic_hls_catchup_max_duration_secs, 1800);
-        }
-        Ok(())
     }
 
     #[test]
@@ -1717,7 +1445,11 @@ mod tests {
 #[cfg(all(test, target_arch = "wasm32"))]
 mod browser_tests {
     use super::*;
-    use crate::{hooks::IconContext, i18n::I18nProvider, provider::DialogProvider};
+    use crate::{
+        hooks::IconContext,
+        i18n::I18nProvider,
+        provider::{DialogProvider, ServiceContextProvider},
+    };
     use gloo_timers::future::TimeoutFuture;
     use std::{rc::Rc, sync::Arc};
     use wasm_bindgen::JsCast;
@@ -1727,27 +1459,29 @@ mod browser_tests {
 
     wasm_bindgen_test_configure!(run_in_browser);
 
-    fn m3u_input(name: &str) -> ConfigInputDto {
-        ConfigInputDto { name: Arc::<str>::from(name), input_type: shared::model::InputType::M3u, ..Default::default() }
+    fn xtream_input(name: &str) -> ConfigInputDto {
+        ConfigInputDto { name: Arc::<str>::from(name), input_type: InputType::Xtream, ..Default::default() }
     }
 
     #[component]
-    fn M3uRefreshHarness() -> Html {
-        let input = use_state(|| m3u_input("first"));
+    fn XtreamRefreshHarness() -> Html {
+        let input = use_state(|| xtream_input("first"));
         let icons = use_state(|| IconContext::new(&vec![]));
         let on_switch = {
             let input = input.clone();
-            Callback::from(move |_| input.set(m3u_input("second")))
+            Callback::from(move |_| input.set(xtream_input("second")))
         };
 
         html! {
             <yew::ContextProvider<yew::UseStateHandle<IconContext>> context={icons}>
+                <ServiceContextProvider config={crate::model::WebConfig::default()}>
                 <DialogProvider>
                     <I18nProvider>
-                        <button id="switch-m3u-input" onclick={on_switch}>{"switch"}</button>
+                        <button id="switch-xtream-input" onclick={on_switch}>{"switch"}</button>
                         <ConfigInputView input={Some(Rc::new((*input).clone()))} />
                     </I18nProvider>
                 </DialogProvider>
+                </ServiceContextProvider>
             </yew::ContextProvider<yew::UseStateHandle<IconContext>>>
         }
     }
@@ -1766,17 +1500,17 @@ mod browser_tests {
     }
 
     #[wasm_bindgen_test(async)]
-    async fn m3u_form_refreshes_when_selected_input_changes() -> Result<(), wasm_bindgen::JsValue> {
+    async fn xtream_form_refreshes_when_selected_input_changes() -> Result<(), wasm_bindgen::JsValue> {
         let document = gloo_utils::document();
         let body = document.body().ok_or_else(|| wasm_bindgen::JsValue::from_str("test document has no body"))?;
         let root = document.create_element("div")?;
         body.append_child(&root)?;
-        let handle = Renderer::<M3uRefreshHarness>::with_root(root.clone()).render();
+        let handle = Renderer::<XtreamRefreshHarness>::with_root(root.clone()).render();
         settle_render().await;
         assert_eq!(rendered_name(&root).as_deref(), Some("first"));
 
         let switch = root
-            .query_selector("#switch-m3u-input")?
+            .query_selector("#switch-xtream-input")?
             .ok_or_else(|| wasm_bindgen::JsValue::from_str("switch button was not rendered"))?
             .dyn_into::<HtmlElement>()
             .map_err(|_| wasm_bindgen::JsValue::from_str("switch button has the wrong element type"))?;

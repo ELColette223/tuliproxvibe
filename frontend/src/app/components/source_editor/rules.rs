@@ -1,7 +1,7 @@
 use crate::app::components::{Block, BlockType, Connection};
 
 /// Determines whether two blocks can be connected based on explicit editor rules.
-/// Allowed: Provider Input -> Target, Staged Input -> Provider Input, Target -> Output.
+/// Allowed: Input -> Target, Target -> Output.
 /// Target can have multiple Inputs.
 /// Output can only have one Target.
 /// Target can connect to:
@@ -15,27 +15,10 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
         return false;
     }
 
-    // Identify block categories
-    let is_target_input = from_block.block_type.is_input() && !matches!(from_block.block_type, BlockType::InputStaged);
-    let from_is_staged = matches!(from_block.block_type, BlockType::InputStaged);
-    let is_target = from_block.block_type.is_target();
-    let to_is_target = to_block.block_type.is_target();
-    let to_is_child_input = to_block.block_type.is_chainable_input();
+    let from_is_target = from_block.block_type.is_target();
     let to_is_output = to_block.block_type.is_output();
-
-    // Only allow Provider Input -> Target OR Staged Input -> Provider Input OR Target -> Output
-    let valid_direction =
-        (is_target_input && to_is_target) || (from_is_staged && to_is_child_input) || (is_target && to_is_output);
-    if !valid_direction {
+    if !((from_block.block_type.is_input() && to_block.block_type.is_target()) || (from_is_target && to_is_output)) {
         return false;
-    }
-    // A provider input can have only one staged overlay connection.
-    if from_is_staged && to_is_child_input {
-        let stage_has_provider = connections.iter().any(|c| c.from == from_block.id);
-        let provider_has_stage = connections.iter().any(|c| c.to == to_block.id);
-        if stage_has_provider || provider_has_stage {
-            return false;
-        }
     }
 
     // Prevent duplicate connection
@@ -51,8 +34,8 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
         }
     }
 
-    // 6Per-target output type limits
-    if is_target && to_is_output {
+    // Per-target output type limits
+    if to_is_output {
         let from_id = from_block.id;
 
         // Count how many connections this Target already has to each output type
@@ -104,33 +87,15 @@ mod tests {
     }
 
     #[test]
-    fn staged_input_cannot_connect_directly_to_target() {
-        let staged = block(1, BlockType::InputStaged);
-        let target = block(2, BlockType::Target);
+    fn provider_inputs_connect_to_targets_but_not_to_each_other() {
+        let xtream = block(1, BlockType::InputXtream);
+        let media = block(2, BlockType::InputMediaServer);
+        let target = block(3, BlockType::Target);
+        let blocks = [xtream.clone(), media.clone(), target.clone()];
 
-        assert!(!can_connect(&staged, &target, &[], &[staged.clone(), target.clone()]));
-    }
-
-    #[test]
-    fn staged_input_can_connect_to_provider_input() {
-        let staged = block(1, BlockType::InputStaged);
-        let provider = block(2, BlockType::InputXtream);
-
-        assert!(can_connect(&staged, &provider, &[], &[staged.clone(), provider.clone()]));
-    }
-
-    #[test]
-    fn staged_input_can_connect_to_only_one_provider_input() {
-        let staged = block(1, BlockType::InputStaged);
-        let first_provider = block(2, BlockType::InputXtream);
-        let second_provider = block(3, BlockType::InputXtream);
-        let connections = [Connection { from: staged.id, to: first_provider.id }];
-
-        assert!(!can_connect(
-            &staged,
-            &second_provider,
-            &connections,
-            &[staged.clone(), first_provider, second_provider.clone()],
-        ));
+        assert!(can_connect(&xtream, &target, &[], &blocks));
+        assert!(can_connect(&media, &target, &[], &blocks));
+        assert!(!can_connect(&xtream, &media, &[], &blocks));
+        assert!(!can_connect(&media, &xtream, &[], &blocks));
     }
 }

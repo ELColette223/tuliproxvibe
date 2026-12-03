@@ -14,7 +14,7 @@ use crate::{
     model::{BusyStatus, EventMessage, ExplorerSourceType},
 };
 use shared::{
-    model::{InputType, PlaylistRequest, PlaylistRequestM3u, PlaylistRequestXtream},
+    model::{PlaylistRequest, PlaylistRequestXtream},
     utils::Internable,
 };
 use std::rc::Rc;
@@ -40,7 +40,6 @@ pub fn PlaylistSourceSelector(props: &PlaylistSourceSelectorProps) -> Html {
     let active_source = use_state(|| ExplorerSourceType::Hosted);
     let loading = use_state(|| false);
     let picker_expanded = use_state(|| true);
-    let custom_provider = use_state(|| InputType::Xtream);
     let username_ref = use_node_ref();
     let password_ref = use_node_ref();
     let url_ref = use_node_ref();
@@ -126,13 +125,11 @@ pub fn PlaylistSourceSelector(props: &PlaylistSourceSelectorProps) -> Html {
     let handle_custom_source = {
         let services = services_ctx.clone();
         let translate = translate.clone();
-        let set_custom_provider = custom_provider.clone();
         let handle_source_download = handle_source_download.clone();
         let u_ref = username_ref.clone();
         let p_ref = password_ref.clone();
         let url_ref = url_ref.clone();
         Callback::from(move |_| {
-            let is_xtream = matches!(*set_custom_provider, InputType::Xtream);
             let url = if let Some(input) = url_ref.cast::<HtmlInputElement>() {
                 input.value().trim().to_owned()
             } else {
@@ -140,38 +137,23 @@ pub fn PlaylistSourceSelector(props: &PlaylistSourceSelectorProps) -> Html {
                 return;
             };
 
-            let mut valid = true;
             if url.is_empty() {
                 services.toastr.error(translate.t("MESSAGES.PLAYLIST_UPDATE.URL_MANDATORY"));
-                valid = false;
+                return;
             }
-            let (username, password) = if is_xtream {
-                let (username, password) = match (u_ref.cast::<HtmlInputElement>(), p_ref.cast::<HtmlInputElement>()) {
-                    (Some(u), Some(p)) => (u.value().trim().to_owned(), p.value().trim().to_owned()),
-                    _ => (String::new(), String::new()),
-                };
-
-                if username.is_empty() || password.is_empty() {
-                    services.toastr.error(translate.t("MESSAGES.PLAYLIST_UPDATE.USERNAME_PASSWORD_MANDATORY"));
-                    valid = false;
-                }
-                (Some(username), Some(password))
-            } else {
-                (None, None)
+            let (username, password) = match (u_ref.cast::<HtmlInputElement>(), p_ref.cast::<HtmlInputElement>()) {
+                (Some(u), Some(p)) => (u.value().trim().to_owned(), p.value().trim().to_owned()),
+                _ => (String::new(), String::new()),
             };
-
-            if valid {
-                let request = if is_xtream {
-                    PlaylistRequest::CustomXtream(PlaylistRequestXtream {
-                        username: username.unwrap_or_default(),
-                        password: password.unwrap_or_default(),
-                        url,
-                    })
-                } else {
-                    PlaylistRequest::CustomM3u(PlaylistRequestM3u { url })
-                };
-                handle_source_download.emit(request);
+            if username.is_empty() || password.is_empty() {
+                services.toastr.error(translate.t("MESSAGES.PLAYLIST_UPDATE.USERNAME_PASSWORD_MANDATORY"));
+                return;
             }
+            handle_source_download.emit(PlaylistRequest::CustomXtream(PlaylistRequestXtream {
+                username,
+                password,
+                url,
+            }));
         })
     };
 
@@ -247,35 +229,28 @@ pub fn PlaylistSourceSelector(props: &PlaylistSourceSelectorProps) -> Html {
         let username_ref = username_ref.clone();
         let password_ref = password_ref.clone();
         let url_ref = url_ref.clone();
-        let set_custom_provider = custom_provider.clone();
         let handle_key_down = handle_key_down.clone();
         move || {
             html! {
                 <div class="tp__playlist-source-selector__source-custom">
                   <div class="tp__playlist-source-selector__source-custom-body">
                   <NoSubmitForm>
-                  {
-                    html_if!(matches!(*set_custom_provider, InputType::Xtream), {
-                       <>
-                        <Input
-                            label={translate.t("LABEL.USERNAME")}
-                            field_id={Some("PLAYLIST_SOURCE_SELECTOR.USERNAME".to_string())}
-                            input_ref={username_ref}
-                            name="username"
-                            autocomplete={true}
-                        />
-                        <Input
-                            label={translate.t("LABEL.PASSWORD")}
-                            field_id={Some("PLAYLIST_SOURCE_SELECTOR.PASSWORD".to_string())}
-                            input_ref={password_ref}
-                            name="password"
-                            hidden={true}
-                            autocomplete={false}
-                            onkeydown={handle_key_down.clone()}
-                        />
-                       </>
-                      })
-                  }
+                    <Input
+                        label={translate.t("LABEL.USERNAME")}
+                        field_id={Some("PLAYLIST_SOURCE_SELECTOR.USERNAME".to_string())}
+                        input_ref={username_ref}
+                        name="username"
+                        autocomplete={true}
+                    />
+                    <Input
+                        label={translate.t("LABEL.PASSWORD")}
+                        field_id={Some("PLAYLIST_SOURCE_SELECTOR.PASSWORD".to_string())}
+                        input_ref={password_ref}
+                        name="password"
+                        hidden={true}
+                        autocomplete={false}
+                        onkeydown={handle_key_down.clone()}
+                    />
                     <Input
                         label={translate.t("LABEL.URL")}
                         field_id={Some("PLAYLIST_SOURCE_SELECTOR.URL".to_string())}
@@ -292,9 +267,6 @@ pub fn PlaylistSourceSelector(props: &PlaylistSourceSelectorProps) -> Html {
             }
         }
     };
-
-    let set_custom_provider_1 = custom_provider.clone();
-    let set_custom_provider_2 = custom_provider.clone();
 
     html! {
       <div class="tp__playlist-source-selector tp__list-list">
@@ -318,22 +290,7 @@ pub fn PlaylistSourceSelector(props: &PlaylistSourceSelectorProps) -> Html {
                     <RadioButtonGroup options={source_types.clone()}
                                   selected={Rc::new(vec![(*active_source).to_string()])}
                                   on_select={handle_source_select} />
-                    {
-                        html_if! {
-                        *active_source == ExplorerSourceType::Custom,
-                        {
-                            <div class="tp__playlist-source-selector__source-custom-options">
-                               <TextButton class={if matches!(*custom_provider, InputType::Xtream) {"active"} else {""} }
-                                        name={"xtream_source"} title={translate.t("LABEL.XTREAM")} icon={"Playlist"}
-                                        onclick={move |_| set_custom_provider_1.set(InputType::Xtream)}/>
-                               <TextButton class={if matches!(*custom_provider, InputType::M3u) {"active"} else {""} }
-                                        name={"m3u_source"} title={translate.t("LABEL.M3U")} icon={"Playlist"}
-                                        onclick={move |_| set_custom_provider_2.set(InputType::M3u)}/>
-                            </div>
-                        }
-                      }
-                    }
-                </div>
+                 </div>
                 <div class="tp__playlist-source-selector__source-picker__body">
                     <Panel value={ExplorerSourceType::Hosted.intern()} active={active_source.intern()}>
                         { render_hosted() }

@@ -6,11 +6,10 @@ use crate::app::{
     ConfigContext,
 };
 use shared::{
-    defaults::{default_secret, is_default_supported_library_extensions},
+    defaults::default_secret,
     model::{
-        ApiProxyConfigDto, AppConfigDto, HdHomeRunConfigDto, LibraryConfigDto, LibraryMetadataConfigDto,
-        LibraryPlaylistConfigDto, LogConfigDto, ReverseProxyConfigDto, ReverseProxyDisabledHeaderConfigDto,
-        StreamConfigDto, TargetOutputDto, TargetUserDto, ThumbnailConfigDto, WebUiConfigDto,
+        ApiProxyConfigDto, AppConfigDto, HdHomeRunConfigDto, LogConfigDto, ReverseProxyConfigDto,
+        ReverseProxyDisabledHeaderConfigDto, StreamConfigDto, TargetOutputDto, TargetUserDto, WebUiConfigDto,
     },
 };
 use std::sync::OnceLock;
@@ -198,7 +197,6 @@ fn apply_setup_config_forms(config: &mut shared::model::ConfigDto, forms: Vec<Co
             ConfigForm::Proxy(_, proxy_cfg) => config.proxy = Some(proxy_cfg),
             ConfigForm::IpCheck(_, ipcheck_cfg) => config.ipcheck = Some(ipcheck_cfg),
             ConfigForm::Mcp(_, mcp_cfg) => update_mcp_field(config, mcp_cfg),
-            ConfigForm::Library(_, library_cfg) => apply_setup_library_form(config, library_cfg),
             ConfigForm::FailoverGroups(_, failover_groups_cfg) => {
                 config.failover_groups = (!failover_groups_cfg.is_default()).then_some(failover_groups_cfg);
             }
@@ -208,30 +206,12 @@ fn apply_setup_config_forms(config: &mut shared::model::ConfigDto, forms: Vec<Co
     }
 }
 
-fn is_setup_library_toggle_only_update(cfg: &LibraryConfigDto) -> bool {
-    cfg.scan_directories.is_empty()
-        && (cfg.supported_extensions.is_empty() || is_default_supported_library_extensions(&cfg.supported_extensions))
-        && cfg.metadata == LibraryMetadataConfigDto::default()
-        && cfg.playlist == LibraryPlaylistConfigDto::default()
-        && cfg.thumbnails == ThumbnailConfigDto::default()
-}
-
 fn apply_setup_hdhomerun_form(config: &mut shared::model::ConfigDto, hdhr_cfg: HdHomeRunConfigDto) {
     if hdhr_cfg.is_empty() {
         config.hdhomerun = None;
     } else {
         config.hdhomerun = Some(hdhr_cfg);
     }
-}
-
-fn apply_setup_library_form(config: &mut shared::model::ConfigDto, library_cfg: LibraryConfigDto) {
-    if let Some(existing) = config.library.as_mut() {
-        if is_setup_library_toggle_only_update(&library_cfg) {
-            existing.enabled = library_cfg.enabled;
-            return;
-        }
-    }
-    config.library = Some(library_cfg);
 }
 
 fn apply_setup_webui_form(config: &mut shared::model::ConfigDto, web_ui_cfg: WebUiConfigDto, modified: bool) {
@@ -384,8 +364,8 @@ mod tests {
     use crate::app::{components::map_sources_to_playlist_rows, ConfigContext};
     use shared::model::{
         view_type::ViewType, AppConfigDto, ConfigInputDto, ContentSecurityPolicyConfigDto, HdHomeRunConfigDto,
-        HdHomeRunDeviceConfigDto, LibraryConfigDto, LibraryScanDirectoryDto, MetadataUpdateConfigDto,
-        ReverseProxyConfigDto, SourcesConfigDto, StreamInfoConfigDto, WebAuthConfigDto, WebUiConfigDto,
+        HdHomeRunDeviceConfigDto, MetadataUpdateConfigDto, ReverseProxyConfigDto, SourcesConfigDto,
+        StreamInfoConfigDto, WebAuthConfigDto, WebUiConfigDto,
     };
     use std::rc::Rc;
 
@@ -507,7 +487,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![
                 ConfigInputDto { name: "".intern(), input_type: InputType::Xtream, ..Default::default() },
-                ConfigInputDto { name: "".intern(), input_type: InputType::M3u, ..Default::default() },
+                ConfigInputDto { name: "".intern(), input_type: InputType::Emby, ..Default::default() },
             ],
             sources: vec![ConfigSourceDto { inputs: vec!["".intern(), "".intern()], targets: vec![] }],
             ..Default::default()
@@ -516,21 +496,6 @@ mod tests {
         let rows = map_sources_to_playlist_rows(&sources);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0.len(), 2);
-    }
-
-    #[test]
-    fn setup_library_form_keeps_payload_when_disabled() {
-        let config_ctx = ConfigContext { config: Some(Rc::new(AppConfigDto::default())), api_proxy: None };
-        let mut form_state = crate::app::components::setup::SetupConfigFormState::default();
-        let mut library = LibraryConfigDto { enabled: false, ..Default::default() };
-        library
-            .scan_directories
-            .push(shared::model::LibraryScanDirectoryDto { path: "/media".to_string(), ..Default::default() });
-
-        form_state.update_form(ConfigForm::Library(true, library.clone()));
-        let app_cfg = build_setup_app_config(&config_ctx, &form_state, SourcesConfigDto::default());
-
-        assert_eq!(app_cfg.config.library, Some(library));
     }
 
     #[test]
@@ -547,30 +512,6 @@ mod tests {
         form_state.update_form(ConfigForm::Mcp(true, enabled.clone()));
         let app_cfg = build_setup_app_config(&config_ctx, &form_state, SourcesConfigDto::default());
         assert_eq!(app_cfg.config.mcp, Some(enabled));
-    }
-
-    #[test]
-    fn setup_library_toggle_only_form_preserves_existing_payload() {
-        let mut app_config = AppConfigDto::default();
-        app_config.config.library = Some(LibraryConfigDto {
-            enabled: true,
-            scan_directories: vec![LibraryScanDirectoryDto {
-                enabled: true,
-                path: "/media".to_string(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        let config_ctx = ConfigContext { config: Some(Rc::new(app_config)), api_proxy: None };
-        let mut form_state = crate::app::components::setup::SetupConfigFormState::default();
-        form_state.update_form(ConfigForm::Library(true, LibraryConfigDto { enabled: false, ..Default::default() }));
-
-        let app_cfg = build_setup_app_config(&config_ctx, &form_state, SourcesConfigDto::default());
-        let library = app_cfg.config.library.expect("library config should be present");
-        assert!(!library.enabled);
-        assert!(!library.thumbnails.enabled);
-        assert_eq!(library.scan_directories.len(), 1);
-        assert_eq!(library.scan_directories[0].path, "/media");
     }
 
     #[test]

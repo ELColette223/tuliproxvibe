@@ -314,9 +314,7 @@ fn selected_current_target_ids(model: &InputUpdateCardModel, selected_target_ids
 
 fn can_start_update(state: &InputUpdateCardInteractionState, model: &InputUpdateCardModel, can_submit: bool) -> bool {
     can_submit
-        && model.capabilities.supports_action(model.capabilities.selected_action(state.controls.policy))
-        && (model.capabilities != InputUpdateCapabilities::Rescan
-            || state.controls.policy == InputRefreshPolicy::NORMAL)
+        && model.capabilities.supports(state.controls.policy)
         && !state.is_submitting()
         && !selected_current_target_ids(model, &state.controls.selected_target_ids).is_empty()
 }
@@ -341,12 +339,6 @@ const fn progress_detail_label_key(detail: PlaylistUpdateProgressDetail) -> &'st
         PlaylistUpdateProgressDetail::ForcedUpdateRequested => {
             "MESSAGES.PLAYLIST_UPDATE.DETAIL_FORCED_UPDATE_REQUESTED"
         }
-        PlaylistUpdateProgressDetail::LibraryRescanStarted => "MESSAGES.PLAYLIST_UPDATE.DETAIL_LIBRARY_RESCAN_STARTED",
-        PlaylistUpdateProgressDetail::LibraryScanResult => "MESSAGES.PLAYLIST_UPDATE.DETAIL_LIBRARY_SCAN_RESULT",
-        PlaylistUpdateProgressDetail::LibraryRescanCompleted => {
-            "MESSAGES.PLAYLIST_UPDATE.DETAIL_LIBRARY_RESCAN_COMPLETED"
-        }
-        PlaylistUpdateProgressDetail::LibraryRescanFailed => "MESSAGES.PLAYLIST_UPDATE.DETAIL_LIBRARY_RESCAN_FAILED",
     }
 }
 
@@ -851,9 +843,6 @@ fn policy_options(
     label: impl Fn(&str) -> String,
 ) -> Rc<Vec<DropDownOption>> {
     match capabilities {
-        InputUpdateCapabilities::Rescan => {
-            return Rc::new(vec![DropDownOption::new("rescan", Html::from(label("LABEL.RESCAN")), true)]);
-        }
         InputUpdateCapabilities::Disabled => {
             return Rc::new(vec![DropDownOption::new(
                 policy_id(InputRefreshPolicy::NORMAL),
@@ -897,7 +886,6 @@ fn format_local_timestamp(timestamp: u64) -> String {
 // Target controls and Last update keep their existing owners and callbacks.
 fn input_content(
     view: &InputUpdateRunView,
-    capabilities: InputUpdateCapabilities,
     last_update: Html,
     targets: Html,
     actions: Html,
@@ -905,8 +893,6 @@ fn input_content(
 ) -> Html {
     let pipeline_summary_heading_id = format!("input-update-card-{}-pipeline-summary", view.input_id);
     let target_pipeline_heading_id = format!("input-update-card-{}-target-pipelines", view.input_id);
-    let mut catalog_clusters = view.catalog_content_clusters();
-    catalog_clusters.sort_by_key(|cluster| content_cluster_presentation(*cluster).rank);
     let mut cluster_results: Vec<_> = view.cluster_results.iter().collect();
     cluster_results.sort_by_key(|cluster| content_cluster_presentation(cluster.cluster).rank);
     html! {
@@ -918,22 +904,10 @@ fn input_content(
                 aria-labelledby={pipeline_summary_heading_id.clone()}
             >
                 <h3 id={pipeline_summary_heading_id}>
-                    {translate(if view.cluster_results.is_empty() && catalog_clusters.is_empty() { "LABEL.INPUT" } else { "LABEL.CLUSTER" })}
+                    {translate(if view.cluster_results.is_empty() { "LABEL.INPUT" } else { "LABEL.CLUSTER" })}
                 </h3>
                 <div class="tp__playlist-update-view__cluster-chips" role="list">
-                    if view.cluster_results.is_empty() && !catalog_clusters.is_empty() {
-                        {for catalog_clusters.iter().map(|cluster| html! {
-                            <span class={classes!(
-                                    "tp__playlist-update-view__pipeline-status",
-                                    "tp__playlist-update-view__cluster-chip",
-                                    InputUpdateCardStatus::Ready.modifier(),
-                                )} role="listitem"
-                                aria-label={translate(cluster_label_key(*cluster))}>
-                                {status_dot()}
-                                <span>{translate(cluster_label_key(*cluster))}</span>
-                            </span>
-                        })}
-                    } else if view.cluster_results.is_empty() {
+                    if view.cluster_results.is_empty() {
                         <span role="listitem">{"—"}</span>
                     } else {
                         {for cluster_results.iter().map(|cluster| {
@@ -965,7 +939,7 @@ fn input_content(
             <details class="tp__playlist-update-view__update-details">
                 <summary>{translate("MESSAGES.PLAYLIST_UPDATE.UPDATE_DETAILS")}</summary>
                 <div class="tp__playlist-update-view__update-details-body" tabindex="0" aria-label={translate("MESSAGES.PLAYLIST_UPDATE.UPDATE_DETAILS")}>
-                    if let Some(policy) = view.refresh_policy.filter(|_| capabilities != InputUpdateCapabilities::Rescan) {
+                    if let Some(policy) = view.refresh_policy {
                         <dl class="tp__playlist-update-view__run-context">
                             {detail_row(
                                 translate("MESSAGES.PLAYLIST_UPDATE.MODE"),
@@ -973,9 +947,7 @@ fn input_content(
                             )}
                         </dl>
                     }
-                    if view.source_type == shared::model::InputType::Library {
-                        {library_update_details::library_details(view, &translate)}
-                    } else if view.cluster_results.is_empty() {
+                    if view.cluster_results.is_empty() {
                         <section class="tp__playlist-update-view__cluster-detail">
                             <header>
                                 <h4>{translate("LABEL.INPUT")}</h4>
@@ -1212,12 +1184,7 @@ pub fn InputUpdateCard(props: &InputUpdateCardProps) -> Html {
                 } else {
                     services
                         .playlist
-                        .update_input(
-                            &target_ids,
-                            model.input_id,
-                            model.capabilities.selected_action(request_policy),
-                            Some(&update_revision),
-                        )
+                        .update_input(&target_ids, model.input_id, request_policy, Some(&update_revision))
                         .await
                 };
                 let scope_changed = matches!(&result, Err(Error::PreconditionFailed(_)));
@@ -1243,11 +1210,7 @@ pub fn InputUpdateCard(props: &InputUpdateCardProps) -> Html {
                     });
                 }
 
-                let action = translate.t(if model.capabilities == InputUpdateCapabilities::Rescan {
-                    "LABEL.RESCAN"
-                } else {
-                    policy_label_key(request_policy)
-                });
+                let action = translate.t(policy_label_key(request_policy));
                 let message_key = match outcome {
                     PlaylistUpdateActionOutcome::Accepted(_) => "MESSAGES.PLAYLIST_UPDATE.INPUT_ACCEPTED",
                     PlaylistUpdateActionOutcome::Conflict => "MESSAGES.PLAYLIST_UPDATE.INPUT_BUSY",
@@ -1266,13 +1229,8 @@ pub fn InputUpdateCard(props: &InputUpdateCardProps) -> Html {
     let heading_id = format!("input-update-card-{}-title", view.input_id);
     let target_group_heading_id = format!("input-update-card-{}-targets", view.input_id);
     let policy_description_id = format!("input-update-card-{}-policy-description", view.input_id);
-    let start_label = translate.t(if input_disabled {
-        "LABEL.DISABLED"
-    } else if model.capabilities == InputUpdateCapabilities::Rescan {
-        "LABEL.START_RESCAN"
-    } else {
-        start_button_label_key(effective_policy)
-    });
+    let start_label =
+        translate.t(if input_disabled { "LABEL.DISABLED" } else { start_button_label_key(effective_policy) });
     let action_label = translate.t("LABEL.ACTION");
     let select_label =
         action_message(translate.t("MESSAGES.PLAYLIST_UPDATE.POLICY_LABEL"), &view.input_name, &action_label);
@@ -1316,7 +1274,6 @@ pub fn InputUpdateCard(props: &InputUpdateCardProps) -> Html {
                 <div class="tp__playlist-update-view__input-card-body">
                     {input_content(
                         &view,
-                        model.capabilities,
                         html! {
                         <div class="tp__playlist-update-view__input-card-footer">
                             <span>{translate.t("LABEL.LAST_UPDATE")}{":"}</span>
@@ -1458,9 +1415,6 @@ pub fn InputUpdateCard(props: &InputUpdateCardProps) -> Html {
 #[path = "input_update_card_integration_tests.rs"]
 mod integration_tests;
 
-#[path = "library_update_details.rs"]
-mod library_update_details;
-
 #[cfg(test)]
 #[path = "input_update_card_render_tests.rs"]
 mod render_tests;
@@ -1469,9 +1423,7 @@ mod render_tests;
 mod tests {
     use super::*;
     use crate::model::{InputUpdateCardTarget, PersistedClusterStatusView};
-    use shared::model::{
-        InputType, InputUpdateAction, PersistedPlaylistUpdateClusterSnapshot, PersistedPlaylistUpdateQualityDecision,
-    };
+    use shared::model::{InputType, PersistedPlaylistUpdateClusterSnapshot, PersistedPlaylistUpdateQualityDecision};
     use std::sync::Arc;
 
     fn card(input_id: u16, target_ids: &[u16]) -> InputUpdateCardModel {
@@ -1812,17 +1764,6 @@ mod tests {
         assert_eq!(cache_presentation(Some(InputRefreshPolicy::FORCE), None), None);
     }
 
-    #[test]
-    fn input_update_card_m3u_partial_and_error_render_without_synthetic_clusters() {
-        let source = include_str!("input_update_card.rs").split("#[cfg(test)]").next().expect("card component");
-        let summary = source.split_once("class=\"tp__playlist-update-view__pipeline-summary\"").unwrap().1;
-        assert!(summary.contains("if view.cluster_results.is_empty()"));
-        assert!(summary.contains("\"LABEL.INPUT\""));
-        assert!(source.contains("<details class=\"tp__playlist-update-view__update-details\">"));
-        assert!(source.contains("cluster.refresh_policy.or(view.refresh_policy)"));
-        assert_ne!(ClusterSummaryStatus::Rejected, ClusterSummaryStatus::TechnicalError);
-    }
-
     fn reconfigured_card(input_type: InputType) -> InputUpdateCardModel {
         let mut model = card(7, &[1, 2]);
         model.input_type = input_type;
@@ -1835,15 +1776,15 @@ mod tests {
 
     #[test]
     fn input_update_card_capability_change_normalizes_retained_force_and_visible_controls() {
-        for input_type in [InputType::Xtream, InputType::Stalker] {
+        for input_type in [InputType::Xtream, InputType::XtreamBatch] {
             let old_model = reconfigured_card(input_type);
-            let model = reconfigured_card(InputType::Plex);
+            let model = reconfigured_card(InputType::Emby);
             assert_eq!(model.input_id, old_model.input_id);
             let mut state = InputUpdateCardInteractionState::from_model(&old_model);
             state.controls.policy = InputRefreshPolicy::FORCE;
             state.controls.selected_target_ids = vec![2];
 
-            // Even the render before synchronization must not show an unsupported Plex Force action.
+            // Even the render before synchronization must not show an unsupported Emby Force action.
             let visible_policy = state.policy_for_capabilities(model.capabilities);
             assert_eq!(visible_policy, InputRefreshPolicy::NORMAL);
             let options = policy_options(model.capabilities, visible_policy, str::to_owned);
@@ -1874,10 +1815,10 @@ mod tests {
         let mut state = InputUpdateCardInteractionState::from_model(&reconfigured_card(InputType::Xtream));
         state.controls.selected_target_ids = vec![2];
         for (input_type, policy) in [
-            (InputType::M3u, InputRefreshPolicy::NORMAL),
-            (InputType::M3u, InputRefreshPolicy::REFRESH),
-            (InputType::M3u, InputRefreshPolicy::FORCE),
-            (InputType::Stalker, InputRefreshPolicy::FORCE),
+            (InputType::Jellyfin, InputRefreshPolicy::NORMAL),
+            (InputType::Jellyfin, InputRefreshPolicy::REFRESH),
+            (InputType::Xtream, InputRefreshPolicy::FORCE),
+            (InputType::XtreamBatch, InputRefreshPolicy::FORCE),
         ] {
             state.controls.policy = policy;
             let capabilities = reconfigured_card(input_type).capabilities;
@@ -1896,36 +1837,30 @@ mod tests {
 
     #[test]
     fn input_update_card_capability_sync_neutralizes_policy_without_provider_actions() {
-        for capabilities in [InputUpdateCapabilities::Rescan, InputUpdateCapabilities::Disabled] {
-            let mut model = reconfigured_card(InputType::Xtream);
-            model.capabilities = capabilities;
-            for policy in [InputRefreshPolicy::FORCE, InputRefreshPolicy::REFRESH] {
-                for submitting_for in [None, Some(connection(1))] {
-                    let mut state = InputUpdateCardInteractionState::from_model(&model);
-                    state.controls.policy = policy;
-                    state.controls.selected_target_ids = vec![2];
-                    state.submitting_for = submitting_for;
-                    let request_snapshot = state.controls.clone();
-                    assert_eq!(state.policy_for_capabilities(capabilities), InputRefreshPolicy::NORMAL);
-                    let synchronized = reduce(state.clone(), InputUpdateCardAction::SyncPolicy(capabilities));
-                    state.controls.policy = InputRefreshPolicy::NORMAL;
-                    state.controls.replace_target_contents = false;
-                    assert_eq!(synchronized, state);
-                    assert!(!capabilities.supports(synchronized.controls.policy));
-                    let expected_option =
-                        if capabilities == InputUpdateCapabilities::Rescan { "rescan" } else { "normal" };
-                    let options = policy_options(capabilities, synchronized.controls.policy, str::to_owned);
-                    assert_eq!(
-                        options.iter().map(|option| (option.id.as_str(), option.selected)).collect::<Vec<_>>(),
-                        [(expected_option, true)],
-                    );
-                    assert_eq!(
-                        can_start_update(&synchronized, &model, true),
-                        capabilities == InputUpdateCapabilities::Rescan && submitting_for.is_none()
-                    );
-                    assert_eq!(request_snapshot.policy, policy);
-                    assert_eq!(request_snapshot.selected_target_ids, [2]);
-                }
+        let capabilities = InputUpdateCapabilities::Disabled;
+        let mut model = reconfigured_card(InputType::Xtream);
+        model.capabilities = capabilities;
+        for policy in [InputRefreshPolicy::FORCE, InputRefreshPolicy::REFRESH] {
+            for submitting_for in [None, Some(connection(1))] {
+                let mut state = InputUpdateCardInteractionState::from_model(&model);
+                state.controls.policy = policy;
+                state.controls.selected_target_ids = vec![2];
+                state.submitting_for = submitting_for;
+                let request_snapshot = state.controls.clone();
+                assert_eq!(state.policy_for_capabilities(capabilities), InputRefreshPolicy::NORMAL);
+                let synchronized = reduce(state.clone(), InputUpdateCardAction::SyncPolicy(capabilities));
+                state.controls.policy = InputRefreshPolicy::NORMAL;
+                state.controls.replace_target_contents = false;
+                assert_eq!(synchronized, state);
+                assert!(!capabilities.supports(synchronized.controls.policy));
+                let options = policy_options(capabilities, synchronized.controls.policy, str::to_owned);
+                assert_eq!(
+                    options.iter().map(|option| (option.id.as_str(), option.selected)).collect::<Vec<_>>(),
+                    [("normal", true)],
+                );
+                assert!(!can_start_update(&synchronized, &model, true));
+                assert_eq!(request_snapshot.policy, policy);
+                assert_eq!(request_snapshot.selected_target_ids, [2]);
             }
         }
     }
@@ -1933,7 +1868,7 @@ mod tests {
     #[test]
     fn input_update_card_capability_sync_during_submission_preserves_request_snapshot() {
         let old_model = reconfigured_card(InputType::Xtream);
-        let model = reconfigured_card(InputType::Plex);
+        let model = reconfigured_card(InputType::Emby);
         assert_eq!(old_model.input_id, model.input_id);
         let mut state = InputUpdateCardInteractionState::from_model(&old_model);
         state.controls.policy = InputRefreshPolicy::FORCE;
@@ -1981,7 +1916,7 @@ mod tests {
 
     #[test]
     fn input_update_card_capability_sync_keeps_submission_ownership_for_stale_callbacks() {
-        let capabilities = reconfigured_card(InputType::Plex).capabilities;
+        let capabilities = reconfigured_card(InputType::Emby).capabilities;
         for policy in [InputRefreshPolicy::FORCE, InputRefreshPolicy::REFRESH] {
             let mut state = InputUpdateCardInteractionState::from_model(&reconfigured_card(InputType::Xtream));
             state.controls.policy = policy;
@@ -2213,21 +2148,13 @@ mod tests {
 
     #[test]
     fn input_update_capabilities_control_options_and_start_without_a_component_type_filter() {
-        let cases: &[(InputType, &[&str], bool)] = &[
-            (InputType::Xtream, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE], true),
-            (InputType::Stalker, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE], true),
-            (InputType::M3u, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE], true),
-            (InputType::M3uBatch, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE], true),
-            (InputType::XtreamBatch, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE], true),
-            (InputType::StalkerBatch, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE], true),
-            (InputType::Staged, &[], false),
-            (InputType::Library, &["rescan"], true),
-            (InputType::Plex, &[POLICY_NORMAL, POLICY_REFRESH], true),
-            (InputType::Jellyfin, &[POLICY_NORMAL, POLICY_REFRESH], true),
-            (InputType::Silo, &[POLICY_NORMAL, POLICY_REFRESH], true),
-            (InputType::Emby, &[POLICY_NORMAL, POLICY_REFRESH], true),
+        let cases: &[(InputType, &[&str])] = &[
+            (InputType::Xtream, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE]),
+            (InputType::XtreamBatch, &[POLICY_NORMAL, POLICY_REFRESH, POLICY_FORCE]),
+            (InputType::Jellyfin, &[POLICY_NORMAL, POLICY_REFRESH]),
+            (InputType::Emby, &[POLICY_NORMAL, POLICY_REFRESH]),
         ];
-        for &(input_type, expected, starts_playlist_update) in cases {
+        for &(input_type, expected) in cases {
             for enabled in [true, false] {
                 let mut model = card(7, &[3, 9]);
                 // Leave the display type as Xtream: controls must consume only the supplied capabilities.
@@ -2246,10 +2173,7 @@ mod tests {
                     );
                     assert_eq!(
                         can_start_update(&state, &model, true),
-                        enabled
-                            && starts_playlist_update
-                            && ((expected == ["rescan"] && policy == InputRefreshPolicy::NORMAL)
-                                || expected.contains(&policy_id(policy)))
+                        enabled && expected.contains(&policy_id(policy))
                     );
                     assert!(!can_start_update(&state, &model, false));
                     let mut empty_selection = state;
@@ -2262,53 +2186,36 @@ mod tests {
 
     #[test]
     fn input_update_card_batch_targets_use_ids_and_require_an_enabled_card_with_a_current_selection() {
-        for input_type in [InputType::M3uBatch, InputType::XtreamBatch, InputType::StalkerBatch] {
-            let mut model = card(7, &[11, 22, 33]);
-            model.input_type = input_type;
-            model.capabilities = InputUpdateCapabilities::for_input_type(input_type, true);
-            model.targets[1].name = model.targets[0].name.clone();
-            let state = InputUpdateCardInteractionState::from_model(&model);
-            assert_eq!(
-                model.capabilities.policies(),
-                [InputRefreshPolicy::NORMAL, InputRefreshPolicy::REFRESH, InputRefreshPolicy::FORCE]
-            );
-            assert!(can_start_update(&state, &model, true));
-            assert!(!can_start_update(&state, &model, false));
-
-            let state = reduce(state, InputUpdateCardAction::ToggleTarget(22));
-            assert_eq!(selected_current_target_ids(&model, &state.controls.selected_target_ids), [11, 33]);
-            model.targets.retain(|target| target.id != 33);
-            assert_eq!(selected_current_target_ids(&model, &state.controls.selected_target_ids), [11]);
-            let empty = reduce(state.clone(), InputUpdateCardAction::ToggleTarget(11));
-            assert!(!can_start_update(&empty, &model, true));
-            let submitting = reduce(state.clone(), InputUpdateCardAction::BeginSubmission(connection(1)));
-            assert!(!can_start_update(&submitting, &model, true));
-            model.capabilities = InputUpdateCapabilities::for_input_type(input_type, false);
-            assert!(!can_start_update(&state, &model, true));
-        }
-    }
-
-    #[test]
-    fn input_update_card_library_rescan_uses_common_submission_and_requires_targets() {
-        let mut model = card(7, &[3, 9]);
-        model.capabilities = InputUpdateCapabilities::Rescan;
+        let input_type = InputType::XtreamBatch;
+        let mut model = card(7, &[11, 22, 33]);
+        model.input_type = input_type;
+        model.capabilities = InputUpdateCapabilities::for_input_type(input_type, true);
+        model.targets[1].name = model.targets[0].name.clone();
         let state = InputUpdateCardInteractionState::from_model(&model);
+        assert_eq!(
+            model.capabilities.policies(),
+            [InputRefreshPolicy::NORMAL, InputRefreshPolicy::REFRESH, InputRefreshPolicy::FORCE]
+        );
         assert!(can_start_update(&state, &model, true));
         assert!(!can_start_update(&state, &model, false));
-        assert_eq!(model.capabilities.selected_action(state.controls.policy), InputUpdateAction::Rescan);
-        assert_eq!(policy_options(model.capabilities, state.controls.policy, str::to_owned)[0].id, "rescan");
+
+        let state = reduce(state, InputUpdateCardAction::ToggleTarget(22));
+        assert_eq!(selected_current_target_ids(&model, &state.controls.selected_target_ids), [11, 33]);
+        model.targets.retain(|target| target.id != 33);
+        assert_eq!(selected_current_target_ids(&model, &state.controls.selected_target_ids), [11]);
+        let empty = reduce(state.clone(), InputUpdateCardAction::ToggleTarget(11));
+        assert!(!can_start_update(&empty, &model, true));
         let submitting = reduce(state.clone(), InputUpdateCardAction::BeginSubmission(connection(1)));
         assert!(!can_start_update(&submitting, &model, true));
-        let mut empty = state;
-        empty.controls.selected_target_ids.clear();
-        assert!(!can_start_update(&empty, &model, true));
+        model.capabilities = InputUpdateCapabilities::for_input_type(input_type, false);
+        assert!(!can_start_update(&state, &model, true));
     }
 
     #[test]
-    fn input_update_card_m3u_refresh_keeps_conflict_and_accepted_request_semantics() {
+    fn input_update_card_jellyfin_refresh_keeps_conflict_and_accepted_request_semantics() {
         let mut model = card(7, &[3, 9]);
         model.capabilities = InputUpdateCapabilities::for_input(&shared::model::ConfigInputDto {
-            input_type: InputType::M3u,
+            input_type: InputType::Jellyfin,
             ..shared::model::ConfigInputDto::default()
         });
         let state = reduce(
@@ -2331,7 +2238,7 @@ mod tests {
             submitting,
             InputUpdateCardAction::FinishSubmission {
                 connection_context: connection(1),
-                outcome: classify_update_outcome(Ok(OperationRunAccepted::playlist_update("m3u-run".into()))),
+                outcome: classify_update_outcome(Ok(OperationRunAccepted::playlist_update("jellyfin-run".into()))),
             },
         );
         assert_eq!(accepted.controls.policy, InputRefreshPolicy::NORMAL);
@@ -2388,15 +2295,21 @@ mod tests {
         let english: serde_json::Value = serde_json::from_str(include_str!("../../../../public/assets/i18n/en.json"))?;
         assert_eq!(
             english.pointer("/MESSAGES/PLAYLIST_UPDATE/POLICY_UPDATE_DESCRIPTION").and_then(|value| value.as_str()),
-            Some("Rebuild the selected targets with all required input data. For this input, reuse a valid cache and enforce the configured update quality.")
+            Some(
+                "Rebuild the selected targets with all required input data. For this input, reuse a valid cache and enforce the configured update quality."
+            )
         );
         assert_eq!(
             english.pointer("/MESSAGES/PLAYLIST_UPDATE/POLICY_REFRESH_DESCRIPTION").and_then(|value| value.as_str()),
-            Some("Rebuild the selected targets with all required input data. Reload this input without its cache and enforce the configured update quality.")
+            Some(
+                "Rebuild the selected targets with all required input data. Reload this input without its cache and enforce the configured update quality."
+            )
         );
         assert_eq!(
             english.pointer("/MESSAGES/PLAYLIST_UPDATE/POLICY_FORCE_DESCRIPTION").and_then(|value| value.as_str()),
-            Some("Rebuild the selected targets with all required input data. For this input only, bypass cache and the configured update quality for this run.")
+            Some(
+                "Rebuild the selected targets with all required input data. For this input only, bypass cache and the configured update quality for this run."
+            )
         );
         Ok(())
     }
@@ -2664,10 +2577,6 @@ mod tests {
             "/MESSAGES/PLAYLIST_UPDATE/DETAIL_INPUT_COMPLETED_PARTIALLY",
             "/MESSAGES/PLAYLIST_UPDATE/DETAIL_INPUT_COMPLETED_SUCCESSFULLY",
             "/MESSAGES/PLAYLIST_UPDATE/DETAIL_INPUT_FAILED",
-            "/MESSAGES/PLAYLIST_UPDATE/DETAIL_LIBRARY_RESCAN_COMPLETED",
-            "/MESSAGES/PLAYLIST_UPDATE/DETAIL_LIBRARY_RESCAN_FAILED",
-            "/MESSAGES/PLAYLIST_UPDATE/DETAIL_LIBRARY_RESCAN_STARTED",
-            "/MESSAGES/PLAYLIST_UPDATE/DETAIL_LIBRARY_SCAN_RESULT",
             "/MESSAGES/PLAYLIST_UPDATE/DETAIL_PUBLISHED_TARGETS",
             "/MESSAGES/PLAYLIST_UPDATE/DETAIL_RUN_RESULT",
             "/MESSAGES/PLAYLIST_UPDATE/IDENTICAL_POPULATION",

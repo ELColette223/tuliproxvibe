@@ -15,8 +15,8 @@ use crate::{
         config::HasFormData,
         needs_plugin_picker,
         source_editor::plugin_form::{
-            first_panel_with_errors, host_section_title, plugin_sections, prefill_sections, replaces_plugin,
-            validate_sections, PluginFormKind, SECTION_MAIN, SECTION_OPTIONS,
+            first_panel_with_errors, host_section_title, plugin_output_sections, prefill_sections, replaces_plugin,
+            validate_sections, SECTION_MAIN, SECTION_OPTIONS,
         },
         use_plugin_ui, BlockId, BlockInstance, Card, EditMode, FilterInput, IconButton, Panel, PluginPicker,
         PluginSection, PluginSectionCard, SourceEditorContext, TextButton, OUTPUT_RENDER_HOOK,
@@ -87,7 +87,7 @@ pub fn PluginTargetOutputView(props: &PluginTargetOutputViewProps) -> Html {
     let picks_plugin = needs_plugin_picker(props.output.as_ref().map(|output| output.plugin.as_str()));
     let plugin_id = form.plugin.clone();
     let host_title = |id: &str| host_section_title(id, &translate);
-    let sections: Vec<PluginSection> = plugin_sections(ui.as_ref(), &plugin_id, PluginFormKind::Output, &host_title);
+    let sections: Vec<PluginSection> = plugin_output_sections(ui.as_ref(), &plugin_id, &host_title);
     let config_value = Value::Object(form.plugin_config.clone());
     let errors = if *show_errors {
         validate_sections(&sections, &prefill_sections(&sections, &form.plugin_config))
@@ -141,7 +141,7 @@ pub fn PluginTargetOutputView(props: &PluginTargetOutputViewProps) -> Html {
                     <PluginSectionCard key={section.id.clone()} section={section.clone()}
                         value={config_value.clone()} allow_write={props.allow_write}
                         on_change={on_config_change.clone()} errors={errors.clone()}
-                        plugin_id={plugin_id.clone()} form={PluginFormKind::Output} />
+                        plugin_id={plugin_id.clone()} />
                 }
             })
             .collect::<Html>()

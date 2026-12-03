@@ -2,15 +2,15 @@
   {
     "progress": [
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 8,
-        "target": "staged",
-        "message": "Input 'staged' cluster 'live' rejected: current=100 candidate=1 threshold=95 quality=1; retaining previous cluster"
+        "target": "xtream",
+        "message": "Input 'xtream' cluster 'live' rejected: current=100 candidate=1 threshold=95 quality=1; retaining previous cluster"
       },
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 8,
@@ -44,11 +44,11 @@
           ]
         },
         "detail": "input_completed_partially",
-        "target": "staged",
-        "message": "Input 'staged' completed partially"
+        "target": "xtream",
+        "message": "Input 'xtream' completed partially"
       },
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 7,
@@ -81,14 +81,15 @@
               "decision": "accepted",
               "technical_state": "succeeded"
             }
-          ]
+          ],
+          "source": "provider"
         },
         "detail": "input_completed_partially",
-        "target": "parent",
-        "message": "Input 'parent' completed partially"
+        "target": "companion",
+        "message": "Input 'companion' completed partially"
       },
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 9,
@@ -129,7 +130,7 @@
       }
     ],
     "completed": {
-      "run_id": "staged-completion-run",
+      "run_id": "xtream-completion-run",
       "execution_order": 1,
       "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
       "state": "Failure"
@@ -142,7 +143,7 @@
   {
     "progress": [
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 8,
@@ -176,11 +177,11 @@
           ]
         },
         "detail": "input_completed_successfully",
-        "target": "staged",
-        "message": "Input 'staged' completed successfully"
+        "target": "xtream",
+        "message": "Input 'xtream' completed successfully"
       },
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 7,
@@ -213,14 +214,15 @@
               "decision": "accepted",
               "technical_state": "succeeded"
             }
-          ]
+          ],
+          "source": "provider"
         },
         "detail": "input_completed_successfully",
-        "target": "parent",
-        "message": "Input 'parent' completed successfully"
+        "target": "companion",
+        "message": "Input 'companion' completed successfully"
       },
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 9,
@@ -261,7 +263,7 @@
       }
     ],
     "completed": {
-      "run_id": "staged-completion-run",
+      "run_id": "xtream-completion-run",
       "execution_order": 1,
       "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
       "state": "Failure"
@@ -274,7 +276,7 @@
   {
     "progress": [
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 8,
@@ -304,12 +306,12 @@
           ]
         },
         "detail": "input_failed",
-        "failure_reason": "repository XTream error: Failed to map to xtream streams live for input staged: expected ident at line 1 column 2",
-        "target": "staged",
-        "message": "Input 'staged' failed during update"
+        "failure_reason": "repository XTream error: Failed to map to xtream streams live for input xtream: expected ident at line 1 column 2",
+        "target": "xtream",
+        "message": "Input 'xtream' failed during update"
       },
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 7,
@@ -341,15 +343,16 @@
               "candidate_count": 0,
               "decision": "accepted"
             }
-          ]
+          ],
+          "source": "provider"
         },
         "detail": "input_failed",
-        "failure_reason": "repository XTream error: Failed to map to xtream streams live for input staged: expected ident at line 1 column 2",
-        "target": "parent",
-        "message": "Input 'parent' failed during update"
+        "failure_reason": "repository XTream error: Failed to map to xtream streams live for input xtream: expected ident at line 1 column 2",
+        "target": "companion",
+        "message": "Input 'companion' failed during update"
       },
       {
-        "run_id": "staged-completion-run",
+        "run_id": "xtream-completion-run",
         "execution_order": 1,
         "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
         "input_id": 9,
@@ -390,7 +393,7 @@
       }
     ],
     "completed": {
-      "run_id": "staged-completion-run",
+      "run_id": "xtream-completion-run",
       "execution_order": 1,
       "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
       "state": "Failure"
