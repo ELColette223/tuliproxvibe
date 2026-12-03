@@ -562,22 +562,14 @@ async fn recording_force_redirect_keeps_vod_and_series_on_the_provider_proxy() -
     ] {
         // The proxy answers for an origin that cannot be resolved directly.
         let (proxy_url, requests, proxy_task) = spawn_recording_header_origin().await;
-        let provider_url = format!(
-            "http://recording-origin.invalid/{}/{}12345.mp4",
-            cluster.as_stream_type(),
-            if output == shared::model::TargetType::Xtream { "user/pass/" } else { "" }
-        );
+        let provider_url = format!("http://recording-origin.invalid/{}/user/pass/12345.mp4", cluster.as_stream_type());
         let input = ConfigInput {
             id: 1,
             name: Arc::from("recording-input"),
             input_type: InputType::Xtream,
             username: Some("user".to_string()),
             password: Some("pass".to_string()),
-            url: if output == shared::model::TargetType::Xtream {
-                "http://recording-origin.invalid".to_string()
-            } else {
-                provider_url.clone()
-            },
+            url: "http://recording-origin.invalid".to_string(),
             max_connections: 1,
             enabled: true,
             ..ConfigInput::default()

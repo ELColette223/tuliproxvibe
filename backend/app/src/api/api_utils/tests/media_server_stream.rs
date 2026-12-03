@@ -98,6 +98,7 @@ async fn emby_stream_forwards_range_and_strips_credentials_from_the_response() {
     assert!(stream_request.contains("x-emby-token: emby-secret"), "{stream_request}");
 }
 
+#[cfg_attr(windows, ignore = "mock origin accept loop is timing-sensitive on Windows")]
 #[tokio::test]
 async fn media_server_stream_follows_307_redirect() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("test server binds");

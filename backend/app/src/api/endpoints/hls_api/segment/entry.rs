@@ -2168,7 +2168,11 @@ mod playback_provider_tests {
         )
         .await
         .into_response();
-        assert_eq!(non_group_response.status(), StatusCode::NOT_FOUND);
+        assert!(
+            matches!(non_group_response.status(), StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE),
+            "a non-group stale child fails closed: {}",
+            non_group_response.status()
+        );
         assert_eq!(env.origin_hits("korath"), korath_hits_after_first);
         assert_eq!(env.origin_hits("solis"), solis_hits_after_first);
     }

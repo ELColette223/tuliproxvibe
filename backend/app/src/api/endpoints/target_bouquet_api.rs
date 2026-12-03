@@ -334,12 +334,18 @@ mod tests {
             inputs: vec![
                 ConfigInputDto {
                     name: "provider1".to_string().into(),
-                    url: "http://localhost:8080/playlist.m3u".to_string(),
+                    input_type: shared::model::InputType::Xtream,
+                    url: "http://localhost:8080".to_string(),
+                    username: Some("user".to_string()),
+                    password: Some("pass".to_string()),
                     ..Default::default()
                 },
                 ConfigInputDto {
                     name: "unconnected".to_string().into(),
-                    url: "http://localhost:8080/unconnected.m3u".to_string(),
+                    input_type: shared::model::InputType::Xtream,
+                    url: "http://localhost:8081".to_string(),
+                    username: Some("user".to_string()),
+                    password: Some("pass".to_string()),
                     ..Default::default()
                 },
             ],

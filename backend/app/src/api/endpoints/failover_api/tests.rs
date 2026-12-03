@@ -46,7 +46,10 @@ fn member_ref(input: &str, stream_id: &str) -> ChannelMemberRefDto {
 fn input(name: &str, max_connections: u16) -> ConfigInputDto {
     ConfigInputDto {
         name: name.to_string().into(),
-        url: format!("http://{name}.invalid/playlist.m3u"),
+        input_type: shared::model::InputType::Xtream,
+        url: format!("http://{name}.invalid"),
+        username: Some("user".to_string()),
+        password: Some("pass".to_string()),
         max_connections,
         ..Default::default()
     }

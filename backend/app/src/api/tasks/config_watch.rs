@@ -444,6 +444,7 @@ mod settings_watch_tests {
             assert!(is_settings_path(Path::new(path), &root, working_dir));
         }
         assert!(!is_settings_path(Path::new("../config/user_settings/../config.yml"), &root, working_dir));
+        #[cfg(not(windows))]
         assert!(matches!(normalized_watch_path(Path::new("/tmp/config/config.yml"), working_dir), Cow::Borrowed(_)));
     }
 

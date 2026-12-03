@@ -122,7 +122,10 @@ mod tests {
                 .iter()
                 .map(|name| ConfigInputDto {
                     name: (*name).to_string().into(),
-                    url: "http://localhost/playlist.m3u".to_string(),
+                    input_type: shared::model::InputType::Xtream,
+                    url: "http://localhost".to_string(),
+                    username: Some("user".to_string()),
+                    password: Some("pass".to_string()),
                     ..Default::default()
                 })
                 .collect(),

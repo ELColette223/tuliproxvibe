@@ -785,8 +785,10 @@ async fn recording_m3u_dash_keeps_the_redirect_for_relative_media_urls() -> Resu
     let input = ConfigInput {
         id: 1,
         name: Arc::from("recording-input"),
-        input_type: InputType::Jellyfin,
+        input_type: InputType::Xtream,
         url: origin_url.clone(),
+        username: Some("user".to_string()),
+        password: Some("pass".to_string()),
         max_connections: 1,
         enabled: true,
         ..ConfigInput::default()

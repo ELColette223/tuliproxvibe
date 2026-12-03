@@ -1683,7 +1683,10 @@ mod tests {
         let initial_sources = SourcesConfigDto {
             inputs: vec![shared::model::ConfigInputDto {
                 name: "input1".into(),
-                url: "http://example.com/playlist.m3u".to_string(),
+                input_type: shared::model::InputType::Xtream,
+                url: "http://example.com".to_string(),
+                username: Some("user".to_string()),
+                password: Some("pass".to_string()),
                 ..Default::default()
             }],
             sources: vec![shared::model::ConfigSourceDto {
@@ -1790,15 +1793,15 @@ mod tests {
         tokio::fs::write(&config_path, "api:\n  host: 127.0.0.1\n  port: 8901\n").await.unwrap();
         tokio::fs::write(
             &batch_path,
-            "#name;url;max_connections;priority;enabled\naccount;http://example.com/batch.m3u;1;0;true\n",
+            "#name;username;password;url;max_connections\naccount;user;pass;http://example.com;1\n",
         )
         .await
         .unwrap();
         let displayed = serde_json::json!({
             "inputs": [
                 {"name": "batch", "type": "xtream_batch", "url": format!("batch://{}", batch_path.display())},
-                {"name": "a", "type": "m3u", "url": "http://example.com/a.m3u"},
-                {"name": "b", "type": "m3u", "url": "http://example.com/b.m3u"}
+                {"name": "a", "type": "xtream", "url": "http://example.com", "username": "user", "password": "pass"},
+                {"name": "b", "type": "xtream", "url": "http://example.com", "username": "user", "password": "pass"}
             ],
             "sources": [{"inputs": ["batch", "a"], "targets": [{
                 "name": "target", "filter": "Name ~ \".*\"", "output": [{"type": "m3u", "filename": "target.m3u"}]
