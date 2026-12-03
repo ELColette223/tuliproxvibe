@@ -26,7 +26,7 @@ actors:
     user_agent: tuliprox-testkit/filtered-viewer
     client_ip: { mode: forwarded, value: 10.50.0.11 }
 channels:
-  group-channel: { origin_marker: 17, protocol: m3u }
+  group-channel: { origin_marker: 17, protocol: xtream_ts }
 steps:
   - command_id: request-filtered-member-vid
     expect:

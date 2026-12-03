@@ -19,7 +19,7 @@ actors:
     user_agent: tuliprox-testkit/device-1
     client_ip: { mode: forwarded, value: 10.40.0.10 }
 channels:
-  channel-x: { origin_marker: 17, protocol: m3u }
+  channel-x: { origin_marker: 17, protocol: xtream_ts }
 steps:
   - command_id: get-me-capabilities
     api_request:

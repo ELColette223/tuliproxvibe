@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    extract::State,
+    extract::{Query, State},
     http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     Router,
@@ -18,9 +18,10 @@ use std::{
 };
 use tuliprox_testkit::{
     bootstrap::{fixture_password, FixtureInputPlan, FixturePaths, IsolatedSut},
-    config::{Channel, FixtureInputType, FixtureStalker, FixtureStreamOptions},
+    config::{Channel, FixtureStreamOptions},
     discovery::VirtualIdMap,
     hls_probe::StartupMode,
+    xtream_origin::{self, CatalogQuery},
     TestkitError,
 };
 
@@ -97,22 +98,6 @@ async fn origin(State(state): State<Arc<Origin>>, headers: HeaderMap, uri: Uri) 
     let path = uri.path();
     let phase = state.phase.load(Ordering::Acquire);
     state.requests.lock().unwrap().push(format!("phase={phase} {uri}"));
-    if path == "/catalog/input.m3u" {
-        let manifest = if state.diagnostic_markers {
-            format!("/hls/17/{DIAGNOSTIC_AUTH_PATH}/index.m3u8?{DIAGNOSTIC_TOKEN}&{DIAGNOSTIC_QUERY}")
-        } else {
-            "/hls/17/index.m3u8".to_string()
-        };
-        let authority = if state.diagnostic_markers {
-            format!("synthetic-user:synthetic-password@{}", state.address)
-        } else {
-            state.address.to_string()
-        };
-        let origin =
-            if state.provider.is_some() { "provider://fixture".to_string() } else { format!("http://{authority}") };
-        return format!("#EXTM3U\n#EXTINF:-1 tvg-id=\"test-17\" group-title=\"Test\",Test 17\n{origin}{manifest}\n")
-            .into_response();
-    }
     if matches!(state.scenario, RestartScenario::RedirectRollover) {
         return redirect_rollover_response(&state, &headers, &uri, phase);
     }
@@ -292,10 +277,11 @@ fn configure_provider(
         }
     };
     let source = std::fs::read_to_string(&paths.source_file)?.replacen(
-        "    type: m3u",
-        "    type: m3u\n    playback_provider: fixture",
+        "    type: xtream",
+        "    type: xtream\n    playback_provider: fixture",
         1,
     );
+    let source = source.replacen(&format!("    url: http://{address}"), "    url: provider://fixture", 1);
     std::fs::write(&paths.source_file, format!("provider:\n  - name: fixture\n    urls:\n{urls}\n{source}"))?;
     Ok(())
 }
@@ -367,6 +353,7 @@ impl Fixture {
         Self::start_with_replay(StartupMode::Conservative, false, false, None, RestartScenario::RedirectRollover).await
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn start_with_replay(
         mode: StartupMode,
         unchanged_first: bool,
@@ -392,7 +379,17 @@ impl Fixture {
             pauses: [Mutex::new(None), Mutex::new(None)],
             protocol: Mutex::new(Vec::new()),
         });
-        let app = Router::new().fallback(origin).with_state(Arc::clone(&state));
+        let catalog = axum::routing::get(|Query(query): Query<CatalogQuery>| async move {
+            xtream_origin::catalog(&query, [17], "Test", false)
+        });
+        let app = Router::new()
+            .route("/player_api.php", catalog.clone())
+            .route("/unavailable/player_api.php", catalog.clone())
+            .route("/authentication/player_api.php", catalog.clone())
+            .route("/timeout/player_api.php", catalog.clone())
+            .route("/redirect/player_api.php", catalog)
+            .fallback(origin)
+            .with_state(Arc::clone(&state));
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -412,13 +409,16 @@ impl Fixture {
                 ..Default::default()
             },
             false,
-            &FixtureInputPlan {
-                input_type: FixtureInputType::M3u,
-                stalker: &FixtureStalker::default(),
-                failover_inputs: &[],
-                failover_runtime: None,
-            },
+            &FixtureInputPlan::default(),
         )?;
+        let manifest = if state.diagnostic_markers {
+            format!("/hls/17/{DIAGNOSTIC_AUTH_PATH}/index.m3u8?{DIAGNOSTIC_TOKEN}&{DIAGNOSTIC_QUERY}")
+        } else {
+            "/hls/17/index.m3u8".to_owned()
+        };
+        let origin =
+            if state.provider.is_some() { "provider://fixture".to_owned() } else { format!("http://{address}") };
+        paths.write_live_url_mapping([(17, format!("@Url = \"{origin}{manifest}\""))])?;
         let responses = paths.root.join("responses");
         std::fs::create_dir(&responses)?;
         std::fs::write(responses.join("channel_unavailable.ts"), bytes(9, 0))?;

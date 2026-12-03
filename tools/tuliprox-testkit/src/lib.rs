@@ -22,6 +22,7 @@ pub mod secret;
 pub mod shared;
 pub mod transport;
 pub mod vod;
+pub mod xtream_origin;
 
 use std::process::ExitCode;
 use thiserror::Error;

@@ -211,7 +211,7 @@ async fn provider_hls_diagnostics_follow_the_global_sanitization_setting() -> Re
                 assert!(body.contains("#EXT-X-ENDLIST"), "provider failure must finish in the existing CVR: {case:?}");
             }
             let requests = fixture.origin.requests.lock().unwrap().clone();
-            let hls_requests: Vec<_> = requests.iter().filter(|request| !request.contains("/catalog/")).collect();
+            let hls_requests = requests.iter().collect::<Vec<_>>();
             assert!(!hls_requests.is_empty(), "the configured provider must reach the HLS origin");
             assert!(hls_requests.len() <= 60, "provider work stays within the existing retry and redirect limits");
             assert!(
@@ -467,7 +467,10 @@ async fn repeated_origin_reload(
             .lock()
             .unwrap()
             .iter()
-            .filter(|request| request.starts_with(&format!("phase={phase} ")) && request.ends_with("/index.m3u8"))
+            .filter(|request| {
+                request.starts_with(&format!("phase={phase} "))
+                    && request.split('?').next().is_some_and(|path| path.ends_with("/index.m3u8"))
+            })
             .count();
         assert_eq!(restart_commits(fixture), usize::from(generation));
         if polls >= 3 && reloads >= 2 {
@@ -535,9 +538,8 @@ async fn double_restart_run(mode: StartupMode) -> Result<(), TestkitError> {
     assert!(requests.len() < 250, "bounded real origin work");
     for phase in [0, 1, 2, 3, 4, 5, 6] {
         assert!(
-            requests
-                .iter()
-                .any(|request| request.starts_with(&format!("phase={phase} ")) && request.ends_with("/index.m3u8")),
+            requests.iter().any(|request| request.starts_with(&format!("phase={phase} "))
+                && request.split('?').next().is_some_and(|path| path.ends_with("/index.m3u8"))),
             "observed manifest phase {phase}"
         );
     }

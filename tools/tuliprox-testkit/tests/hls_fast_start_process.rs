@@ -2,7 +2,7 @@
 use std::{collections::HashMap, path::Path};
 use tuliprox_testkit::{
     bootstrap::{fixture_password, FixtureInputPlan, IsolatedFixture},
-    config::{BootstrapConfig, Channel, FixtureInputType, FixtureStalker, FixtureStreamOptions, OriginConfig},
+    config::{BootstrapConfig, Channel, FixtureStreamOptions, OriginConfig},
     discovery::VirtualIdMap,
     hls_probe::{probe, HlsOriginProfile, ProbeOptions, StartupMode},
     protocol::RunId,
@@ -75,12 +75,7 @@ async fn run(mode: StartupMode, missing: u32, abort: bool, unknown_length: bool)
         &channels,
         &options,
         false,
-        &FixtureInputPlan {
-            input_type: FixtureInputType::M3u,
-            stalker: &FixtureStalker::default(),
-            failover_inputs: &[],
-            failover_runtime: None,
-        },
+        &FixtureInputPlan::default(),
     )
     .await?;
     let result = async {

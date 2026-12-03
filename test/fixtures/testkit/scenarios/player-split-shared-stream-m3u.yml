@@ -23,7 +23,7 @@ actors:
     username: viewer-2
     user_agent: tuliprox-testkit/viewer-2
 channels:
-  channel-x: { origin_marker: 17, protocol: m3u }
+  channel-x: { origin_marker: 17, protocol: xtream_ts }
 steps:
   - command_id: viewer-1-starts
     start:
