@@ -6,7 +6,6 @@ mod cleanup;
 mod http_load;
 mod http_smoke;
 mod http_soak;
-mod local_files;
 mod maintenance;
 mod media_server_stream;
 mod network_access;
@@ -15,7 +14,6 @@ mod provider_urls;
 mod resource_proxy;
 mod serialization;
 mod session_identity;
-mod stalker;
 mod stream_responses;
 mod support;
 

@@ -1212,7 +1212,7 @@ mod tests {
         let hash2 = extract_id_from_url(url2);
 
         let input_name = Arc::from("test_m3u_input");
-        let input = ConfigInput { name: Arc::clone(&input_name), input_type: InputType::M3u, ..Default::default() };
+        let input = ConfigInput { name: Arc::clone(&input_name), input_type: InputType::Xtream, ..Default::default() };
         let aliases = InputAliasMap::from_inputs(&[Arc::new(input)]);
 
         let header1 = PlaylistItemHeader {
@@ -1326,7 +1326,7 @@ mod tests {
         let hash2 = extract_id_from_url(url2);
 
         let input_name = Arc::from("test_m3u_input");
-        let input = ConfigInput { name: Arc::clone(&input_name), input_type: InputType::M3u, ..Default::default() };
+        let input = ConfigInput { name: Arc::clone(&input_name), input_type: InputType::Xtream, ..Default::default() };
         let aliases = InputAliasMap::from_inputs(&[Arc::new(input)]);
 
         let header1 = PlaylistItemHeader {

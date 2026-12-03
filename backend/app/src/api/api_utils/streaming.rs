@@ -3,13 +3,12 @@ use super::{
     get_catchup_session_ttl_secs, get_grace_period_millis, get_hls_session_ttl_secs, get_stream_options,
     get_stream_throttle, hls_resource_failure_status, is_media_server_playback_url, is_media_server_stream_ref_url,
     is_socket_bound_playback_session, is_stream_metrics_enabled, is_throttled_stream, mark_response_as_uncompressed,
-    open_media_server_stream_for_input, prepare_stream_metering, re_resolve_stalker_url_singleflight,
-    resolve_streaming_strategy_with_provider_handle, session_reacquire_cleanup_addrs,
-    should_defer_provider_open_for_grace_hold, should_refresh_stalker_playback, split_provider_stream_open,
-    stalker_stream_kind, stream_admission_rejected_response, stream_response_with_provider_handle, try_unwrap_body,
-    ConnectFailedAttempt, CurrentSessionGuard, ForceStreamRequestContext, PlaybackRequestClass, PlaybackSource,
-    RedirectParams, ResourceFetchPolicy, StreamMeteringConfig, StreamOptions, StreamPlaybackOutcome,
-    StreamResponseMode, HLS_MEDIA_CAPACITY_WAIT,
+    open_media_server_stream_for_input, prepare_stream_metering, resolve_streaming_strategy_with_provider_handle,
+    session_reacquire_cleanup_addrs, should_defer_provider_open_for_grace_hold, split_provider_stream_open,
+    stream_admission_rejected_response, stream_response_with_provider_handle, try_unwrap_body, ConnectFailedAttempt,
+    CurrentSessionGuard, ForceStreamRequestContext, PlaybackRequestClass, PlaybackSource, RedirectParams,
+    ResourceFetchPolicy, StreamMeteringConfig, StreamOptions, StreamPlaybackOutcome, StreamResponseMode,
+    HLS_MEDIA_CAPACITY_WAIT,
 };
 use crate::{
     api::{
@@ -31,7 +30,7 @@ use axum::{
     response::IntoResponse,
 };
 use futures::StreamExt;
-use log::{debug, error, info, log_enabled, warn};
+use log::{debug, error, info, log_enabled};
 use shared::{
     concat_string,
     defaults::HLS_EXT,
@@ -109,7 +108,6 @@ pub(crate) fn record_connect_failed_attempt(attempt: ConnectFailedAttempt<'_>) {
 pub(super) struct StreamingAcquireOptions<'a> {
     pub(super) force_provider: Option<&'a Arc<str>>,
     /// Account that owns `stream_url` when it differs from the input, e.g. a session URL of an alias.
-    pub(super) stream_url_owner: Option<&'a Arc<str>>,
     pub(super) allow_forced_provider_fallback: bool,
     pub(super) allow_provider_grace: bool,
     pub(super) user_priority: i8,
@@ -215,7 +213,6 @@ pub(super) async fn create_stream_response_details(
         input,
         StreamingAcquireOptions {
             force_provider,
-            stream_url_owner,
             allow_forced_provider_fallback,
             allow_provider_grace,
             user_priority,
@@ -333,7 +330,6 @@ pub(super) async fn create_stream_response_details(
         }
         ProviderStreamState::Available(_provider_name, request_url)
         | ProviderStreamState::GracePeriod(_provider_name, request_url) => {
-            let mut request_url = request_url;
             debug_if_enabled!(
                 "Provider stream selection: allocated_provider={} actual_request_url={}",
                 sanitize_sensitive_info(guard_provider_name.as_deref().unwrap_or("?")),
@@ -373,161 +369,67 @@ pub(super) async fn create_stream_response_details(
                     }
                 } else {
                     let parsed_url = Url::parse(&request_url);
-                    let request_url_valid = parsed_url.is_ok();
-                    let mut plugin_headers: Option<Vec<(String, String)>> = None;
-                    let ((mut stream, mut stream_info, mut provider_session_headers), mut reconnect_flag) =
-                        if let Ok(url) = parsed_url {
-                            let default_user_agent = app_state.app_config.config.load().default_user_agent.clone();
-                            let disabled_headers = app_state.get_disabled_headers();
-                            plugin_headers = plugin_upstream_headers(
-                                app_state,
-                                stream_channel,
-                                virtual_id,
-                                &url,
-                                username,
-                                streaming_strategy.input_headers.as_ref(),
-                                session_headers,
-                            )
-                            .await;
-                            let mut provider_stream_factory_options =
-                                ProviderStreamFactoryOptions::new(&crate::api::model::ProviderStreamFactoryParams {
-                                    addr: fingerprint.addr,
-                                    item_type,
-                                    share_stream,
-                                    stream_options,
-                                    stream_url: &url,
-                                    req_headers,
-                                    input_headers: streaming_strategy.input_headers.as_ref(),
-                                    session_headers,
-                                    disabled_headers: disabled_headers.as_ref(),
-                                    default_user_agent: default_user_agent.as_deref(),
-                                    username: Some(username),
-                                    client_ip: Some(&fingerprint.client_ip),
-                                    stream_channel: Some(stream_channel),
-                                    connect_failure_stage: Some(FailureStage::ProviderOpen),
-                                    content_representation,
-                                    plugin_headers: plugin_headers.as_deref(),
-                                });
-
-                            if let Some(stream_index) = user_agent_stream_index {
-                                provider_stream_factory_options.apply_user_agent_stream_index(stream_index);
-                            }
-
-                            let provider_config = input.get_resolve_provider(url.as_ref());
-                            provider_stream_factory_options.set_provider(provider_config);
-                            provider_stream_factory_options.apply_input_options(input);
-                            if input.input_type.is_stalker() {
-                                provider_stream_factory_options.require_public_destination();
-                            }
-
-                            let reconnect_flag = provider_stream_factory_options.get_reconnect_flag_clone();
-                            let lifecycle = streaming_strategy
-                                .provider_handle
-                                .as_ref()
-                                .and_then(ProviderStreamOpenLifecycle::from_managed);
-                            let provider_stream = match open_provider_stream_with_lifecycle(
-                                &app_state.provider_stream_ctx(),
-                                &app_state.http_clients.default.load(),
-                                provider_stream_factory_options,
-                                lifecycle,
-                            )
-                            .await
-                            {
-                                None => (None, None, ProviderSessionHeaders::default()),
-                                Some(open) => split_provider_stream_open(open),
-                            };
-                            (provider_stream, Some(reconnect_flag))
-                        } else {
-                            ((None, None, ProviderSessionHeaders::default()), None)
-                        };
-                    let should_refresh_stalker = should_refresh_stalker_playback(
-                        input.input_type,
-                        request_url_valid,
-                        stream_info.as_ref().map(|(_, status, _, _)| *status),
-                    );
-                    if should_refresh_stalker {
-                        let force_stalker_refresh =
-                            stream_info.as_ref().is_some_and(|(_, status, _, _)| status.is_client_error());
-                        let kind = stalker_stream_kind(stream_channel.cluster, item_type);
-                        let resolve_result = re_resolve_stalker_url_singleflight(
+                    if let Ok(url) = parsed_url {
+                        let default_user_agent = app_state.app_config.config.load().default_user_agent.clone();
+                        let disabled_headers = app_state.get_disabled_headers();
+                        let plugin_headers = plugin_upstream_headers(
                             app_state,
-                            input,
-                            guard_provider_name.as_deref().unwrap_or(&input.name),
-                            stream_channel.provider_id,
-                            kind,
-                            force_stalker_refresh,
+                            stream_channel,
+                            virtual_id,
+                            &url,
+                            username,
+                            streaming_strategy.input_headers.as_ref(),
+                            session_headers,
                         )
                         .await;
-                        match resolve_result {
-                            Ok(Some(refreshed_url)) => {
-                                if let Ok(url) = Url::parse(&refreshed_url) {
-                                    let default_user_agent =
-                                        app_state.app_config.config.load().default_user_agent.clone();
-                                    let disabled_headers = app_state.get_disabled_headers();
-                                    let mut options = ProviderStreamFactoryOptions::new(
-                                        &crate::api::model::ProviderStreamFactoryParams {
-                                            addr: fingerprint.addr,
-                                            item_type,
-                                            share_stream,
-                                            stream_options,
-                                            stream_url: &url,
-                                            req_headers,
-                                            input_headers: streaming_strategy.input_headers.as_ref(),
-                                            session_headers,
-                                            disabled_headers: disabled_headers.as_ref(),
-                                            default_user_agent: default_user_agent.as_deref(),
-                                            username: Some(username),
-                                            client_ip: Some(&fingerprint.client_ip),
-                                            stream_channel: Some(stream_channel),
-                                            connect_failure_stage: Some(FailureStage::ProviderOpen),
-                                            content_representation,
-                                            // The same session setup, re-resolved: reuse its injection.
-                                            plugin_headers: plugin_headers.as_deref(),
-                                        },
-                                    );
-                                    if let Some(stream_index) = user_agent_stream_index {
-                                        options.apply_user_agent_stream_index(stream_index);
-                                    }
-                                    options.set_provider(input.get_resolve_provider(url.as_ref()));
-                                    options.apply_input_options(input);
-                                    options.require_public_destination();
-                                    if let Some(m) = streaming_strategy.provider_handle.as_mut() {
-                                        let _ = m.renew_opening_tokens();
-                                    }
-                                    let retry_reconnect_flag = options.get_reconnect_flag_clone();
-                                    let retry_lifecycle = streaming_strategy
-                                        .provider_handle
-                                        .as_ref()
-                                        .and_then(ProviderStreamOpenLifecycle::from_managed);
-                                    let retried = open_provider_stream_with_lifecycle(
-                                        &app_state.provider_stream_ctx(),
-                                        &app_state.http_clients.default.load(),
-                                        options,
-                                        retry_lifecycle,
-                                    )
-                                    .await;
-                                    if let Some(open) = retried {
-                                        (stream, stream_info, provider_session_headers) =
-                                            split_provider_stream_open(open);
-                                        reconnect_flag = Some(retry_reconnect_flag);
-                                        request_url = refreshed_url;
-                                    } else {
-                                        // Keep the original stream/stream_info: the upstream response
-                                        // might still be serveable, and its status is needed for reporting.
-                                        debug!("Stalker re-resolve retry could not open a stream, keeping original provider response");
-                                    }
-                                }
-                            }
-                            Ok(None) => {}
-                            Err(err) => {
-                                warn!(
-                                    "Failed to refresh Stalker playback URL: {}",
-                                    sanitize_sensitive_info(&err.to_string())
-                                );
-                            }
+                        let mut provider_stream_factory_options =
+                            ProviderStreamFactoryOptions::new(&crate::api::model::ProviderStreamFactoryParams {
+                                addr: fingerprint.addr,
+                                item_type,
+                                share_stream,
+                                stream_options,
+                                stream_url: &url,
+                                req_headers,
+                                input_headers: streaming_strategy.input_headers.as_ref(),
+                                session_headers,
+                                disabled_headers: disabled_headers.as_ref(),
+                                default_user_agent: default_user_agent.as_deref(),
+                                username: Some(username),
+                                client_ip: Some(&fingerprint.client_ip),
+                                stream_channel: Some(stream_channel),
+                                connect_failure_stage: Some(FailureStage::ProviderOpen),
+                                content_representation,
+                                plugin_headers: plugin_headers.as_deref(),
+                            });
+
+                        if let Some(stream_index) = user_agent_stream_index {
+                            provider_stream_factory_options.apply_user_agent_stream_index(stream_index);
                         }
+
+                        let provider_config = input.get_resolve_provider(url.as_ref());
+                        provider_stream_factory_options.set_provider(provider_config);
+                        provider_stream_factory_options.apply_input_options(input);
+
+                        let reconnect_flag = provider_stream_factory_options.get_reconnect_flag_clone();
+                        let lifecycle = streaming_strategy
+                            .provider_handle
+                            .as_ref()
+                            .and_then(ProviderStreamOpenLifecycle::from_managed);
+                        let provider_stream = match open_provider_stream_with_lifecycle(
+                            &app_state.provider_stream_ctx(),
+                            &app_state.http_clients.default.load(),
+                            provider_stream_factory_options,
+                            lifecycle,
+                        )
+                        .await
+                        {
+                            None => (None, None, ProviderSessionHeaders::default()),
+                            Some(open) => split_provider_stream_open(open),
+                        };
+                        (provider_stream.0, provider_stream.1, provider_stream.2, Some(reconnect_flag))
+                    } else {
+                        (None, None, ProviderSessionHeaders::default(), None)
                     }
-                    (stream, stream_info, provider_session_headers, reconnect_flag)
                 };
 
             if is_foreign_allocation && stream.is_some() {

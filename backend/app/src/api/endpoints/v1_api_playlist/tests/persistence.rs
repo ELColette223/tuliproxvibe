@@ -87,7 +87,7 @@ async fn playlist_update_status_reload_returns_active_bus_facts_without_persisti
     let input = Arc::new(ConfigInput {
         id: 7,
         name: "reload-input".intern(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         enabled: true,
         ..ConfigInput::default()
     });

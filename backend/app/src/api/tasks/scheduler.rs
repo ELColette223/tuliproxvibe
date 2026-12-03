@@ -1,7 +1,7 @@
 use crate::{
     api::{
         model::AppState,
-        tasks::{run_plugin_task, spawn_library_scan, LibraryScanTaskOptions, TaskTrigger},
+        tasks::{run_plugin_task, TaskTrigger},
     },
     model::{AppConfig, ProcessTargets, ScheduleConfig},
     processing::{
@@ -53,7 +53,6 @@ pub fn exec_scheduler(client: &reqwest::Client, app_state: &Arc<AppState>, cance
     for schedule in schedules {
         let task_enabled = match schedule.task_type {
             ScheduleTaskType::PlaylistUpdate => true,
-            ScheduleTaskType::LibraryScan => config.library.as_ref().is_some_and(|library| library.enabled),
             ScheduleTaskType::GeoIpUpdate => config
                 .reverse_proxy
                 .as_ref()
@@ -114,20 +113,9 @@ pub fn exec_scheduler(client: &reqwest::Client, app_state: &Arc<AppState>, cance
                     .await;
                 });
             }
-            ScheduleTaskType::LibraryScan
-            | ScheduleTaskType::GeoIpUpdate
-            | ScheduleTaskType::ImdbRatingsUpdate
-            | ScheduleTaskType::PluginTask => {
+            ScheduleTaskType::GeoIpUpdate | ScheduleTaskType::ImdbRatingsUpdate | ScheduleTaskType::PluginTask => {
                 tokio::spawn(async move {
-                    start_scheduler(
-                        http_client,
-                        expression.as_str(),
-                        task_type,
-                        plugin_task,
-                        app_state_clone,
-                        cancel_token,
-                    )
-                    .await;
+                    start_scheduler(expression.as_str(), task_type, plugin_task, app_state_clone, cancel_token).await;
                 });
             }
         }
@@ -242,7 +230,6 @@ async fn run_playlist_update_inner(
 }
 
 async fn start_scheduler(
-    client: reqwest::Client,
     expression: &str,
     task_type: ScheduleTaskType,
     plugin_task: Option<(String, String)>,
@@ -258,9 +245,6 @@ async fn start_scheduler(
                 () = tokio::time::sleep_until(tokio::time::Instant::from(datetime_to_instant(datetime))) => {
                     match task_type {
                         ScheduleTaskType::PlaylistUpdate => unreachable!("handled by channel-based path"),
-                        ScheduleTaskType::LibraryScan => {
-                            run_library_scan(&client, &app_state);
-                        }
                         ScheduleTaskType::GeoIpUpdate => {
                             run_geoip_update(&app_state, expression);
                         }
@@ -296,32 +280,6 @@ fn parse_schedule(expression: &str, task_type: ScheduleTaskType) -> Option<Sched
     }
 }
 
-fn run_library_scan(client: &reqwest::Client, app_state: &Arc<AppState>) {
-    let config = app_state.app_config.config.load();
-    if let Some(lib_config) = config.library.as_ref() {
-        if lib_config.enabled {
-            if let Some(permit) = app_state.playlist_updates.update_guard.try_library() {
-                let event_manager = Arc::clone(&app_state.event_manager);
-                spawn_library_scan(
-                    event_manager,
-                    lib_config.clone(),
-                    config.metadata_update.clone(),
-                    client.clone(),
-                    LibraryScanTaskOptions {
-                        force_rescan: false,
-                        message_prefix: "Scheduled ",
-                        storage_dir: config.storage_dir.clone(),
-                    },
-                    permit,
-                );
-            }
-        }
-    }
-}
-
-/// Spawned, not awaited: a task can run for minutes, and the cron loop must
-/// keep its next fire (the task's own `concurrency` policy decides what a
-/// fire during a run does).
 fn run_scheduled_plugin_task(app_state: &Arc<AppState>, plugin: &str, task: &str, at: i64, schedule: &str) {
     let app_state = Arc::clone(app_state);
     let (plugin, task, schedule) = (plugin.to_string(), task.to_string(), schedule.to_string());
@@ -339,7 +297,7 @@ fn run_geoip_update(app_state: &Arc<AppState>, schedule: &str) {
             // do, which is what the config asked for.
             if !matches!(err, GeoIpUpdateError::Disabled) {
                 log::error!("Scheduled GeoIp update failed: {err}");
-                // The playlist update and the library scan both report their
+                // Playlist updates report their
                 // own outcomes. This one had no terminal event of its own, so
                 // an operator running on a stale database never found out.
                 let _ = app_state.event_manager.send_event(EventMessage::ScheduledTaskFailed(
@@ -449,7 +407,7 @@ mod tests {
     fn an_invalid_plugin_task_schedule_is_skipped_instead_of_ending_the_process() {
         assert!(parse_schedule("not a cron", ScheduleTaskType::PluginTask).is_none());
         assert!(parse_schedule("0 0 4 * * * *", ScheduleTaskType::PluginTask).is_some());
-        assert!(parse_schedule("0 0 4 * * * *", ScheduleTaskType::LibraryScan).is_some());
+        assert!(parse_schedule("0 0 4 * * * *", ScheduleTaskType::GeoIpUpdate).is_some());
     }
 
     #[tokio::test]

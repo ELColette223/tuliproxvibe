@@ -9,7 +9,6 @@ use super::{
 };
 use crate::{
     api::model::{ProviderContentRepresentationMode, ProviderStreamFactoryResponse},
-    iptv::stalker::client::validate_public_playable_url,
     model::AppConfig,
     utils::{
         content_coding::{apply_outbound_content_coding_policy, OutboundContentCodingPolicy},
@@ -31,7 +30,6 @@ use shared::{
 };
 use std::{
     collections::HashMap,
-    io,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -172,11 +170,6 @@ pub(super) async fn send_with_manual_redirects(
     let mut credential_state = ProviderRequestCredentialState::OriginalOrigin;
 
     loop {
-        if stream_options.requires_public_destination() {
-            validate_public_playable_url(&current_url)
-                .await
-                .map_err(|err| io::Error::new(io::ErrorKind::PermissionDenied, err))?;
-        }
         let result = send_with_retry_and_provider_policy_with_options(
             app_config,
             &current_url,
@@ -235,8 +228,7 @@ async fn provider_stream_request(
     request_client: &reqwest::Client,
     stream_options: &ProviderStreamFactoryOptions,
 ) -> Result<Option<ProviderStreamFactoryResponse>, ProviderStreamRequestFailure> {
-    let use_manual_redirects = stream_options.requires_public_destination()
-        || tuliprox_core::model::should_use_manual_redirects(&ctx.app_config)
+    let use_manual_redirects = tuliprox_core::model::should_use_manual_redirects(&ctx.app_config)
         || provider_headers_require_manual_redirects(stream_options.get_headers());
     if log_enabled!(log::Level::Debug) {
         let diagnostics =
@@ -248,11 +240,7 @@ async fn provider_stream_request(
         );
     }
     let response_result = if use_manual_redirects {
-        let client_no_redirect = if stream_options.requires_public_destination() {
-            ctx.http_clients.public_no_redirect.load()
-        } else {
-            ctx.http_clients.no_redirect.load()
-        };
+        let client_no_redirect = ctx.http_clients.no_redirect.load();
         send_with_manual_redirects(&client_no_redirect, stream_options, &ctx.app_config).await
     } else {
         // Use send_with_retry_and_provider for automatic failover support

@@ -61,7 +61,6 @@ async fn manual_update_target_ids_keep_conflict_instead_of_accepting_a_dropped_f
 
         let response = super::super::playlist_update(
             State(app_state),
-            None,
             axum::http::HeaderMap::new(),
             Json(PlaylistUpdateRequestPayload::Current(PlaylistUpdateRequestDto {
                 targets: Vec::new(),

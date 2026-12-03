@@ -528,9 +528,6 @@ fn to_protocol_message(event: EventMessage) -> Option<(ProtocolMessage, &'static
         EventMessage::SystemInfoUpdate(system_info) => {
             (ProtocolMessage::SystemInfoResponse(unwrap_or_clone(system_info)), "System info event")
         }
-        EventMessage::LibraryScanProgress(progress) => {
-            (ProtocolMessage::LibraryScanProgressResponse(progress), "Library scan progress event")
-        }
         // The rule repository is per-process and `list_recording_rules`
         // enforces the session filter server-side, so this is a bare nudge:
         // the frontend re-fetches.
@@ -768,13 +765,12 @@ mod tests {
     use axum::extract::ws::Message;
     use shared::model::{
         AuthAuditEvent, AuthAuditOutcome, Claims, ConfigReloadFailure, DiskAlert, DiskAlertLevel,
-        LibraryScanProgressEvent, LibraryScanSummary, LibraryScanSummaryStatus, MetadataUpdateFailure, MsgKind,
-        Permission, PlaylistUpdateProgressEvent, PlaylistUpdateRunId, PlaylistUpdateRunOrder, PlaylistUpdateState,
-        PlaylistUpdateSummary, ProtocolHandler, ProtocolHandlerMemory, ProtocolMessage, ProviderAccountEvent,
-        ProviderAccountState, ProviderFailureKind, ProviderFetchFailure, ProviderPoolExhausted,
-        ProviderPriorityFallback, RecordingLifecycleMessage, RoleSet, UserId, UserRole, WatchChanges, WatchDisabled,
-        WatchDisabledReason, WatchUnmatched, CURRENT_PERMISSION_SCHEMA_VERSION, PERM_ALL, PROTOCOL_VERSION,
-        TOKEN_NO_AUTH,
+        MetadataUpdateFailure, MsgKind, Permission, PlaylistUpdateProgressEvent, PlaylistUpdateRunId,
+        PlaylistUpdateRunOrder, PlaylistUpdateState, PlaylistUpdateSummary, ProtocolHandler, ProtocolHandlerMemory,
+        ProtocolMessage, ProviderAccountEvent, ProviderAccountState, ProviderFailureKind, ProviderFetchFailure,
+        ProviderPoolExhausted, ProviderPriorityFallback, RecordingLifecycleMessage, RoleSet, UserId, UserRole,
+        WatchChanges, WatchDisabled, WatchDisabledReason, WatchUnmatched, CURRENT_PERMISSION_SCHEMA_VERSION, PERM_ALL,
+        PROTOCOL_VERSION, TOKEN_NO_AUTH,
     };
     use std::sync::Arc;
     use tokio::sync::broadcast::error::RecvError;
@@ -977,20 +973,6 @@ mod tests {
                 disk_total_bytes: 0,
                 disk_free_bytes: 0,
             })),
-            EventMessage::LibraryScanProgress(LibraryScanProgressEvent {
-                summary: LibraryScanSummary {
-                    status: LibraryScanSummaryStatus::Success,
-                    message: String::new(),
-                    result: None,
-                },
-            }),
-            EventMessage::LibraryScanProgress(LibraryScanProgressEvent {
-                summary: LibraryScanSummary {
-                    status: LibraryScanSummaryStatus::Error,
-                    message: String::new(),
-                    result: None,
-                },
-            }),
             EventMessage::RecordingChanged,
             EventMessage::RecordingProgress,
             EventMessage::RecordingRulesChanged,
@@ -1084,7 +1066,7 @@ mod tests {
                 reason: shared::model::StreamEndedReason::Kicked,
             },
         ];
-        assert_eq!(samples.len(), EventKind::ALL.len(), "add the new variant to this list");
+        assert_eq!(samples.len(), EventKind::ALL.len() - 2, "the two legacy library-scan kinds are reserved");
         samples
             .into_iter()
             .map(|event| {
@@ -1554,24 +1536,6 @@ mod tests {
         assert!(websocket_can_receive_runtime_events(
             &mem,
             &EventMessage::PlaylistUpdateProgress(PlaylistUpdateProgressEvent::global("target", "step"))
-        ));
-    }
-
-    #[test]
-    fn test_websocket_library_progress_allowed_for_library_write_without_system_read() {
-        let mut mem =
-            ProtocolHandlerMemory { permissions: Permission::LibraryWrite.into(), ..ProtocolHandlerMemory::default() };
-        mem.role = UserRole::User;
-
-        assert!(websocket_can_receive_runtime_events(
-            &mem,
-            &EventMessage::LibraryScanProgress(LibraryScanProgressEvent {
-                summary: LibraryScanSummary {
-                    status: LibraryScanSummaryStatus::Success,
-                    message: "done".to_string(),
-                    result: None,
-                },
-            })
         ));
     }
 

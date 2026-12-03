@@ -1,5 +1,5 @@
 //! Media-server routes below `/api/v1/media-server` for the core media-server
-//! inputs (plex, emby, jellyfin, silo).
+//! inputs (emby, jellyfin).
 //!
 //! `libraries` and `status` contact the configured server once and are bounded
 //! by [`MEDIA_SERVER_CLIENT_TIMEOUT`], so a hanging server answers `504` instead
@@ -163,7 +163,7 @@ fn resolve_input(app_state: &AppState, input_name: &str) -> Result<Arc<ConfigInp
         .ok_or_else(|| ApiError::not_found(format!("Unknown input '{input_name}'")))?;
     if !input.input_type.is_media_server() {
         return Err(ApiError::bad_request(format!(
-            "Input '{input_name}' has type '{}'; the media-server routes require a plex, emby, jellyfin or silo input",
+            "Input '{input_name}' has type '{}'; the media-server routes require an emby or jellyfin input",
             input.input_type
         )));
     }
@@ -545,14 +545,18 @@ mod tests {
 
     #[tokio::test]
     async fn an_input_that_is_not_a_media_server_is_a_400() {
-        let app_state =
-            app_state_with_inputs(vec![config_input("m3u_input", 1, InputType::M3u, "http://example.invalid".into())]);
+        let app_state = app_state_with_inputs(vec![config_input(
+            "m3u_input",
+            1,
+            InputType::Xtream,
+            "http://example.invalid".into(),
+        )]);
 
         for path in ["/media-server/m3u_input/status", "/media-server/m3u_input/libraries"] {
             let (status, body) = get(&router(Arc::clone(&app_state)), path).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
             let message = body["error"].as_str().unwrap_or_default();
-            assert!(message.contains("require a plex, emby, jellyfin or silo input"), "{message}");
+            assert!(message.contains("require an emby or jellyfin input"), "{message}");
         }
     }
 

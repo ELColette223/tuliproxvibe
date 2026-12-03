@@ -107,8 +107,7 @@ use self::{
         playlist_overrides_orphans, playlist_overrides_save,
     },
     resources::{
-        create_config_input_for_m3u, create_config_input_for_xtream, playlist_resolve_url, playlist_resource,
-        resolve_provider_url_with_input,
+        create_config_input_for_xtream, playlist_resolve_url, playlist_resource, resolve_provider_url_with_input,
     },
     update::{imdb_update, playlist_update, playlist_update_status_protected, playlist_update_status_response},
     webplayer::{build_playlist_webplayer_url, playlist_webplayer, playlist_webplayer_stream},

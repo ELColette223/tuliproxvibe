@@ -20,7 +20,7 @@ use axum::{
     http::{header, HeaderMap, Request, Response, StatusCode},
     response::IntoResponse,
 };
-use shared::model::{InputType, PlaylistItemType, UserConnectionPermission, VirtualId, XtreamCluster};
+use shared::model::{InputType, PlaylistItemType, UserConnectionPermission, XtreamCluster};
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -191,7 +191,7 @@ async fn hls_cache_manifest_context_restores_leased_archive_origin() -> Result<(
     let input = ConfigInput {
         id: 1,
         name: Arc::from("test-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         enabled: true,
         ..ConfigInput::default()
     };
@@ -249,7 +249,7 @@ async fn hls_cache_archive_entry_uses_distinct_identity_and_preserves_origin() -
         &HeaderMap::new(),
         UserConnectionPermission::Allowed,
         Some(ConnectionKind::Normal),
-        &super::super::build_virtual_hls_entry_path(&target, &input, &user, 12345),
+        &super::super::build_virtual_hls_entry_path(&target, &user, 12345),
         super::super::HlsRequestStage::Entry,
     )
     .await
@@ -403,8 +403,8 @@ pub(in crate::api::endpoints::hls_api::tests) async fn bounded_flussonic_hls_fix
     let input = ConfigInput {
         id: 1,
         name: Arc::from("bounded-flussonic"),
-        input_type: InputType::M3u,
-        url: format!("{}/input.m3u", origin.base_url),
+        input_type: InputType::Jellyfin,
+        url: origin.base_url.clone(),
         enabled: true,
         options: Some(ConfigInputOptions::from(&options)),
         ..ConfigInput::default()
@@ -426,17 +426,27 @@ pub(in crate::api::endpoints::hls_api::tests) async fn bounded_flussonic_hls_fix
     let mut proxy = app_state.app_config.api_proxy.load_full().ok_or("api proxy")?.as_ref().clone();
     proxy.user = vec![TargetUser { target: target.name.clone(), credentials: vec![Arc::new(user)] }];
     app_state.app_config.api_proxy.store(Some(Arc::new(proxy)));
-    let (mut groups, errors) = crate::iptv::m3u::download_m3u_playlist(
-        &app_state.app_config,
-        &reqwest::Client::new(),
-        &app_state.app_config.config.load_full(),
+    let mut item = shared::model::PlaylistItem::from(&test_m3u_hls_item(
         &input,
-    )
-    .await;
-    assert_eq!(errors.len(), 0, "import errors: {errors:?}");
-    let item = groups.first_mut().and_then(|group| group.channels.first_mut()).ok_or("imported item")?;
-    item.header.virtual_id = VirtualId::new(12345);
-    assert_eq!(item.header.url.as_ref(), format!("{}/channel/mono.m3u8?token=a%2Fb", origin.base_url));
+        12345,
+        "1",
+        &format!("{}/channel/mono.m3u8?token=a%2Fb", origin.base_url),
+    ));
+    item.header.additional_properties =
+        Some(shared::model::StreamProperties::Live(Box::new(shared::model::LiveStreamProperties {
+            catchup: Some(shared::model::CatchupProperties {
+                mode: Some("flussonic".into()),
+                days: Some("7".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })));
+    let groups = [shared::model::PlaylistGroup {
+        id: 1,
+        title: "Tests".into(),
+        channels: vec![item],
+        xtream_cluster: XtreamCluster::Live,
+    }];
     let target_path = ensure_target_storage_path(&app_state.app_config.config.load(), &target.name).await?;
     m3u_write_playlist(
         &app_state.app_config,

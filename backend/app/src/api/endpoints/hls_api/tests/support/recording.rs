@@ -1,8 +1,8 @@
 use super::{
     super::{
         header, hls_api_register, AppState, Arc, AsyncReadExt, AsyncWriteExt, Body, ConfigInput, ConfigTarget,
-        ConnectInfo, HashMap, Internable, M3uPlaylistItem, PlaylistItem, Request, Response, ServiceExt, TcpListener,
-        VirtualId, XtreamCluster,
+        ConnectInfo, HashMap, M3uPlaylistItem, PlaylistItem, Request, Response, ServiceExt, TcpListener, VirtualId,
+        XtreamCluster,
     },
     cache_test_m3u_hls_item, path_has_extension, test_addr,
 };
@@ -150,14 +150,11 @@ pub(in crate::api::endpoints::hls_api::tests) async fn cache_recording_test_item
     } else {
         let storage_dir = app_state.app_config.config.load().storage_dir.clone();
         let input_storage = crate::repository::get_input_storage_path(&item.input_name, &storage_dir).await?;
-        let path = crate::repository::get_input_m3u_playlist_file_path(&input_storage, &item.input_name);
-        let group = shared::model::PlaylistGroup {
-            id: 1,
-            title: "recording".intern(),
-            xtream_cluster: item.item_type.cluster(),
-            channels: vec![PlaylistItem::from(&item)],
-        };
-        crate::repository::persist_input_m3u_playlist(&app_state.app_config, &path, &[group]).await?;
+        let path = crate::repository::xtream_get_file_path(&input_storage, item.item_type.cluster());
+        let mut tree = BPlusTree::new();
+        let input_item = shared::model::XtreamPlaylistItem::from(&PlaylistItem::from(&item));
+        tree.insert(input_item.provider_id, input_item);
+        tree.store(&path)?;
         cache_test_m3u_hls_item(app_state, target, item).await;
     }
     Ok(())

@@ -412,7 +412,7 @@ async fn cvs_provisioning_manifest_api(
         Err(status) => return status.into_response(),
     };
 
-    let original_hls_entry_path = build_virtual_hls_entry_path(&target, &source.input, &user, query.id);
+    let original_hls_entry_path = build_virtual_hls_entry_path(&target, &user, query.id);
     let server_path = app_state.app_config.get_user_server_info(&user).and_then(|server| server.path);
     hls_panel_provisioning_poll_manifest_response(
         &app_state,
@@ -744,7 +744,6 @@ mod tests {
             cache: Arc::new(ArcSwapOption::default()),
             shared_stream_manager,
             hls: crate::api::model::HlsState::new(Arc::new(HlsProxyManager::new())),
-            stalker_resolve_coordinator: crate::api::model::StalkerResolveCoordinator::default(),
             epg_scans: crate::api::model::EpgScanCoordinator::default(),
             active_users,
             active_provider,

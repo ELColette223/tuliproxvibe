@@ -156,12 +156,20 @@ impl Fixture {
 
     async fn assert_replay(&self, vid: &str, start: &str, expected: Option<&str>) {
         for uri in replay_routes(vid, start) {
-            let (status, body) = self.get(&uri).await;
+            let response = self.response(&uri).await;
             if let Some(movie_bytes) = expected {
-                assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{uri}");
-                assert_eq!(body, movie_bytes, "{uri}");
+                if response.status().is_redirection() {
+                    let location = response.headers()[header::LOCATION].to_str().unwrap();
+                    let upstream = loopback_client().get(location).send().await.unwrap();
+                    assert_eq!(upstream.status(), StatusCode::PARTIAL_CONTENT, "{uri}");
+                    assert_eq!(upstream.text().await.unwrap(), movie_bytes, "{uri}");
+                } else {
+                    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT, "{uri}");
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                    assert_eq!(bytes.as_ref(), movie_bytes.as_bytes(), "{uri}");
+                }
             } else {
-                assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+                assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
             }
         }
     }
@@ -596,13 +604,13 @@ async fn vod_catchup_and_ordinary_movies_preserve_the_upstream_suffix() {
 
 #[tokio::test]
 async fn vod_catchup_missing_guide_does_not_fall_back_to_provider() {
-    use super::super::{m3u_timeshift_input, m3u_timeshift_item};
+    use super::super::{xtream_catchup_input, xtream_timeshift_item};
     use shared::model::InputType;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let t = chrono::Utc::now().timestamp() - 7200;
     let fix = Fixture::with_config(&[(t, t + 1800, "movie/1356670")], |_, [live, _, _], inputs, _| {
-        let (provider, input) = (m3u_timeshift_item(), m3u_timeshift_input());
+        let (provider, input) = (xtream_timeshift_item(), xtream_catchup_input());
         live.input_name = input.name.clone();
         live.url = provider.url;
         live.additional_properties = provider.additional_properties;
@@ -617,7 +625,10 @@ async fn vod_catchup_missing_guide_does_not_fall_back_to_provider() {
     for uri in replay_routes(&fix.vid, &start) {
         let res = fix.response(&uri).await;
         assert!(res.status().is_redirection(), "{uri}: {}", res.status());
-        assert_eq!(res.headers()[header::LOCATION], format!("http://provider.example/channel/video-{t}-1800.m3u8"));
+        assert_eq!(
+            res.headers()[header::LOCATION],
+            format!("http://provider.example/timeshift/alice/secret/30/{t}/100.ts")
+        );
     }
 
     let hits = Arc::new(AtomicUsize::new(0));
@@ -671,7 +682,7 @@ async fn vod_catchup_missing_guide_does_not_fall_back_to_provider() {
 
 #[tokio::test]
 async fn vod_catchup_does_not_change_provider_request_clock() {
-    use super::super::{cache_xtream_test_item, m3u_timeshift_input, m3u_timeshift_item, short_epg_target};
+    use super::super::{cache_xtream_test_item, short_epg_target, xtream_catchup_input, xtream_timeshift_item};
     let dir = tempfile::tempdir().unwrap();
     let app = super::create_test_app_state(crate::model::Config {
         storage_dir: dir.path().to_string_lossy().into_owned(),
@@ -685,14 +696,17 @@ async fn vod_catchup_does_not_change_provider_request_clock() {
         .vod_catchup
         .insert("another.channel".into(), 7u16.try_into().unwrap());
     let target = Arc::new(target);
-    let mut item = m3u_timeshift_item();
+    let mut item = xtream_timeshift_item();
     item.provider_id = 100;
-    cache_xtream_test_item(&app, &target, item, Some(m3u_timeshift_input())).await;
+    cache_xtream_test_item(&app, &target, item, Some(xtream_catchup_input())).await;
     let mut fix = Fixture::from_parts(dir, app, target, "100".into());
     fix.set_router(Some("-2:00"), Some("+1:00"), None);
     for uri in replay_routes("100", "1704067200") {
         let res = fix.response(&uri).await;
         assert!(res.status().is_redirection(), "{} for {uri}", res.status());
-        assert_eq!(res.headers()[header::LOCATION], "http://provider.example/channel/video-1704070800-1800.m3u8");
+        assert_eq!(
+            res.headers()[header::LOCATION],
+            "http://provider.example/timeshift/alice/secret/30/1704070800/100.ts"
+        );
     }
 }

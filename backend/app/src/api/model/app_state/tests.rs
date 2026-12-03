@@ -289,8 +289,8 @@ async fn source_reload_survives_a_deleted_plugin_and_rejects_new_missing_ones_un
     let input = |name: &str, plugin: Option<&str>| {
         Arc::new(ConfigInput {
             name: Arc::from(name),
-            input_type: if plugin.is_some() { shared::model::InputType::Plugin } else { shared::model::InputType::M3u },
-            plugin: plugin.map(Arc::from),
+            input_type: shared::model::InputType::Xtream,
+            managed_channels: plugin.into_iter().map(|id| shared::model::PluginRef::new(id).unwrap()).collect(),
             url: "http://localhost/playlist.m3u".to_string(),
             enabled: true,
             ..ConfigInput::default()

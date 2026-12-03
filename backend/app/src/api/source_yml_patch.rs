@@ -278,7 +278,6 @@ fn append_sources_yml_alias(
         max_connections: 1,
         exp_date,
         enabled: true,
-        stalker: None,
     };
     alias.prepare(next_index, &input_type)?;
     aliases.push(alias);
@@ -1986,7 +1985,6 @@ pub(crate) fn runtime_patch_document(sources: &crate::model::SourcesConfig) -> S
                             max_connections: alias.max_connections,
                             priority: alias.priority,
                             exp_date: alias.exp_date,
-                            stalker: None,
                         })
                         .collect()
                 }),
@@ -2015,10 +2013,6 @@ pub(crate) fn merge_runtime_document(
         input.url = updated.url;
         input.username = updated.username;
         input.password = updated.password;
-        if let Some(stalker) = input.stalker.as_mut() {
-            stalker.username.clone_from(&input.username);
-            stalker.password.clone_from(&input.password);
-        }
         input.exp_date = updated.exp_date;
         input.enabled = updated.enabled;
         input.account_disabled = updated.account_disabled;
@@ -2033,11 +2027,6 @@ pub(crate) fn merge_runtime_document(
                 let mut runtime = crate::model::ConfigInputAlias::from(&alias);
                 if let Some(old) = previous.iter().find(|old| old.name == alias.name) {
                     runtime.id = old.id;
-                    runtime.stalker.clone_from(&old.stalker);
-                    if let Some(stalker) = runtime.stalker.as_mut() {
-                        stalker.username.clone_from(&runtime.username);
-                        stalker.password.clone_from(&runtime.password);
-                    }
                 } else {
                     next_id = next_id
                         .checked_add(1)

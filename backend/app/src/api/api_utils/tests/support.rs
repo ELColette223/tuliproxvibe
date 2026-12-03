@@ -133,10 +133,6 @@ pub(crate) enum FakeOriginMode {
     TsStream(Vec<u8>),
     /// Accepts the request and never answers.
     Silent,
-    StalkerRetry {
-        fresh_link_path: String,
-        create_link_counter: Arc<std::sync::atomic::AtomicUsize>,
-    },
 }
 
 #[allow(clippy::too_many_lines)]
@@ -242,8 +238,7 @@ pub(in crate::api::api_utils::tests) async fn spawn_controlled_fake_origin(
                 FakeOriginMode::Hls
                 | FakeOriginMode::HlsAdvancing
                 | FakeOriginMode::HlsAdvancingFrom(_)
-                | FakeOriginMode::HlsAdvancingWithFault { .. }
-                | FakeOriginMode::StalkerRetry { .. } => {
+                | FakeOriginMode::HlsAdvancingWithFault { .. } => {
                     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                     let _ = socket.write_all(head.as_bytes()).await;
                     let _ = socket.shutdown().await;
@@ -346,7 +341,7 @@ pub(in crate::api::api_utils::tests) fn create_test_app_config() -> AppConfig {
     let input = Arc::new(ConfigInput {
         id: 1,
         name: "local_media".intern(),
-        input_type: InputType::Library,
+        input_type: InputType::Jellyfin,
         headers: HashMap::default(),
         url: "file:///tmp".to_string(),
         enabled: true,
@@ -463,7 +458,6 @@ pub(in crate::api::api_utils::tests) fn create_test_dual_provider_app_config_wit
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     });
@@ -558,7 +552,6 @@ pub(in crate::api::api_utils::tests) fn create_test_app_state_for_config(app_cfg
         cache: Arc::new(ArcSwapOption::default()),
         shared_stream_manager,
         hls: crate::api::model::HlsState::new(Arc::new(crate::api::model::HlsProxyManager::new())),
-        stalker_resolve_coordinator: crate::api::model::StalkerResolveCoordinator::default(),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
         active_users,
         active_provider,

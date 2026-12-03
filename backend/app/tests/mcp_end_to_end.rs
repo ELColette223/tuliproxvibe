@@ -1,4 +1,4 @@
-//! Real Tuliprox process + a local M3U origin. The MCP endpoint is driven over TCP exactly like a remote client does.
+//! Real Tuliprox process + a local Xtream origin. The MCP endpoint is driven over TCP exactly like a remote client does.
 use serde_json::{json, Value};
 use std::{
     fmt::Write as _,
@@ -94,7 +94,7 @@ impl FixtureBuilder {
             root.join("backup").display(),
         );
         let sources = format!(
-            "inputs:\n  - name: mcp-origin\n    type: m3u\n    url: {origin_base}/catalog.m3u\n    username: {INPUT_USERNAME}\n    password: {INPUT_PASSWORD}\nsources:\n  - inputs: [mcp-origin]\n    targets:\n      - name: mcp-target\n        output:\n          - type: m3u\n"
+            "inputs:\n  - name: mcp-origin\n    type: xtream\n    url: {origin_base}\n    username: {INPUT_USERNAME}\n    password: {INPUT_PASSWORD}\n    options:\n      skip_vod: true\n      skip_series: true\nsources:\n  - inputs: [mcp-origin]\n    targets:\n      - name: mcp-target\n        output:\n          - type: m3u\n"
         );
         let users = format!(
             "server:\n  - name: local\n    protocol: http\n    host: 127.0.0.1\n    port: '{port}'\n    timezone: UTC\n    message: MCP test\nuser:\n  - target: mcp-target\n    credentials:\n      - username: viewer\n        password: test-password\n        proxy: reverse\n        server: local\n        status: Active\n"
@@ -126,17 +126,16 @@ impl FixtureBuilder {
     }
 }
 
-/// Serves one M3U playlist and counts the playlist downloads.
+/// Serves one Xtream catalog and counts live-playlist downloads.
 async fn start_origin() -> (tokio::task::JoinHandle<()>, String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let catalog = format!("#EXTM3U\n#EXTINF:-1 tvg-id=\"one\" group-title=\"Test\",Channel One\n{base}/live/1.ts\n");
     let hits = Arc::new(AtomicUsize::new(0));
     let counted = hits.clone();
     let task = tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else { return };
-            let (catalog, counted) = (catalog.clone(), counted.clone());
+            let counted = counted.clone();
             tokio::spawn(async move {
                 let mut head = Vec::new();
                 let mut chunk = [0_u8; 1024];
@@ -146,13 +145,41 @@ async fn start_origin() -> (tokio::task::JoinHandle<()>, String, Arc<AtomicUsize
                         Ok(read) => head.extend_from_slice(&chunk[..read]),
                     }
                 }
-                if head.starts_with(b"GET /catalog.m3u") {
-                    counted.fetch_add(1, Ordering::AcqRel);
-                }
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/mpegurl\r\nConnection: close\r\n\r\n{catalog}",
-                    catalog.len()
-                );
+                let request_line =
+                    std::str::from_utf8(&head).ok().and_then(|text| text.lines().next()).unwrap_or_default();
+                let target = request_line.split_whitespace().nth(1).unwrap_or_default();
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                let action = query.split('&').find_map(|pair| {
+                    let (key, value) = pair.split_once('=')?;
+                    (key == "action").then_some(value)
+                });
+                let response = if path == "/player_api.php" {
+                    let body = match action {
+                        Some("get_live_categories") => {
+                            Some(r#"[{"category_id":"1","category_name":"Test","parent_id":0}]"#)
+                        }
+                        Some("get_live_streams") => {
+                            counted.fetch_add(1, Ordering::AcqRel);
+                            Some(
+                                r#"[{"stream_id":101,"name":"Channel One","stream_type":"live","category_id":"1","epg_channel_id":"one"}]"#,
+                            )
+                        }
+                        Some("get_vod_categories" | "get_vod_streams" | "get_series_categories" | "get_series") => {
+                            Some("[]")
+                        }
+                        None | Some("get_account_info") => Some(r#"{"user_info":{"auth":1,"status":"Active"}}"#),
+                        _ => None,
+                    };
+                    match body {
+                        Some(body) => format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        ),
+                        None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+                    }
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                };
                 let _ = socket.write_all(response.as_bytes()).await;
             });
         }

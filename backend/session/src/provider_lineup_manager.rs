@@ -1264,7 +1264,7 @@ mod tests {
     use super::*;
     use shared::{
         concat_string,
-        model::{InputFetchMethod, InputType, StagedInputType},
+        model::{InputFetchMethod, InputType},
         utils::Internable,
     };
     use std::sync::Arc;
@@ -1336,8 +1336,6 @@ mod tests {
             headers: HashMap::default(),
             options: None,
             method: InputFetchMethod::default(),
-            staged_type: StagedInputType::default(),
-            staged: None,
             exp_date: None,
             t_batch_url: None,
             inline_batch: false,
@@ -1345,9 +1343,6 @@ mod tests {
             provider_configs: None,
             playback_provider: None,
             cache_duration_seconds: 0,
-            stalker: None,
-            plugin: None,
-            plugin_options: Vec::new(),
             managed_channels: Vec::new(),
         }
     }
@@ -1364,7 +1359,6 @@ mod tests {
             max_connections,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }
     }
 

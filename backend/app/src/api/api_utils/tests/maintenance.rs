@@ -74,7 +74,6 @@ async fn aliased_input_is_gated_by_canonical_name() {
             max_connections: 3,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..(*provider).clone()
     });

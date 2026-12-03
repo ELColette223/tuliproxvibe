@@ -1,30 +1,20 @@
 use super::Fixture;
 use crate::{
     api::model::create_test_app_state,
-    library::{resolve_metadata_storage_path, MediaMetadata, MetadataCacheEntry, MetadataStorage, MovieMetadata},
-    model::{
-        Config, ConfigInput, ConfigSource, EpgConfig, EpgSource, LibraryConfig, LibraryScanDirectory, M3uTargetOutput,
-        SourcesConfig, TargetOutput,
-    },
+    model::{Config, ConfigInput, ConfigSource, EpgConfig, EpgSource, M3uTargetOutput, SourcesConfig, TargetOutput},
     processing::processor::{exec_processing, ProcessingRun},
 };
-use shared::model::{EpgSourceDto, InputType, LibraryConfigDto, NoopSink};
+use shared::model::{EpgSourceDto, InputType, NoopSink};
 use std::{path::Path, sync::Arc};
 use tempfile::TempDir;
 
 const MIXED: &str = "Festival.Mix";
 const LOWER: &str = "festival.mix";
 
-fn live_input(root: &Path, id: u16, spelling: &str, start: i64) -> ConfigInput {
+async fn live_input(root: &Path, id: u16, spelling: &str, start: i64) -> ConfigInput {
     let name = format!("Feed {id}");
-    let playlist = root.join(format!("{id}.m3u"));
     let guide = root.join(format!("{id}.xml"));
     let stamp = |t| chrono::DateTime::from_timestamp(t, 0).unwrap().format("%Y%m%d%H%M%S +0000").to_string();
-    std::fs::write(
-        &playlist,
-        format!("#EXTM3U\n#EXTINF:-1 tvg-id=\"{spelling}\" group-title=\"Live\",{name}\nhttp://127.0.0.1:1/{id}.ts\n"),
-    )
-    .unwrap();
     std::fs::write(
         &guide,
         format!(
@@ -36,47 +26,70 @@ fn live_input(root: &Path, id: u16, spelling: &str, start: i64) -> ConfigInput {
         ),
     )
     .unwrap();
+    let base = xtream_origin(Some((id, name.clone(), spelling.to_owned()))).await;
     ConfigInput {
         id,
         name: name.into(),
-        url: playlist.to_str().unwrap().into(),
+        url: base,
+        username: Some("origin".into()),
+        password: Some("secret".into()),
         epg: Some(EpgConfig {
             sources: vec![EpgSource::from(&EpgSourceDto { url: guide.to_str().unwrap().into(), ..Default::default() })],
             smart_match: None,
             configured_sources: None,
         }),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         enabled: true,
         ..Default::default()
     }
 }
 
+async fn xtream_origin(live: Option<(u16, String, String)>) -> String {
+    use axum::{extract::Query, routing::get, Json, Router};
+    use serde_json::json;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/player_api.php", get(move |Query(query): Query<std::collections::HashMap<String, String>>| {
+            let live = live.clone();
+            async move {
+                Json(match (query.get("action").map(String::as_str), live) {
+                    (None, _) => json!({"user_info":{"status":"Active"}}),
+                    (Some("get_live_categories"), Some(_)) => json!([{"category_id":"1","category_name":"Live"}]),
+                    (Some("get_live_streams"), Some((id, name, epg))) => json!([
+                        {"stream_id":id,"category_id":"1","name":name,"epg_channel_id":epg}
+                    ]),
+                    (Some("get_vod_categories"), None) => json!([{"category_id":"2","category_name":"Movies"}]),
+                    (Some("get_vod_streams"), None) => json!([
+                        {"stream_id":1356670,"category_id":"2","name":"Film","tmdb":1356670,"container_extension":"mp4"}
+                    ]),
+                    _ => json!([]),
+                })
+            }
+        }))
+        .route("/movie/origin/secret/1356670.mp4", get(|| async { (axum::http::StatusCode::PARTIAL_CONTENT,"feature") }));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    base
+}
+
 /// Start at acquisition, not at `persist_playlist`: each input adopts its own guide's spelling first.
 async fn process_inputs(dir: TempDir, starts: [i64; 2], disk: bool, adopt: bool, lowercase: bool) -> Fixture {
     let storage = dir.path().to_str().unwrap();
-    let file = dir.path().join("film.mp4");
-    std::fs::write(&file, b"the feature").unwrap();
-    let movie =
-        MediaMetadata::Movie(MovieMetadata { title: "Film".into(), tmdb_id: Some(1_356_670), ..Default::default() });
-    MetadataStorage::new(resolve_metadata_storage_path(None, storage))
-        .store(&MetadataCacheEntry::new(file.to_str().unwrap().into(), 11, 0, movie))
-        .await
-        .unwrap();
-    let mut library = LibraryConfig::from(&LibraryConfigDto { enabled: true, ..Default::default() });
-    library.scan_directories.push(LibraryScanDirectory { path: storage.into(), enabled: true, ..Default::default() });
     let app = create_test_app_state(Config {
         storage_dir: storage.into(),
-        library: Some(library),
         disk_based_processing: disk,
         ..Default::default()
     });
     let inputs = vec![
-        Arc::new(live_input(dir.path(), 1, MIXED, starts[0])),
-        Arc::new(live_input(dir.path(), 2, LOWER, starts[1])),
+        Arc::new(live_input(dir.path(), 1, MIXED, starts[0]).await),
+        Arc::new(live_input(dir.path(), 2, LOWER, starts[1]).await),
         Arc::new(ConfigInput {
             id: 3,
             name: "films".into(),
-            input_type: InputType::Library,
+            input_type: InputType::Xtream,
+            url: xtream_origin(None).await,
+            username: Some("origin".into()),
+            password: Some("secret".into()),
             enabled: true,
             ..Default::default()
         }),

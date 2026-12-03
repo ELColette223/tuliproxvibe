@@ -458,13 +458,8 @@ pub(super) async fn ensure_alias_pool_min(
                 provisioned = provisioned.saturating_add(1);
 
                 if let Some(csv_path) = csv_path {
-                    let batch_type = if input.input_type == InputType::Xtream {
-                        InputType::XtreamBatch
-                    } else if input.input_type == InputType::M3u {
-                        InputType::M3uBatch
-                    } else {
-                        input.input_type
-                    };
+                    let batch_type =
+                        if input.input_type == InputType::Xtream { InputType::XtreamBatch } else { input.input_type };
                     let csv_lock = app_state.app_config.file_locks.write_lock(csv_path).await;
                     if let Err(err) = csv_patch_batch_append(
                         app_state,

@@ -67,17 +67,6 @@ pub(in crate::api::endpoints::hls_api::tests) fn test_app_config() -> Arc<AppCon
     })
 }
 
-/// Returns the test app config with `storage_dir` set to the given path.
-pub(in crate::api::endpoints::hls_api::tests) fn test_app_config_with_storage_dir(
-    storage_dir: &std::path::Path,
-) -> Arc<AppConfig> {
-    let app_config = test_app_config();
-    let mut config = (**app_config.config.load()).clone();
-    config.storage_dir = storage_dir.to_string_lossy().to_string();
-    app_config.config.store(Arc::new(config));
-    app_config
-}
-
 pub(in crate::api::endpoints::hls_api::tests) fn hls_custom_video_test_user() -> ProxyUserCredentials {
     let mut user = ProxyUserCredentials::default();
     user.username = "viewer".to_string();
@@ -341,7 +330,6 @@ pub(in crate::api::endpoints::hls_api::tests) fn test_app_state_with_config_and_
         cache: Arc::new(ArcSwapOption::default()),
         shared_stream_manager,
         hls: crate::api::model::HlsState::new(hls_proxy),
-        stalker_resolve_coordinator: crate::api::model::StalkerResolveCoordinator::default(),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
         active_users,
         active_provider,
@@ -359,58 +347,6 @@ pub(in crate::api::endpoints::hls_api::tests) fn test_app_state_with_config_and_
         failover_switch_registry: Arc::default(),
         plugins: crate::api::model::AppPlugins::default(),
     })
-}
-
-pub(in crate::api::endpoints::hls_api::tests) fn test_stalker_app_state(
-    input_name: &str,
-    portal_url: &str,
-    storage_dir: &std::path::Path,
-) -> (Arc<AppState>, Arc<ConfigInput>, ConfigTarget) {
-    let app_config = test_app_config_with_storage_dir(storage_dir);
-    let mut config = (**app_config.config.load()).clone();
-    config.reverse_proxy = Some(ReverseProxyConfig::from(&ReverseProxyConfigDto {
-        stream: Some(shared::model::StreamConfigDto {
-            hls_wrap_media_playlist: false,
-            ..shared::model::StreamConfigDto::default()
-        }),
-        ..ReverseProxyConfigDto::default()
-    }));
-    app_config.config.store(Arc::new(config));
-
-    let input = Arc::new(ConfigInput {
-        id: 7,
-        name: input_name.intern(),
-        input_type: InputType::Stalker,
-        url: portal_url.to_string(),
-        enabled: true,
-        max_connections: 1,
-        options: Some(crate::model::ConfigInputOptions {
-            flags: crate::model::ConfigInputFlagsSet::new(),
-            ..crate::model::ConfigInputOptions::defaults().clone()
-        }),
-        stalker: Some(crate::model::StalkerInputConfig {
-            device: None,
-            auth_mode: shared::model::StalkerAuthMode::Auto,
-            mag_preset: shared::model::StalkerMagPreset::GenericSafe,
-            endpoint_preference: shared::model::StalkerEndpointPreference::ServerLoad,
-            size_caps: None,
-            catalog_max_pages: None,
-            ..Default::default()
-        }),
-        ..ConfigInput::default()
-    });
-    let target = test_hls_share_target(false);
-    let inputs = vec![Arc::clone(&input)];
-    app_config.sources.store(Arc::new(SourcesConfig {
-        batch_files: vec![],
-        provider: vec![],
-        group_lookup: build_group_lookup(&inputs),
-        inputs,
-        sources: vec![ConfigSource { inputs: vec![Arc::clone(&input.name)], targets: vec![Arc::new(target.clone())] }],
-        templates: None,
-    }));
-    let app_state = test_app_state_with_config_and_hls_proxy(app_config, Arc::new(HlsProxyManager::new()));
-    (app_state, input, target)
 }
 
 pub(in crate::api::endpoints::hls_api::tests) fn single_hls_provider_input(name: &str) -> ConfigInput {
@@ -449,7 +385,6 @@ pub(in crate::api::endpoints::hls_api::tests) fn overlap_provider_input() -> Con
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     }

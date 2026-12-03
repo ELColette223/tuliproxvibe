@@ -26,10 +26,16 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 #[derive(Clone)]
 struct Origin {
-    catalog: String,
     manifests: Arc<AtomicUsize>,
     segments: Arc<AtomicUsize>,
     proceed: Arc<Notify>,
+}
+
+fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name).then_some(value)
+    })
 }
 
 async fn origin(State(state): State<Origin>, OriginalUri(uri): OriginalUri) -> axum::response::Response {
@@ -38,8 +44,18 @@ async fn origin(State(state): State<Origin>, OriginalUri(uri): OriginalUri) -> a
         state.proceed.notify_one();
         return "continued".into_response();
     }
-    if path.ends_with("catalog.m3u") {
-        return ([("content-type", "audio/x-mpegurl")], state.catalog).into_response();
+    if path == "/player_api.php" {
+        let action = uri.query().and_then(|query| query_param(query, "action"));
+        let body = match action {
+            Some("get_live_categories") => r#"[{"category_id":"1","category_name":"Test","parent_id":0}]"#,
+            Some("get_live_streams") => {
+                r#"[{"stream_id":101,"name":"Handover Channel","stream_type":"live","category_id":"1","epg_channel_id":"handover"}]"#
+            }
+            Some("get_vod_categories" | "get_vod_streams" | "get_series_categories" | "get_series") => "[]",
+            None | Some("get_account_info") => r#"{"user_info":{"auth":1,"status":"Active"}}"#,
+            _ => return axum::http::StatusCode::NOT_FOUND.into_response(),
+        };
+        return ([("content-type", "application/json")], body).into_response();
     }
     if Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("m3u8")) {
         state.manifests.fetch_add(1, Ordering::AcqRel);
@@ -94,7 +110,7 @@ impl Fixture {
         let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/dist");
         let web = if frontend.join("index.html").exists() { frontend } else { root.join("web") };
         let config = format!("api:\n  host: 127.0.0.1\n  port: {port}\n  web_root: '{}'\nworking_dir: '{}'\nbackup_dir: '{}'\nupdate_on_boot: true\nweb_ui:\n  enabled: true\n  user_ui_enabled: false\nlog:\n  log_level: debug\nreverse_proxy:\n  rewrite_secret: 0123456789abcdef0123456789abcdef\n  stream:\n    hls_session_ttl_secs: 120\n  hls_cache:\n    cache_path: '{}'\n", web.display(), root.join("storage").display(), root.join("backup").display(), root.join("cache").display());
-        let source_text = format!("inputs:\n  - name: account-a\n    type: m3u\n    url: http://{a_addr}/catalog.m3u\n    max_connections: 8\n    aliases:\n      - name: account-b\n        url: http://{b_addr}/catalog.m3u\n        max_connections: 8\nsources:\n  - inputs: [account-a]\n    targets:\n      - name: handover\n        output:\n          - type: m3u\n        options:\n          share_live_streams:\n            hls: true\n");
+        let source_text = format!("inputs:\n  - name: account-a\n    type: xtream\n    url: http://{a_addr}\n    username: user-a\n    password: pass-a\n    max_connections: 8\n    options:\n      skip_vod: true\n      skip_series: true\n    aliases:\n      - name: account-b\n        url: http://{b_addr}\n        username: user-b\n        password: pass-b\n        max_connections: 8\nsources:\n  - inputs: [account-a]\n    targets:\n      - name: handover\n        output:\n          - type: m3u\n        options:\n          share_live_streams:\n            hls: true\n");
         let mut users = format!("server:\n  - name: local\n    protocol: http\n    host: 127.0.0.1\n    port: '{port}'\n    timezone: UTC\n    message: Handover test\nuser:\n  - target: handover\n    credentials:\n");
         for user in ["alice", "bob", "late"] {
             write!(users, "      - username: {user}\n        password: test-password\n        proxy: reverse\n        server: local\n        status: Active\n").unwrap();
@@ -106,15 +122,13 @@ impl Fixture {
         std::fs::write(&source, source_text).unwrap();
         std::fs::write(&proxy, users).unwrap();
         let proceed = Arc::new(Notify::new());
-        let catalog = format!("#EXTM3U\n#EXTINF:-1 tvg-id=\"handover\" group-title=\"Test\",Handover Channel\nhttp://{a_addr}/live/index.m3u8\n");
-        let state = |catalog: String| Origin {
-            catalog,
+        let state = || Origin {
             manifests: Arc::new(AtomicUsize::new(0)),
             segments: Arc::new(AtomicUsize::new(0)),
             proceed: proceed.clone(),
         };
-        let a_state = state(catalog.clone());
-        let b_state = state(catalog.replace(&a_addr, &b_addr.to_string()));
+        let a_state = state();
+        let b_state = state();
         let mut origins = Vec::new();
         for (listener, state) in [(a, a_state), (b, b_state.clone())] {
             origins.push(tokio::spawn(async move {
@@ -159,7 +173,8 @@ impl Fixture {
             if let Ok(response) = client.get(&url).send().await {
                 if let Ok(body) = response.text().await {
                     if let Some(url) = body.lines().find(|line| line.starts_with("http")) {
-                        return url.to_string();
+                        // Xtream catalogs advertise TS by default; request HLS through the same M3U target.
+                        return format!("{}.m3u8", url.strip_suffix(".ts").expect("Xtream live stream URL"));
                     }
                 }
             }

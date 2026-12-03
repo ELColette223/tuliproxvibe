@@ -110,7 +110,6 @@ async fn catchup_abort_seek_and_window_change_preserve_correct_affinity() {
             max_connections: 2,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     });

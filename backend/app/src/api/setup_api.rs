@@ -5,7 +5,6 @@ use crate::{
         read_api_proxy_file_with_templates, read_config_file_with_options, read_sources_file,
         sanitize_sources_for_persist,
     },
-    model::validate_library_paths_from_dto,
     utils::{file_exists, get_default_web_root_path_for_home, read_templates_file, resolve_template_persist_file_path},
 };
 use axum::{
@@ -657,10 +656,6 @@ async fn setup_complete_inner(
     if !req.app_config.config.is_valid() {
         return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": "Invalid config.yml content" }))).into_response();
     }
-    if let Err(err) = validate_library_paths_from_dto(&req.app_config.config) {
-        return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": err.to_string() }))).into_response();
-    }
-
     let template_file_path = PathBuf::from(resolve_template_persist_file_path(
         req.app_config.config.template_path.as_deref(),
         state.output_dir.to_string_lossy().as_ref(),

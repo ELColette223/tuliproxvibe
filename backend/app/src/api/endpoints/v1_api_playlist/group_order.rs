@@ -251,8 +251,10 @@ mod tests {
     const SOURCE_YML: &str = "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -302,8 +304,10 @@ sources:
     const SOURCE_YML_WITH_RULES: &str = "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -635,8 +639,10 @@ templates:
         let yaml = "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -707,8 +713,10 @@ sources:
         let base = "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -725,8 +733,10 @@ sources:
             ("inline flow target", "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -754,8 +764,10 @@ sources:
         let base = "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -781,8 +793,10 @@ sources:
                 "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -885,8 +899,10 @@ sources:
         let yaml = "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -918,8 +934,10 @@ sources:
             "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
 sources:
   - inputs: [provider]
     targets:
@@ -987,8 +1005,10 @@ sources:
         let broken_with_valid_target = "\
 inputs:
   - name: provider
-    type: m3u
-    url: http://provider.example/playlist.m3u
+    type: xtream
+    url: http://provider.example
+    username: user
+    password: secret
     unknown_field_that_breaks_parse: true
 sources:
   - inputs: [provider]

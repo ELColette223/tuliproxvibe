@@ -570,7 +570,7 @@ async fn recording_force_redirect_keeps_vod_and_series_on_the_provider_proxy() -
         let input = ConfigInput {
             id: 1,
             name: Arc::from("recording-input"),
-            input_type: if output == shared::model::TargetType::Xtream { InputType::Xtream } else { InputType::M3u },
+            input_type: InputType::Xtream,
             username: Some("user".to_string()),
             password: Some("pass".to_string()),
             url: if output == shared::model::TargetType::Xtream {
@@ -662,7 +662,6 @@ async fn hls_entry_origin_reservation_requires_real_provider_handle() {
         UserConnectionPermission::Allowed,
         ConnectionKind::Normal,
         false,
-        None,
         None,
     )
     .await;

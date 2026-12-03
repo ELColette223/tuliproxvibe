@@ -48,7 +48,6 @@ async fn resolve_streaming_strategy_honors_forced_provider_fallback_policy() {
         &input,
         StreamingAcquireOptions {
             force_provider: Some(&pinned_provider),
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -77,7 +76,6 @@ async fn resolve_streaming_strategy_honors_forced_provider_fallback_policy() {
         &input,
         StreamingAcquireOptions {
             force_provider: Some(&pinned_provider),
-            stream_url_owner: None,
             allow_forced_provider_fallback: true,
             allow_provider_grace: false,
             user_priority: 0,
@@ -310,7 +308,6 @@ async fn resolve_streaming_strategy_rewrites_stale_alias_url_to_selected_main_pr
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -339,7 +336,7 @@ async fn resolve_streaming_strategy_rewrites_opaque_m3u_token_after_alias_alloca
     let input = Arc::new(ConfigInput {
         id: 1,
         name: "provider-a".intern(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         url: "http://playlist.example/a.m3u?token=provider-a-token".to_string(),
         enabled: true,
         max_connections: 1,
@@ -353,7 +350,6 @@ async fn resolve_streaming_strategy_rewrites_opaque_m3u_token_after_alias_alloca
             priority: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     });
@@ -379,7 +375,6 @@ async fn resolve_streaming_strategy_rewrites_opaque_m3u_token_after_alias_alloca
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -418,7 +413,6 @@ async fn resolve_streaming_strategy_rejects_unmapped_provider_url() {
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -456,7 +450,6 @@ async fn resolve_streaming_strategy_accepts_media_server_stream_ref_without_requ
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -494,7 +487,6 @@ async fn resolve_streaming_strategy_accepts_session_requested_stream_url() {
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,

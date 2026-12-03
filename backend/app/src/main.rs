@@ -36,9 +36,7 @@ mod seed;
 // The media-server anti-corruption layer is its own package; aliased under its
 // historical module name so `crate::media_server::X` paths keep resolving.
 use crate::{
-    api::model::create_http_client,
     auth::generate_password,
-    library::{LibraryProcessor, MediaToolProbes},
     model::{AppConfig, Config, Healthcheck, HealthcheckConfig, ProcessTargets, SourcesConfig},
     processing::processor::{exec_processing, ProcessingRun},
     repository::{db_viewer, run_startup_migrations},
@@ -64,7 +62,6 @@ use tuliprox_config_loader as config_loader;
 // `crate::utils::X` keep resolving across the backend.
 use tuliprox_core::{model, utils};
 use tuliprox_iptv as iptv;
-use tuliprox_library::library;
 use tuliprox_media_server as media_server;
 use tuliprox_mpegts as mpegts;
 use tuliprox_processing as processing;
@@ -142,14 +139,6 @@ struct Args {
     /// (default: `http://127.0.0.1:8901`). Credentials: `TULIPROX_MCP_USER` / `TULIPROX_MCP_PASSWORD`
     #[arg(long = "mcp-url")]
     mcp_url: Option<String>,
-
-    /// Scan local Library directory
-    #[arg(long = "scan-library", default_value_t = false, default_missing_value = "true")]
-    scan_library: bool,
-
-    /// Force rescan of all local Library files
-    #[arg(long = "force-library-rescan", default_value_t = false, default_missing_value = "true")]
-    force_library_rescan: bool,
 
     #[arg(long = "dbx")]
     db_xtream_file_name: Option<String>,
@@ -341,17 +330,6 @@ async fn main() {
     }
 
     run_startup_migrations(&config_paths);
-
-    // Handle Library scan before starting main application
-    if args.scan_library || args.force_library_rescan {
-        info!("Library scan mode requested");
-        let app_config = Arc::new(
-            crate::config_loader::read_initial_app_config(&mut config_paths, true, true, false)
-                .await
-                .unwrap_or_else(|err| exit!("{}", err)),
-        );
-        exit_process(scan_library_cli(&app_config, args.force_library_rescan).await);
-    }
 
     info!("Version: {VERSION}");
     if let Some(bts) = BUILD_TIMESTAMP
@@ -598,68 +576,6 @@ async fn start_in_server_mode(cfg: Arc<AppConfig>, targets: Arc<ProcessTargets>)
     tuliprox_core::utils::runtime_liveness::start(&tokio::runtime::Handle::current());
     if let Err(err) = api::main_api::start_server(cfg, targets).await {
         exit!("Can't start server: {err}");
-    }
-}
-
-/// Builds a library processor from the application configuration.
-///
-/// This was `LibraryProcessor::from_app_config`. It moved here because it was
-/// the only thing in `library` that knew what an `AppConfig` is, and because
-/// building the HTTP client is the composition root's job, not the library's.
-fn library_processor_from_app_config(app_config: &Arc<AppConfig>) -> Option<LibraryProcessor> {
-    let Ok(client) = create_http_client(app_config) else {
-        error!("Failed to create HTTP client for LibraryProcessor, skipping library scan. Please check your configuration.");
-        return None;
-    };
-    // `Access` is in scope here, so `.load()` alone is ambiguous.
-    let config = ArcSwap::load(&app_config.config);
-    let library_config = config.library.as_ref()?;
-    let probes = {
-        let for_ffprobe = Arc::clone(app_config);
-        let for_ffmpeg = Arc::clone(app_config);
-        MediaToolProbes::new(
-            Arc::new(move || {
-                let app_config = Arc::clone(&for_ffprobe);
-                Box::pin(async move { app_config.is_ffprobe_enabled().await })
-            }),
-            Arc::new(move || {
-                let app_config = Arc::clone(&for_ffmpeg);
-                Box::pin(async move { app_config.is_ffmpeg_available().await })
-            }),
-        )
-    };
-    Some(
-        LibraryProcessor::new(library_config.clone(), config.metadata_update.as_ref(), client, &config.storage_dir)
-            .with_tool_probes(probes),
-    )
-}
-
-/// Runs the CLI library scan and returns the process exit code instead of terminating, so the caller can drain
-/// queued log output before exiting.
-async fn scan_library_cli(app_config: &Arc<AppConfig>, force_rescan: bool) -> i32 {
-    info!("Starting Library scan from CLI (force_rescan: {force_rescan})");
-
-    let Some(processor) = library_processor_from_app_config(app_config) else {
-        error!("Library is not enabled in configuration");
-        return 1;
-    };
-
-    match processor.scan(force_rescan).await {
-        Ok(result) => {
-            info!("Library scan completed successfully!");
-            info!("  Files scanned: {}", result.files_scanned);
-            info!("  Files added: {}", result.files_added);
-            info!("  Files updated: {}", result.files_updated);
-            info!("  Files removed: {}", result.files_removed);
-            if result.errors > 0 {
-                warn!("  Errors: {}", result.errors);
-            }
-            0
-        }
-        Err(err) => {
-            error!("Library scan failed: {err}");
-            1
-        }
     }
 }
 

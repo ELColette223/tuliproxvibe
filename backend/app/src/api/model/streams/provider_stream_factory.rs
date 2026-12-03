@@ -42,7 +42,6 @@ create_bitset!(
     ShareStream,
     PipeStream,
     RangeRequested,
-    PublicDestinationRequired,
     HlsResource,
     FlussonicAudioTracks,
     GroupMember

@@ -75,7 +75,7 @@ async fn short_window_resource_fixture(count: usize, resources: ShortWindowResou
     let input = ConfigInput {
         id: 1,
         name: Arc::from("short-window-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: origin.base_url.clone(),
         max_connections: 1,
         enabled: true,

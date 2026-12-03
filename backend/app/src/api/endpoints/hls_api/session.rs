@@ -1,7 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
-use tuliprox_core::model::{resolve_provider_scheme_url_with_provider_index, AppConfig, ProviderBindingTag};
+use tuliprox_core::model::{AppConfig, ProviderBindingTag};
 use tuliprox_hls::api::HlsSessionKey;
 
 #[derive(Clone, Debug)]
@@ -156,8 +156,6 @@ pub(in crate::api) struct HlsResolvedVirtualSource {
 pub(super) fn hls_origin_source_kind(input_type: InputType) -> HlsOriginSourceKind {
     if input_type.is_xtream() {
         HlsOriginSourceKind::XtreamLive
-    } else if input_type.is_m3u() {
-        HlsOriginSourceKind::M3uMediaPlaylist
     } else {
         HlsOriginSourceKind::DirectMediaPlaylist
     }
@@ -221,8 +219,7 @@ pub(super) fn build_hls_origin_fetch_url(
     }
 }
 
-/// Origin fetch URL for the selected account. A playback-profile M3U URL takes the account's token and keeps the
-/// profile authority; other URLs are rewritten for the account.
+/// Origin fetch URL for the selected provider account.
 pub(super) async fn resolve_hls_origin_fetch_url(
     app_config: &Arc<AppConfig>,
     input: &ConfigInput,
@@ -234,17 +231,6 @@ pub(super) async fn resolve_hls_origin_fetch_url(
         .into_iter()
         .any(|url| hls_url_failover_provider_for_origin_url(input, url).is_some())
     {
-        if input.input_type.is_m3u() && input.playback_provider.is_some() {
-            if let Some(account) = provider_config {
-                if let Some(entry) = [session_entry_url, raw_request_url].into_iter().find(|url| {
-                    input
-                        .get_resolve_provider(url)
-                        .is_some_and(|profile| input.playback_provider.as_deref() == Some(profile.name.as_ref()))
-                }) {
-                    return resolve_hls_m3u_profile_account_url(app_config, input, entry, account).await;
-                }
-            }
-        }
         return build_hls_origin_fetch_url(input, raw_request_url, session_entry_url, provider_config);
     }
 
@@ -261,58 +247,6 @@ pub(super) async fn resolve_hls_origin_fetch_url(
     }
 
     build_hls_origin_fetch_url(input, raw_request_url, session_entry_url, provider_config)
-}
-
-/// Strips the profile base URL's path prefix from a stream path at a segment boundary.
-///
-/// Returns `None` if the base URL cannot be parsed or if `path` does not start with
-/// the trimmed base path at a segment boundary (remainder is empty or starts with `/`).
-/// Root bases without a path return `Some(path)` unchanged.
-pub(super) fn strip_profile_base_path<'a>(base: &str, path: &'a str) -> Option<&'a str> {
-    let base_url =
-        if base.contains("://") { Url::parse(base).ok()? } else { Url::parse(&format!("http://{base}")).ok()? };
-    let base_path = base_url.path().trim_end_matches('/');
-    if base_path.is_empty() {
-        return (path.is_empty() || path.starts_with('/')).then_some(path);
-    }
-    let remainder = path.strip_prefix(base_path)?;
-    (remainder.is_empty() || remainder.starts_with('/')).then_some(remainder)
-}
-
-/// Keep the CDN profile while taking the token from the selected real M3U account's
-/// raw URL index. Probe only explicitly configured mirror origins, never arbitrary hosts.
-async fn resolve_hls_m3u_profile_account_url(
-    app_config: &Arc<AppConfig>,
-    input: &ConfigInput,
-    entry: &str,
-    account: &Arc<RuntimeProviderConfig>,
-) -> Option<String> {
-    let profile = input.get_resolve_provider(entry)?;
-    for (index, base) in profile.urls.iter().enumerate() {
-        let (_, candidate) =
-            resolve_provider_scheme_url_with_provider_index(entry, Some(Arc::clone(&profile)), index).ok()?;
-        let selected =
-            match crate::api::api_utils::lookup_account_m3u_stream_url(app_config, &account.name, &candidate).await {
-                Ok(Some((url, _))) => url,
-                Ok(None) => continue,
-                Err(error) => {
-                    debug_if_enabled!(
-                        "HLS M3U CDN profile account lookup failed: {}",
-                        sanitize_sensitive_info(&error.to_string())
-                    );
-                    return None;
-                }
-            };
-        let selected = Url::parse(&selected).ok()?;
-        let Some(path) = strip_profile_base_path(base, selected.path()) else { continue };
-        let mut result = Url::parse(entry).ok()?;
-        result.set_path(path);
-        result.set_query(selected.query());
-        // URL-failover authority and the selected account's exact encoded query are retained.
-        return Some(result.to_string());
-    }
-    // Never spend the root account's token under an alias reservation if its URL is missing.
-    (account.name == input.name).then(|| entry.to_string())
 }
 
 pub(super) fn rewrite_hls_provider_scheme_origin_account(

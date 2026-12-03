@@ -358,7 +358,6 @@ alias;user2;pass2;http://provider;1;\n";
                     max_connections: 0,
                     exp_date: None,
                     enabled: true,
-                    stalker: None,
                 }]);
             }
             next

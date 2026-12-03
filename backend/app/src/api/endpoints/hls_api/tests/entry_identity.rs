@@ -18,28 +18,21 @@ use axum::{
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use shared::{
-    model::{
-        InputType, PlaylistItem, PlaylistItemHeader, PlaylistItemType, ReverseProxyConfigDto, UserConnectionPermission,
-        XtreamCluster,
-    },
-    utils::Internable,
-};
+use shared::model::{InputType, ReverseProxyConfigDto, UserConnectionPermission};
 use std::sync::Arc;
 
 #[test]
-fn virtual_hls_entry_path_uses_single_manifest_extension() {
+fn virtual_hls_entry_path_follows_the_target_output() {
     let user = hls_custom_video_test_user();
     let xtream_target = ConfigTarget::from(&shared::model::ConfigTargetDto {
         output: vec![shared::model::TargetOutputDto::Xtream(shared::model::XtreamTargetOutputDto::default())],
         ..Default::default()
     });
-    let xtream_input = ConfigInput { input_type: InputType::Xtream, ..ConfigInput::default() };
-    let m3u_target = ConfigTarget::from(&shared::model::ConfigTargetDto::default());
-    let m3u_input = ConfigInput { input_type: InputType::M3u, ..ConfigInput::default() };
+    let m3u_target = test_m3u_hls_share_target();
+    assert!(m3u_target.has_output(shared::model::TargetType::M3u));
 
-    let xtream_path = super::super::build_virtual_hls_entry_path(&xtream_target, &xtream_input, &user, 59);
-    let m3u_path = super::super::build_virtual_hls_entry_path(&m3u_target, &m3u_input, &user, 59);
+    let xtream_path = super::super::build_virtual_hls_entry_path(&xtream_target, &user, 59);
+    let m3u_path = super::super::build_virtual_hls_entry_path(&m3u_target, &user, 59);
 
     assert_eq!(xtream_path, "/live/viewer/secret/59.m3u8");
     assert_eq!(m3u_path, "/m3u-stream/live/viewer/secret/59.m3u8");
@@ -48,10 +41,10 @@ fn virtual_hls_entry_path_uses_single_manifest_extension() {
 }
 
 #[test]
-fn hls_origin_source_kind_covers_xtream_m3u_and_direct_media_playlist() {
+fn hls_origin_source_kind_covers_xtream_and_media_server_inputs() {
     assert_eq!(super::super::hls_origin_source_kind(InputType::Xtream), HlsOriginSourceKind::XtreamLive);
-    assert_eq!(super::super::hls_origin_source_kind(InputType::M3u), HlsOriginSourceKind::M3uMediaPlaylist);
-    assert_eq!(super::super::hls_origin_source_kind(InputType::Library), HlsOriginSourceKind::DirectMediaPlaylist);
+    assert_eq!(super::super::hls_origin_source_kind(InputType::XtreamBatch), HlsOriginSourceKind::XtreamLive);
+    assert_eq!(super::super::hls_origin_source_kind(InputType::Jellyfin), HlsOriginSourceKind::DirectMediaPlaylist);
 }
 
 #[test]
@@ -76,11 +69,11 @@ fn hls_origin_resolution_preserves_legacy_built_xtream_origin_url() {
 }
 
 #[test]
-fn hls_origin_resolution_uses_m3u_playlist_item_url() {
+fn hls_origin_resolution_uses_direct_media_playlist_url() {
     let input = ConfigInput {
         id: 9,
-        name: Arc::from("m3u"),
-        input_type: InputType::M3u,
+        name: Arc::from("jellyfin"),
+        input_type: InputType::Jellyfin,
         url: "http://playlist.example.com/list.m3u".to_string(),
         ..ConfigInput::default()
     };
@@ -90,7 +83,7 @@ fn hls_origin_resolution_uses_m3u_playlist_item_url() {
     let source = super::super::build_hls_origin_source(&input, "stable-item");
 
     assert_eq!(origin.session_entry_url.as_str(), "http://media.example.com/live/channel/index.m3u8");
-    assert_eq!(source.source_kind, HlsOriginSourceKind::M3uMediaPlaylist);
+    assert_eq!(source.source_kind, HlsOriginSourceKind::DirectMediaPlaylist);
     assert_eq!(source.session_key().stable_value(), "input:9|hls|stable-item");
 }
 
@@ -176,7 +169,7 @@ async fn hls_cache_entry_master_playlist_uses_cache_when_target_hls_share_enable
     user.password = "hls-pass".to_string();
     let input = test_hls_input();
     let target = test_hls_share_target(true);
-    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &input, &user, 1001);
+    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &user, 1001);
 
     let response = super::super::handle_hls_stream_request(
         &test_fingerprint(),
@@ -253,7 +246,7 @@ async fn hls_cache_entry_shares_content_session_across_targets_but_keeps_distinc
         &HeaderMap::new(),
         UserConnectionPermission::Allowed,
         Some(ConnectionKind::Normal),
-        &super::super::build_virtual_hls_entry_path(&first_target, &input, &user, 1001),
+        &super::super::build_virtual_hls_entry_path(&first_target, &user, 1001),
         super::super::HlsRequestStage::Entry,
     )
     .await
@@ -272,7 +265,7 @@ async fn hls_cache_entry_shares_content_session_across_targets_but_keeps_distinc
         &HeaderMap::new(),
         UserConnectionPermission::Allowed,
         Some(ConnectionKind::Normal),
-        &super::super::build_virtual_hls_entry_path(&second_target, &input, &user, 9007),
+        &super::super::build_virtual_hls_entry_path(&second_target, &user, 9007),
         super::super::HlsRequestStage::Entry,
     )
     .await
@@ -315,7 +308,7 @@ async fn hls_cache_entry_uses_legacy_path_when_target_hls_share_disabled() {
     user.password = "hls-pass".to_string();
     let input = test_hls_input();
     let target = test_hls_share_target(false);
-    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &input, &user, 12345);
+    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &user, 12345);
 
     let response = super::super::handle_hls_stream_request(
         &test_fingerprint(),
@@ -542,7 +535,6 @@ async fn hls_entry_origin_reservation_blocks_foreign_sessions_only_after_media_c
         ConnectionKind::Normal,
         false,
         None,
-        None,
     )
     .await
     .expect("provider reservation should be acquired before provisioning redirect");
@@ -594,108 +586,6 @@ async fn hls_entry_origin_reservation_blocks_foreign_sessions_only_after_media_c
             .is_none(),
         "a confirmed reservation must stay blocked for other HLS sessions"
     );
-}
-
-#[tokio::test]
-async fn hls_entry_origin_reservation_uses_persisted_alias_manifest_url() {
-    use shared::model::PlaylistGroup;
-    use tuliprox_repository::{get_input_m3u_playlist_file_path, get_input_storage_path, persist_input_m3u_playlist};
-
-    let temp = tempfile::tempdir().expect("temp dir should be created");
-    let input = ConfigInput {
-        id: 1,
-        name: Arc::from("primary-account"),
-        input_type: InputType::M3u,
-        url: "http://playlist.example/list.m3u?access_key=primary-playlist-key".to_string(),
-        enabled: true,
-        max_connections: 1,
-        aliases: Some(vec![crate::model::ConfigInputAlias {
-            id: 2,
-            name: Arc::from("alias-account"),
-            url: "http://playlist.example/list.m3u?access_key=alias-playlist-key".to_string(),
-            username: None,
-            password: None,
-            max_connections: 0,
-            priority: 0,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        }]),
-        ..ConfigInput::default()
-    };
-    let app_state = test_app_state_with_inputs(vec![Arc::new(input.clone())]);
-    let mut config = (*app_state.app_config.config.load_full()).clone();
-    config.storage_dir = temp.path().to_string_lossy().into_owned();
-    app_state.app_config.config.store(Arc::new(config));
-
-    let alias_name = "alias-account".intern();
-    let storage_path = get_input_storage_path(&alias_name, &app_state.app_config.config.load().storage_dir)
-        .await
-        .expect("alias storage should be created");
-    let playlist_path = get_input_m3u_playlist_file_path(&storage_path, &alias_name);
-    let alias_playlist = vec![PlaylistGroup {
-        id: 1,
-        title: "Live".intern(),
-        channels: vec![PlaylistItem {
-            header: PlaylistItemHeader {
-                id: "news24hd".intern(),
-                input_stream_id: "news24hd".intern(),
-                url: "http://stream.example:4000/news24hd/mono.m3u8?token=alias-stream-token".intern(),
-                item_type: PlaylistItemType::Live,
-                xtream_cluster: XtreamCluster::Live,
-                ..PlaylistItemHeader::default()
-            },
-        }],
-        xtream_cluster: XtreamCluster::Live,
-    }];
-    persist_input_m3u_playlist(&app_state.app_config, &playlist_path, &alias_playlist)
-        .await
-        .expect("alias playlist should persist");
-
-    let primary_handle = app_state
-        .active_provider
-        .acquire_exact_connection_with_grace_for_session(
-            &input.name,
-            &test_fingerprint().addr,
-            false,
-            0,
-            ConnectionKind::Normal,
-            Some("primary-session"),
-        )
-        .expect("primary account should be allocated");
-
-    let reservation = super::super::try_reserve_hls_entry_origin_account_for_redirect(
-        &app_state,
-        &test_fingerprint(),
-        &{
-            let mut creds = ProxyUserCredentials::default();
-            creds.username = "hls-user".to_string();
-            creds
-        },
-        &input,
-        12345,
-        "http://stream.example:4000/news24hd/mono.m3u8?token=primary-stream-token",
-        "alias-session-token",
-        "alias-session-owner",
-        crate::model::PlaybackKind::LiveHls,
-        super::super::hls_origin_account_reservation_ttl_secs_fallback(),
-        UserConnectionPermission::Allowed,
-        ConnectionKind::Normal,
-        false,
-        None,
-        None,
-    )
-    .await
-    .expect("alias provider reservation should succeed");
-
-    assert_eq!(
-        reservation.selected_provider_config.as_ref().map(|provider| provider.name.as_ref()),
-        Some("alias-account")
-    );
-    assert_eq!(reservation.request_url, "http://stream.example:4000/news24hd/mono.m3u8?token=alias-stream-token");
-
-    app_state.connection_manager.release_provider_handle(reservation.provider_handle);
-    app_state.connection_manager.release_provider_handle(Some(primary_handle));
 }
 
 #[tokio::test]
@@ -975,7 +865,7 @@ async fn hls_cache_entry_master_playlist_for_m3u_uses_stream_ref_session_identit
     let mut user = ProxyUserCredentials::default();
     user.username = "hls-user".to_string();
     let input =
-        ConfigInput { id: 9, name: Arc::from("m3u-input"), input_type: InputType::M3u, ..ConfigInput::default() };
+        ConfigInput { id: 9, name: Arc::from("m3u-input"), input_type: InputType::Xtream, ..ConfigInput::default() };
     let origin_source = super::super::build_hls_origin_source(&input, "70001");
     let expected_proxy_session_id =
         build_proxy_session_id(&origin_source.session_key(), &app_state.get_encrypt_secret());
@@ -1034,7 +924,7 @@ async fn hls_entry_for_input_in_maintenance_opens_no_session() {
     user.password = "hls-pass".to_string();
     let input = test_hls_input();
     let target = test_hls_share_target(true);
-    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &input, &user, 1001);
+    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &user, 1001);
     app_state.maintenance.add(&input.name, None, 1).await.expect("maintenance");
 
     let response = super::super::handle_hls_stream_request(
@@ -1075,7 +965,7 @@ async fn hls_entry_refresh_of_a_running_session_is_not_gated() {
     user.password = "hls-pass".to_string();
     let input = test_hls_input();
     let target = test_hls_share_target(true);
-    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &input, &user, 1001);
+    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &user, 1001);
     app_state.maintenance.add(&input.name, None, 1).await.expect("maintenance");
     let session = crate::api::model::UserSession {
         token: "running-hls-session".to_string(),
@@ -1120,7 +1010,7 @@ async fn hls_entry_with_an_expired_session_is_gated() {
     user.password = "hls-pass".to_string();
     let input = test_hls_input();
     let target = test_hls_share_target(true);
-    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &input, &user, 1001);
+    let original_hls_entry_path = super::super::build_virtual_hls_entry_path(&target, &user, 1001);
     app_state.maintenance.add(&input.name, None, 1).await.expect("maintenance");
     let session = crate::api::model::UserSession {
         token: "expired-hls-session".to_string(),
@@ -1176,7 +1066,6 @@ async fn hls_entry_origin_reservation_tags_session_with_playback_id_atomically()
         ConnectionKind::Normal,
         true,
         Some("hls-dev-1"),
-        None,
     )
     .await
     .expect("provider reservation should succeed");

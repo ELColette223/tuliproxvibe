@@ -62,7 +62,7 @@ async fn assert_retry_http_lifecycle(limit: u16, success: bool, cancel_waiter: b
     }))
     .await;
     let mut input = single_hls_provider_input("retry-provider");
-    input.input_type = shared::model::InputType::M3u;
+    input.input_type = shared::model::InputType::Xtream;
     input.url = origin.base_url.clone();
     input.max_connections = limit;
     let app = test_app_state_with_inputs(vec![Arc::new(input.clone())]);

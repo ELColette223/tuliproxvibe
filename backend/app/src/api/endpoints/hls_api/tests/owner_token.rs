@@ -150,7 +150,7 @@ fn client(ip: &str, port: u16) -> Fingerprint {
 
 impl OwnerTokenFixture {
     async fn entry(&self, fingerprint: &Fingerprint) -> Response<Body> {
-        let entry_path = super::super::build_virtual_hls_entry_path(&self.target, &self.input, &self.user, VIRTUAL_ID);
+        let entry_path = super::super::build_virtual_hls_entry_path(&self.target, &self.user, VIRTUAL_ID);
         super::super::handle_hls_stream_request(
             fingerprint,
             &self.app_state,
@@ -173,7 +173,7 @@ impl OwnerTokenFixture {
     }
 
     async fn entry_with_archive(&self, fingerprint: &Fingerprint, archive_reference: i64) -> Response<Body> {
-        let entry_path = super::super::build_virtual_hls_entry_path(&self.target, &self.input, &self.user, VIRTUAL_ID);
+        let entry_path = super::super::build_virtual_hls_entry_path(&self.target, &self.user, VIRTUAL_ID);
         super::super::handle_hls_stream_request(
             fingerprint,
             &self.app_state,
@@ -577,7 +577,6 @@ async fn wrapper_seals_the_entry_url_not_the_account_resolved_url() {
             max_connections: 2,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]);
     })
     .await;
@@ -696,7 +695,6 @@ fn with_alias_account(input: &mut ConfigInput) {
         max_connections: 1,
         exp_date: None,
         enabled: true,
-        stalker: None,
     }]);
 }
 

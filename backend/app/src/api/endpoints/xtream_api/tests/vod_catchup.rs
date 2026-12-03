@@ -8,10 +8,7 @@ use crate::{
         model::{create_test_app_state, AppState, UserApiRequest},
     },
     auth::Fingerprint,
-    model::{
-        Config, ConfigInput, ConfigSource, ConfigTarget, Epg, LibraryConfig, LibraryScanDirectory,
-        ProxyUserCredentials, SourcesConfig,
-    },
+    model::{Config, ConfigInput, ConfigSource, ConfigTarget, Epg, ProxyUserCredentials, SourcesConfig},
     repository::{persist_playlist, TargetPlaylistPersistOptions, XtreamPlaylistJsonIterator},
 };
 use axum::{
@@ -21,8 +18,8 @@ use axum::{
 use futures::StreamExt;
 use shared::{
     model::{
-        ClusterFlags, EpgChannel, EpgEpisodeNum, EpgProgramme, InputType, LibraryConfigDto, PlaylistGroup,
-        PlaylistItem, PlaylistItemType, StreamProperties, XtreamCluster, XtreamPlaylistItem,
+        ClusterFlags, EpgChannel, EpgEpisodeNum, EpgProgramme, InputType, PlaylistGroup, PlaylistItem,
+        PlaylistItemType, StreamProperties, XtreamCluster, XtreamPlaylistItem,
     },
     utils::Internable,
 };
@@ -39,16 +36,9 @@ async fn publish_with(
     airings: &[(i64, i64, &str)],
     configure: impl FnOnce(&mut ConfigTarget, &mut [XtreamPlaylistItem; 3], &mut Vec<ConfigInput>, &mut EpgChannel),
 ) -> (Arc<AppState>, Arc<ConfigTarget>, String) {
-    let mut library = LibraryConfig::from(&LibraryConfigDto::default());
-    library.scan_directories.push(LibraryScanDirectory {
-        enabled: true,
-        path: root.to_string_lossy().into_owned(),
-        ..Default::default()
-    });
     let app = create_test_app_state(Config {
         storage_dir: root.to_string_lossy().into_owned(),
         user_config_dir: Some(root.join("users").to_string_lossy().into_owned()),
-        library: Some(library),
         ..Default::default()
     });
     let mut target = short_epg_target();
@@ -60,11 +50,20 @@ async fn publish_with(
         .insert("f1.calendar".into(), std::num::NonZeroU16::new(7).unwrap());
     let live = short_epg_live_item();
     let channel_id = live.epg_channel_id.clone().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let origin = axum::Router::new().route(
+        "/movie/u/p/{file}",
+        axum::routing::get(|axum::extract::Path(file): axum::extract::Path<String>, headers: HeaderMap| async move {
+            let bytes = if file == "1356670.mp4" { "feature" } else { "preview" };
+            let _ = headers;
+            (StatusCode::PARTIAL_CONTENT, bytes)
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, origin).await.unwrap() });
     let [movie, other] = [(1_356_670, "feature"), (71, "preview")].map(|(tmdb, name)| {
-        let file = root.join(format!("{name}.mp4"));
-        std::fs::write(&file, format!("the {name}")).unwrap();
         let mut movie =
-            create_test_vod_item(&format!("file://{}", file.display()), "mp4", PlaylistItemType::LocalVideo);
+            create_test_vod_item(&format!("{base_url}/movie/u/p/{tmdb}.mp4"), "mp4", PlaylistItemType::Video);
         movie.group = if name == "feature" { "Movies" } else { "Previews" }.intern();
         movie.provider_id = tmdb;
         movie.input_stream_id = tmdb.to_string().intern();
@@ -74,10 +73,18 @@ async fn publish_with(
         movie
     });
     let mut inputs = vec![
-        ConfigInput { name: live.input_name.clone(), input_type: InputType::M3u, enabled: true, ..Default::default() },
+        ConfigInput {
+            name: live.input_name.clone(),
+            input_type: InputType::Xtream,
+            enabled: true,
+            ..Default::default()
+        },
         ConfigInput {
             name: movie.input_name.clone(),
-            input_type: InputType::Library,
+            input_type: InputType::Xtream,
+            url: base_url,
+            username: Some("u".into()),
+            password: Some("p".into()),
             enabled: true,
             ..Default::default()
         },
@@ -155,6 +162,7 @@ async fn vod_catchup_published_guide_and_timeshift_agree() {
         (ClusterFlags::all(), Some(r#"Group != "Movies""#), false),
     ] {
         let mut user = ProxyUserCredentials::default();
+        user.proxy = shared::model::ProxyType::Reverse(None);
         user.t_is_api_user = true; // No external server URL is needed for resource rewriting in this fixture.
         user.output_clusters = clusters;
         user.t_filter = filter.map(|expr| Arc::new(shared::foundation::get_filter(expr, None).unwrap()));

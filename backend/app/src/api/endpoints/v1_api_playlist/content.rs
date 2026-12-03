@@ -1,4 +1,4 @@
-use super::{create_config_input_for_m3u, create_config_input_for_xtream};
+use super::create_config_input_for_xtream;
 use crate::{
     api::{
         api_utils::{create_api_proxy_user, try_unwrap_body},
@@ -60,19 +60,6 @@ pub(super) async fn playlist_content(
         PlaylistRequest::CustomXtream(xtream) => match Url::parse(&xtream.url) {
             Ok(parsed) if parsed.scheme() == "http" || parsed.scheme() == "https" => {
                 let input = Arc::new(create_config_input_for_xtream(&xtream.username, &xtream.password, &xtream.url));
-                get_playlist_for_custom_provider(client.as_ref(), Some(&input), app_state, cluster, accept.as_deref())
-                    .await
-                    .into_response()
-            }
-            _ => (
-                axum::http::StatusCode::BAD_REQUEST,
-                axum::Json(json!({"error": "Invalid url scheme; only http/https are allowed"})),
-            )
-                .into_response(),
-        },
-        PlaylistRequest::CustomM3u(m3u) => match Url::parse(&m3u.url) {
-            Ok(parsed) if parsed.scheme() == "http" || parsed.scheme() == "https" => {
-                let input = Arc::new(create_config_input_for_m3u(&m3u.url));
                 get_playlist_for_custom_provider(client.as_ref(), Some(&input), app_state, cluster, accept.as_deref())
                     .await
                     .into_response()
@@ -173,7 +160,6 @@ pub(super) async fn playlist_series_info(
                 }
             }
         }
-        PlaylistRequest::CustomM3u(_) => {}
     }
     axum::http::StatusCode::NO_CONTENT.into_response()
 }

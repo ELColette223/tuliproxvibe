@@ -3,7 +3,6 @@ use crate::{
     api::{
         auth_middleware::{
             authenticate, check_permission, effective_permissions, rejection_for, validate_api_user, ApiUserAccess,
-            VerifiedClaims,
         },
         model::AppState,
     },
@@ -21,7 +20,7 @@ use serde_json::json;
 use shared::{
     error::TuliproxError,
     model::{
-        permission::Permission, InputPlaylistUpdateStatusDto, InputType, InputUpdateAction, InputUpdateCapabilities,
+        permission::Permission, InputPlaylistUpdateStatusDto, InputUpdateAction, InputUpdateCapabilities,
         InputUpdateRequest, OperationRunAccepted, PersistedPlaylistUpdateClusterState,
         PersistedPlaylistUpdateClusterStatusDto, PersistedPlaylistUpdateInputResult, PlaylistUpdateRequestDto,
         PlaylistUpdateRequestPayload, PlaylistUpdateRunId, PlaylistUpdateScopeDto, PlaylistUpdateState,
@@ -55,7 +54,6 @@ pub(in crate::api) fn enqueue_manual_playlist_update(
 
 pub(super) async fn playlist_update(
     axum::extract::State(app_state): axum::extract::State<Arc<AppState>>,
-    claims: Option<axum::Extension<VerifiedClaims>>,
     headers: HeaderMap,
     axum::extract::Json(payload): axum::extract::Json<PlaylistUpdateRequestPayload>,
 ) -> impl axum::response::IntoResponse + Send {
@@ -66,21 +64,6 @@ pub(super) async fn playlist_update(
             return (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error": error}))).into_response()
         }
     };
-    if input_action.is_some_and(|request| request.action == InputUpdateAction::Rescan) {
-        let config = app_state.app_config.config.load();
-        if !config.library.as_ref().is_some_and(|library| library.enabled) {
-            return (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error": "Library is not enabled"})))
-                .into_response();
-        }
-        if config.web_ui.as_ref().and_then(|web| web.auth.as_ref()).is_some() {
-            let Some(axum::Extension(VerifiedClaims(claims))) = claims else {
-                return axum::http::StatusCode::UNAUTHORIZED.into_response();
-            };
-            if check_permission::<{ Permission::LibraryWrite as u32 }>(&app_state, &claims, None).is_err() {
-                return axum::http::StatusCode::FORBIDDEN.into_response();
-            }
-        }
-    }
     let sources = app_state.app_config.sources.load_full();
     let batch_action = input_action.is_some_and(|action| {
         sources.inputs.iter().any(|input| input.id == action.input_id && input.playlist_update_input_type().is_batch())
@@ -328,10 +311,10 @@ async fn playlist_update_status_for_sources(
     let input_statuses = input_statuses.into_iter().collect::<Result<Vec<_>, _>>()?;
     let mut statuses = Vec::with_capacity(input_statuses.len());
     for (input, input_status) in input_statuses {
-        let cluster_based = input.input_type.is_xtream() || input.input_type.is_stalker();
+        let cluster_based = input.input_type.is_xtream();
         let last_update =
             input_status.clusters.values().map(|cluster| cluster.timestamp).filter(|timestamp| *timestamp > 0).max();
-        let clusters = if cluster_based || input.input_type == InputType::M3u {
+        let clusters = if cluster_based {
             [XtreamCluster::Live, XtreamCluster::Video, XtreamCluster::Series]
                 .into_iter()
                 .filter_map(|cluster| {

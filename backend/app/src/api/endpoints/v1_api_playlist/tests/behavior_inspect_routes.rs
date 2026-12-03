@@ -30,7 +30,7 @@ use shared::{
         ConfigTargetOptions, EpgChannel, EpgOutputOptions, EpgProgramme, InputType, M3uPlaylistItem, Permission,
         PlaylistItemType, ProcessingOrder, UserId, WebAuthConfigDto, WebUiConfigDto, XtreamCluster, XtreamPlaylistItem,
     },
-    utils::{extract_id_from_url, Internable},
+    utils::Internable,
 };
 use std::{path::Path, sync::Arc};
 use tower::ServiceExt;
@@ -119,15 +119,15 @@ fn fixture() -> Fixture {
 
     let app_state = create_test_app_state(config);
     let inputs = vec![
-        input(1, "m3u-input", InputType::M3u),
+        input(1, "xtream-batch-input", InputType::XtreamBatch),
         input(2, "xtream-input", InputType::Xtream),
-        input(3, "stalker-input", InputType::Stalker),
+        input(3, "jellyfin-input", InputType::Jellyfin),
     ];
     let sources = SourcesConfig {
         group_lookup: shared::model::provider_saturation::build_group_lookup(&inputs),
         inputs,
         sources: vec![ConfigSource {
-            inputs: vec!["m3u-input".intern(), "xtream-input".intern(), "stalker-input".intern()],
+            inputs: vec!["xtream-batch-input".intern(), "xtream-input".intern(), "jellyfin-input".intern()],
             targets: vec![
                 target(1, "m3u-target", m3u_output(), false),
                 target(2, "xtream-target", xtream_output(), false),
@@ -284,11 +284,11 @@ async fn sources_lists_targets_and_inputs_without_credentials() {
 
     let inputs = body["inputs"].as_array().unwrap();
     let by_name = |name: &str| inputs.iter().find(|i| i["name"] == name).unwrap();
-    assert_eq!(by_name("m3u-input")["input_type"], "m3u");
-    assert_eq!(by_name("m3u-input")["clusters"], serde_json::json!(["live", "video", "series"]));
+    assert_eq!(by_name("xtream-batch-input")["input_type"], "xtream_batch");
+    assert_eq!(by_name("xtream-batch-input")["clusters"], serde_json::json!(["live", "video", "series"]));
     assert_eq!(by_name("xtream-input")["clusters"], serde_json::json!(["live", "video", "series"]));
-    assert_eq!(by_name("stalker-input")["input_type"], "stalker");
-    assert_eq!(by_name("stalker-input")["clusters"], serde_json::json!([]));
+    assert_eq!(by_name("jellyfin-input")["input_type"], "jellyfin");
+    assert_eq!(by_name("jellyfin-input")["clusters"], serde_json::json!(["video", "series"]));
 
     let text = body.to_string();
     for secret in ["secret-user", "secret-pass", "provider.example", "http"] {
@@ -301,14 +301,14 @@ async fn items_rejects_bad_parameters_with_400() {
     let fixture = fixture();
     for (uri, expected) in [
         ("/playlist/items?cluster=live", "Exactly one"),
-        ("/playlist/items?target=m3u-target&input=m3u-input&cluster=live", "not both"),
+        ("/playlist/items?target=m3u-target&input=xtream-batch-input&cluster=live", "not both"),
         ("/playlist/items?target=m3u-target", "Missing cluster"),
         ("/playlist/items?target=m3u-target&cluster=vod", "allowed values: live, video, series"),
         ("/playlist/items?target=m3u-target&cluster=live&fields=url", "Unknown fields 'url'"),
         ("/playlist/items?target=m3u-target&cluster=live&search_field=nope", "Unknown search_field"),
         ("/playlist/items?target=m3u-target&cluster=live&epg_status=nope", "missing_id, unmatched, matched"),
-        ("/playlist/items?input=m3u-input&cluster=live&epg_status=matched", "only available for a target"),
-        ("/playlist/items?input=m3u-input&cluster=live&fields=epg_status", "only available for a target"),
+        ("/playlist/items?input=xtream-batch-input&cluster=live&epg_status=matched", "only available for a target"),
+        ("/playlist/items?input=xtream-batch-input&cluster=live&fields=epg_status", "only available for a target"),
     ] {
         let (status, body) = fixture.get(uri).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
@@ -319,7 +319,7 @@ async fn items_rejects_bad_parameters_with_400() {
 }
 
 #[tokio::test]
-async fn items_unknown_source_is_404_and_stalker_input_is_400() {
+async fn items_unknown_source_is_404_and_media_server_live_input_is_empty() {
     let fixture = fixture();
     let (status, body) = fixture.get("/playlist/items?target=missing&cluster=live").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -328,9 +328,9 @@ async fn items_unknown_source_is_404_and_stalker_input_is_400() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body["error"].as_str().unwrap().contains("Unknown input 'missing'"));
 
-    let (status, body) = fixture.get("/playlist/items?input=stalker-input&cluster=live").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body["error"].as_str().unwrap().contains("only xtream, m3u and media-server inputs"), "{body}");
+    let (status, body) = fixture.get("/playlist/items?input=jellyfin-input&cluster=live").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total_matched"], 0);
 }
 
 #[tokio::test]
@@ -339,7 +339,7 @@ async fn items_of_a_source_without_a_stored_database_are_empty_with_a_note() {
     for uri in [
         "/playlist/items?target=m3u-target&cluster=live",
         "/playlist/items?target=xtream-target&cluster=series",
-        "/playlist/items?input=m3u-input&cluster=live",
+        "/playlist/items?input=xtream-batch-input&cluster=live",
         "/playlist/items?input=xtream-input&cluster=video",
     ] {
         let (status, body) = fixture.get(uri).await;
@@ -723,13 +723,14 @@ async fn protected_register_mirrors_the_inspection_routes() {
 #[tokio::test]
 async fn items_project_and_search_the_override_id() {
     let fixture = fixture();
-    let hash_url = "http://provider.example:8080/live/secret-user/secret-pass/channel.m3u8";
-    let mut hash_item = m3u_item(2, &extract_id_from_url(hash_url), "Hash Chan", "UK", None);
-    hash_item.url = hash_url.intern();
-    hash_item.input_name = "m3u-input".intern();
+    let origin_url = "http://provider.example:8080/live/secret-user/secret-pass/channel.m3u8";
+    let mut second = m3u_item(2, "23", "Test Channel", "UK", None);
+    second.input_stream_id = "23".intern();
+    second.url = origin_url.intern();
+    second.input_name = "xtream-batch-input".intern();
     let mut plain = m3u_item(1, "p1", "BBC One", "UK", Some("bbc.one"));
-    plain.input_name = "m3u-input".intern();
-    fixture.write_m3u_target("m3u-target", vec![plain, hash_item]);
+    plain.input_name = "xtream-batch-input".intern();
+    fixture.write_m3u_target("m3u-target", vec![plain, second]);
 
     let (status, body) = fixture
         .get("/playlist/items?target=m3u-target&cluster=live&fields=name&fields=provider_id&fields=override_id")
@@ -737,23 +738,23 @@ async fn items_project_and_search_the_override_id() {
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().unwrap();
     assert_eq!(items[0]["override_id"], "p1");
-    assert_eq!(items[1]["provider_id"], extract_id_from_url(hash_url));
-    let hash_override = items[1]["override_id"].as_str().expect("a url-hash override id").to_string();
-    assert!(hash_override.starts_with("urlhash-v1:"), "{hash_override}");
+    assert_eq!(items[1]["provider_id"], "23");
+    let override_id = items[1]["override_id"].as_str().expect("provider ID");
+    assert_eq!(override_id, "23");
 
     // The override id is the searchable identity of the item, matched exactly.
     let (status, body) = fixture
         .get(&format!(
-            "/playlist/items?target=m3u-target&cluster=live&search={hash_override}&search_field=override_id&fields=name"
+            "/playlist/items?target=m3u-target&cluster=live&search={override_id}&search_field=override_id&fields=name"
         ))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!((body["total_matched"].clone(), body["items"][0]["name"].clone()), (1.into(), "Hash Chan".into()));
+    assert_eq!((body["total_matched"].clone(), body["items"][0]["name"].clone()), (1.into(), "Test Channel".into()));
 
     let (status, body) =
-        fixture.get("/playlist/items?target=m3u-target&cluster=live&search=urlhash-v1&search_field=override_id").await;
+        fixture.get("/playlist/items?target=m3u-target&cluster=live&search=2&search_field=override_id").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["total_matched"], 0, "a substring of the hash is not the item");
+    assert_eq!(body["total_matched"], 0, "a partial ID does not match");
 
     // Not requested, not computed: the default projection has no override_id.
     let (_, body) = fixture.get("/playlist/items?target=m3u-target&cluster=live").await;

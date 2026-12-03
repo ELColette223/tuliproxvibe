@@ -1,42 +1,31 @@
 use super::{
     activate_session_before_stream_open_with_playback_id, effective_playback_id_for_user, get_stream_throttle,
-    is_socket_bound_playback_session, is_throttled_stream, mark_response_as_uncompressed, prepare_stream_metering,
-    record_connect_failed_attempt, release_reservation_and_exhausted_response, stream_admission_rejected_response,
-    try_unwrap_body, ConnectFailedAttempt, PlaybackRequestClass, SessionActivationRequest,
+    is_socket_bound_playback_session, is_throttled_stream, prepare_stream_metering, record_connect_failed_attempt,
+    release_reservation_and_exhausted_response, stream_admission_rejected_response, try_unwrap_body,
+    ConnectFailedAttempt, PlaybackRequestClass, SessionActivationRequest,
 };
 use crate::{
-    api::{
-        model::{
-            create_active_client_stream, create_custom_video_stream_response, AppState, CustomVideoStreamType,
-            StreamDetails, StreamError, ThrottledStream,
-        },
-        static_headers::CT_OCTET,
+    api::model::{
+        create_active_client_stream, create_custom_video_stream_response, AppState, CustomVideoStreamType,
+        StreamDetails, ThrottledStream,
     },
     auth::Fingerprint,
-    model::{ConfigInput, ConfigTarget, GracePeriodOptions, ProxyUserCredentials},
-    utils::{
-        async_file_reader, get_file_extension,
-        request::{content_type_from_ext, parse_range},
-    },
+    model::{ConfigInput, GracePeriodOptions, ProxyUserCredentials},
+    utils::async_file_reader,
 };
 use axum::{
     body::Body,
-    http::{header, HeaderMap, HeaderValue, Response, StatusCode},
+    http::{header, HeaderMap, Response, StatusCode},
     response::IntoResponse,
 };
 use chrono::{DateTime, Utc};
-use futures::{StreamExt, TryStreamExt};
-use log::{error, info, log_enabled, trace};
+use futures::StreamExt;
+use log::{error, info};
 use shared::{
     model::{ConnectFailureReason, FailureStage, StreamChannel, UserConnectionPermission, VirtualId},
-    utils::{extract_extension_from_url, human_readable_kbps, sanitize_sensitive_info},
+    utils::{extract_extension_from_url, human_readable_kbps},
 };
-use std::{
-    io::SeekFrom,
-    path::{Component, Path, PathBuf},
-    sync::Arc,
-};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use std::{path::Path, sync::Arc};
 use tokio_util::io::ReaderStream;
 
 #[allow(clippy::missing_panics_doc)]
@@ -346,8 +335,7 @@ async fn register_local_file_session(
 
 /// Applies the configured stream throttle to a local byte stream.
 ///
-/// Shared by every local-file playback path — the library file itself and a
-/// recording served as Xtream VOD — so both honour the same `throttle_kbps` setting.
+/// Recordings served as Xtream VOD honour the configured `throttle_kbps` setting.
 pub(crate) fn apply_stream_throttle(
     app_state: &Arc<AppState>,
     item_type: shared::model::PlaylistItemType,
@@ -360,255 +348,4 @@ pub(crate) fn apply_stream_throttle(
     } else {
         stream
     }
-}
-
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub(crate) async fn local_stream_response(
-    fingerprint: &Fingerprint,
-    app_state: &Arc<AppState>,
-    pli: StreamChannel,
-    req_headers: &HeaderMap,
-    input: &ConfigInput,
-    _target: &ConfigTarget,
-    user: &ProxyUserCredentials,
-    connection_permission: UserConnectionPermission,
-    connection_kind: crate::api::model::ConnectionKind,
-    playback_session_token: Option<&str>,
-    request_class: Option<PlaybackRequestClass>,
-    check_path: bool,
-) -> impl IntoResponse + Send {
-    let _transition_guard = if let Some(session_token) = playback_session_token {
-        Some(app_state.active_users.acquire_playback_transition(&user.username, session_token).await)
-    } else {
-        None
-    };
-    if log_enabled!(log::Level::Trace) {
-        trace!("Try to open stream {}", sanitize_sensitive_info(&pli.url));
-    }
-
-    let connection_permission = match admit_local_file_connection(
-        fingerprint,
-        app_state,
-        &pli,
-        req_headers,
-        input,
-        user,
-        connection_permission,
-        playback_session_token,
-    )
-    .await
-    {
-        Ok(permission) => permission,
-        Err(response) => return *response,
-    };
-
-    let path = PathBuf::from(pli.url.strip_prefix("file://").unwrap_or(&pli.url));
-
-    let Ok(mut file) = tokio::fs::File::open(&path).await else { return StatusCode::NOT_FOUND.into_response() };
-    let Ok(opened_metadata) = file.metadata().await else { return internal_server_error!() };
-
-    // Canonicalize and validate the path
-    let canonical = match tokio::fs::canonicalize(&path).await {
-        Ok(canonical) => canonical,
-        Err(err) => {
-            error!("Local file path is corrupt {}: {err}", path.display());
-            return StatusCode::NOT_FOUND.into_response();
-        }
-    };
-
-    if check_path {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let Ok(canonical_metadata) = tokio::fs::metadata(&canonical).await else { return internal_server_error!() };
-            if opened_metadata.dev() != canonical_metadata.dev() || opened_metadata.ino() != canonical_metadata.ino() {
-                error!("TOCTOU race detected: file swapped during local_stream_response");
-                return StatusCode::FORBIDDEN.into_response();
-            }
-        }
-        #[cfg(windows)]
-        match same_windows_file_identity(&file, &canonical).await {
-            Ok(true) => {}
-            Ok(false) => {
-                error!("TOCTOU race detected: file swapped during local_stream_response");
-                return StatusCode::FORBIDDEN.into_response();
-            }
-            Err(err) => {
-                error!("Could not verify local file identity {}: {err}", canonical.display());
-                return internal_server_error!();
-            }
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            error!("Secure local file identity validation is unsupported on this platform");
-            return StatusCode::FORBIDDEN.into_response();
-        }
-
-        let Some(scan_directories) = app_state.app_config.config.load().library.as_ref().map(|lib| {
-            lib.scan_directories.iter().map(|dir| (dir.path.clone(), dir.follow_symlinks)).collect::<Vec<_>>()
-        }) else {
-            return StatusCode::NOT_FOUND.into_response();
-        };
-
-        let mut roots = Vec::with_capacity(scan_directories.len());
-        for (dir_path, follow_symlinks) in scan_directories {
-            // Only no-follow roots compare canonical paths; skip the syscall otherwise.
-            let canonical = if follow_symlinks { None } else { tokio::fs::canonicalize(&dir_path).await.ok() };
-            let Ok(lexical) = std::path::absolute(&dir_path) else { continue };
-            roots.push(AllowedLibraryRoot { lexical, canonical, follow_symlinks });
-        }
-
-        // Verify path is within allowed media directories
-        let requested = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
-        if !is_library_path_allowed(&requested, &canonical, &roots) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-    }
-
-    let file_size = opened_metadata.len();
-
-    let range = req_headers.get("range").and_then(|v| v.to_str().ok()).and_then(parse_range);
-
-    let (start, end) = if let Some((req_start, req_end)) = range {
-        if file_size == 0 || req_start >= file_size {
-            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-        }
-        let end = req_end.unwrap_or(file_size - 1).min(file_size - 1);
-        if end < req_start {
-            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-        }
-        (req_start, end)
-    } else {
-        if file_size == 0 {
-            // Serve empty file
-            let body = axum::body::Body::empty();
-            let mut response = Response::new(body);
-            *response.status_mut() = StatusCode::OK;
-            let headers = response.headers_mut();
-            if let Some(ext) = get_file_extension(&pli.url) {
-                let ct = content_type_from_ext(&ext);
-                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
-            } else {
-                headers.insert(header::CONTENT_TYPE, CT_OCTET.clone()); //HeaderValue::from_static("application/octet-stream"));
-            }
-            headers.insert("Accept-Ranges", HeaderValue::from_static("bytes"));
-            headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
-            return response.into_response();
-        }
-        (0, file_size - 1)
-    };
-
-    let content_length = end - start + 1;
-
-    if start > 0 {
-        if let Err(_err) = file.seek(SeekFrom::Start(start)).await {
-            return internal_server_error!();
-        }
-    }
-
-    let stream =
-        ReaderStream::new(file.take(content_length)).map_err(|err| StreamError::Stream(err.to_string())).boxed();
-    let stream = apply_stream_throttle(app_state, pli.item_type, stream);
-    let stream = match activate_local_file_stream(
-        app_state,
-        fingerprint,
-        &pli,
-        req_headers,
-        input,
-        user,
-        connection_permission,
-        connection_kind,
-        playback_session_token,
-        request_class,
-        stream,
-    )
-    .await
-    {
-        Ok(stream) => stream,
-        Err(response) => return *response,
-    };
-
-    let mut response = Response::new(axum::body::Body::from_stream(stream));
-
-    *response.status_mut() = if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
-
-    let headers = response.headers_mut();
-    if let Some(ext) = get_file_extension(&pli.url) {
-        let ct = content_type_from_ext(&ext);
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
-    } else {
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
-    }
-    headers.insert("Accept-Ranges", HeaderValue::from_static("bytes"));
-    if let Ok(header_value) = HeaderValue::from_str(&content_length.to_string()) {
-        headers.insert(header::CONTENT_LENGTH, header_value);
-    }
-
-    if range.is_some() {
-        if let Ok(header_value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{file_size}")) {
-            headers.insert(header::CONTENT_RANGE, header_value);
-        }
-    }
-
-    mark_response_as_uncompressed(&mut response);
-    response
-}
-
-/// A library scan directory as seen by the local stream path check.
-#[derive(Debug)]
-pub(crate) struct AllowedLibraryRoot {
-    pub(crate) lexical: PathBuf,
-    pub(crate) canonical: Option<PathBuf>,
-    pub(crate) follow_symlinks: bool,
-}
-
-impl AllowedLibraryRoot {
-    /// Applies this root's rule: lexical containment when following symlinks, canonical containment otherwise.
-    fn allows(&self, requested: &Path, canonical: &Path) -> bool {
-        if self.follow_symlinks {
-            // Lexical check: the part below the root must not climb out via `..`.
-            requested
-                .strip_prefix(&self.lexical)
-                .is_ok_and(|rest| rest.components().all(|c| matches!(c, Component::Normal(_))))
-        } else {
-            self.canonical.as_ref().is_some_and(|root| canonical.starts_with(root))
-        }
-    }
-}
-
-/// The most specific root that lexically contains `requested` decides, so a no-follow root nested inside a
-/// follow root stays strict. Without a lexical match, only no-follow roots may accept the canonical path.
-pub(crate) fn is_library_path_allowed(requested: &Path, canonical: &Path, roots: &[AllowedLibraryRoot]) -> bool {
-    match roots
-        .iter()
-        .filter(|root| requested.starts_with(&root.lexical))
-        .max_by_key(|root| root.lexical.components().count())
-    {
-        Some(root) => root.allows(requested, canonical),
-        None => roots.iter().any(|root| !root.follow_symlinks && root.allows(requested, canonical)),
-    }
-}
-
-#[cfg(windows)]
-pub(super) async fn same_windows_file_identity(
-    opened_file: &tokio::fs::File,
-    canonical_path: &Path,
-) -> std::io::Result<bool> {
-    let canonical_file = tokio::fs::File::open(canonical_path).await?;
-    Ok(windows_file_identity(opened_file)? == windows_file_identity(&canonical_file)?)
-}
-
-#[cfg(windows)]
-pub(super) fn windows_file_identity(file: &tokio::fs::File) -> std::io::Result<(u32, u32, u32)> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
-
-    let mut info = unsafe { std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>() };
-    // SAFETY: `file.as_raw_handle()` is a live file handle for the duration of
-    // the call, and `info` is a writable output buffer for the WinAPI function.
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &raw mut info) };
-    if ok == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok((info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
 }

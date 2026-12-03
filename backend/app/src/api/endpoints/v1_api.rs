@@ -1,11 +1,10 @@
-use crate::{
+﻿use crate::{
     api::{
         api_utils::{internal_server_error, json_or_bin_response, try_unwrap_body},
         auth_middleware::permission_layer,
         endpoints::{
             extract_accept_header::ExtractAcceptHeader,
             failover_api::{failover_api_register_unprotected, failover_api_register_with_permissions},
-            library_api::library_api_register,
             me_player_api::me_player_api_register,
             media_server_api::{media_server_api_register_protected, media_server_api_register_with_permissions},
             rbac_api::{rbac_api_register, rbac_api_register_unprotected},
@@ -211,7 +210,6 @@ pub fn v1_api_register(
             .merge(v1_api_user_register_with_permissions(axum::routing::Router::new(), app_state))
             .merge(v1_api_playlist_register_with_permissions(axum::routing::Router::new(), app_state))
             .merge(media_server_api_register_with_permissions(axum::routing::Router::new(), app_state))
-            .merge(library_api_register(axum::routing::Router::new(), Some(app_state)))
             .merge(target_bouquet_api_register_with_permissions(app_state))
             .merge(failover_api_register_with_permissions(app_state))
             .merge(super::maintenance_api::maintenance_api_register_with_permissions(app_state))
@@ -237,7 +235,6 @@ pub fn v1_api_register(
             .merge(v1_api_user_register(axum::routing::Router::new()))
             .merge(v1_api_playlist_register_protected(axum::routing::Router::new()))
             .merge(media_server_api_register_protected(axum::routing::Router::new()))
-            .merge(library_api_register(axum::routing::Router::new(), None))
             .merge(target_bouquet_api_register_unprotected())
             .merge(failover_api_register_unprotected())
             .merge(super::maintenance_api::maintenance_api_register_unprotected())
@@ -295,7 +292,7 @@ mod tests {
 
     /// A config whose DVR block is present and explicitly on or off.
     /// Built through the DTO so the `enabled` flag travels the same
-    /// deserialize → domain path it does in production.
+    /// deserialize â†’ domain path it does in production.
     ///
     fn config_with_recording_enabled(enabled: bool) -> Config {
         let recording_dto = shared::model::RecordingConfigDto { enabled, ..Default::default() };
@@ -456,7 +453,7 @@ mod tests {
     async fn recording_routes_are_reachable_when_the_dvr_is_enabled() {
         // The mirror of the test above: the gate must not be a blanket
         // block. An explicitly enabled DVR reaches the handler, which
-        // then rejects the unauthenticated call on its own terms —
+        // then rejects the unauthenticated call on its own terms â€”
         // anything other than 501 proves the layer let the request past.
         let app_state = create_test_app_state(config_with_recording_enabled(true));
         let router = v1_api_register(false, &app_state, "").with_state(app_state);

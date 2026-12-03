@@ -1,7 +1,4 @@
-use super::{
-    accepts_requested_stream_url, create_stream_response_details, resolve_stalker_stream_for_account,
-    should_refresh_stalker_playback, stalker_stream_kind,
-};
+use super::create_stream_response_details;
 use crate::{
     api::model::{AppState, BoxedProviderStream, ProviderStreamCustomReason, StreamDetails, StreamError},
     auth::Fingerprint,
@@ -746,35 +743,6 @@ fn is_adaptive_content_type(details: &StreamDetails) -> bool {
     })
 }
 
-/// A group member reads its URLs from the input's own playlist. A Stalker link belongs to one account,
-/// so an empty link or a link owned by another account must be resolved for `allocated`.
-pub(crate) fn member_needs_stalker_resolution(input: &ConfigInput, stored_url: &str, allocated: &str) -> bool {
-    input.input_type.is_stalker()
-        && (stored_url.is_empty() || !accepts_requested_stream_url(input, None, None, false, allocated))
-}
-
-/// The URL to request for `member`: a Stalker member gets a link of the account that holds the lease.
-pub(crate) async fn member_playback_url(
-    app_state: &Arc<AppState>,
-    input: &Arc<ConfigInput>,
-    member: &GroupMember,
-    allocated: &Arc<str>,
-) -> Option<Arc<str>> {
-    if !member_needs_stalker_resolution(input, &member.url, allocated) {
-        return Some(Arc::clone(&member.url));
-    }
-    resolve_stalker_stream_for_account(
-        app_state,
-        input,
-        allocated,
-        member.provider_id,
-        stalker_stream_kind(member.cluster, member.item_type),
-        false,
-    )
-    .await
-    .map(|(_, url)| Arc::<str>::from(url))
-}
-
 /// Why an open produced no usable provider body, `None` when it did. A custom video in place of
 /// the body counts as a failure.
 pub(crate) fn open_failure_class(details: &StreamDetails) -> Option<FailureClass> {
@@ -793,8 +761,7 @@ pub(crate) fn open_failure_class(details: &StreamDetails) -> Option<FailureClass
     }
 }
 
-/// One provider open for `member` at `url`, bounded by `deadline`. Without `preacquired` the open
-/// acquires exactly `allocated`; that is the retry after a rejected Stalker link.
+/// One provider open for `member`, bounded by `deadline`, using the selected account lease.
 #[allow(clippy::too_many_arguments)]
 async fn open_member_details(
     req: &GroupOpenRequest<'_>,
@@ -803,7 +770,7 @@ async fn open_member_details(
     channel: &StreamChannel,
     url: &str,
     allocated: &Arc<str>,
-    preacquired: Option<ManagedProviderHandle>,
+    preacquired: ManagedProviderHandle,
     deadline: tokio::time::Instant,
 ) -> Result<StreamDetails, FailureClass> {
     let content_representation = if member.item_type == PlaylistItemType::Catchup {
@@ -811,11 +778,8 @@ async fn open_member_details(
     } else {
         crate::api::model::ProviderContentRepresentationMode::PreserveOrigin
     };
-    // A Stalker link was resolved for the account holding the lease, so it is the requested URL. Any
-    // other stored URL is reused only by the input's own account; another account maps or rejects it.
-    let accept_requested_stream_url = input.input_type.is_stalker() || allocated == &input.name;
-    let (force_provider, allow_forced_provider_fallback) =
-        if preacquired.is_none() { (Some(Arc::clone(allocated)), false) } else { (None, true) };
+    // The stored URL is reused only by the input's own account; another account maps or rejects it.
+    let accept_requested_stream_url = allocated == &input.name;
     let opened = tokio::time::timeout_at(
         deadline,
         create_stream_response_details(
@@ -831,9 +795,9 @@ async fn open_member_details(
             content_representation,
             req.share_stream,
             req.connection_permission,
-            force_provider.as_ref(),
             None,
-            allow_forced_provider_fallback,
+            None,
+            true,
             true,
             VirtualId::new(member.member_vid.get()),
             req.priority,
@@ -845,7 +809,7 @@ async fn open_member_details(
             None,
             None,
             None,
-            preacquired,
+            Some(preacquired),
         ),
     )
     .await;
@@ -857,7 +821,7 @@ async fn open_member_details(
     }
 }
 
-/// Opens the acquired member: input lookup, Stalker link, provider open, custom-video and status
+/// Opens the acquired member: input lookup, provider open, custom-video and status
 /// classification, payload probe. Records the outcome in the health index; on failure the provider
 /// slot is released.
 pub(crate) async fn open_group_member(
@@ -883,16 +847,8 @@ pub(crate) async fn open_group_member(
         .and_then(|handle| handle.allocation.get_provider_name())
         .unwrap_or_else(|| Arc::clone(&member.input_name));
 
-    // Neither the Stalker link nor the provider response may outlive the budget: a provider that
-    // accepts the connection and never answers must not hold the start or the switch.
     let open_deadline = req.deadline.min(tokio::time::Instant::now() + PROVIDER_OPEN_TIMEOUT);
-    let Ok(Some(mut url)) =
-        tokio::time::timeout_at(open_deadline, member_playback_url(req.app_state, &input, &member, &allocated)).await
-    else {
-        drop(handle);
-        return Err(fail(FailureClass::Transport, half_open));
-    };
-
+    let url = Arc::clone(&member.url);
     let mut details = match open_member_details(
         req,
         &input,
@@ -900,7 +856,7 @@ pub(crate) async fn open_group_member(
         &channel,
         url.as_ref(),
         &allocated,
-        Some(handle),
+        handle,
         open_deadline,
     )
     .await
@@ -908,33 +864,6 @@ pub(crate) async fn open_group_member(
         Ok(details) => details,
         Err(class) => return Err(fail(class, half_open)),
     };
-
-    // A portal that rejects the cached Stalker link gets one fresh link for the same account, like
-    // single-channel playback; only a second failure declares the member failed.
-    if input.input_type.is_stalker() {
-        let status = details.stream_info.as_ref().map(|(_, status, _, _)| *status);
-        if should_refresh_stalker_playback(input.input_type, true, status) {
-            let fresh = resolve_stalker_stream_for_account(
-                app_state,
-                &input,
-                &allocated,
-                member.provider_id,
-                stalker_stream_kind(member.cluster, member.item_type),
-                true,
-            )
-            .await;
-            if let Some((_, fresh)) = fresh.filter(|(_, fresh)| fresh.as_str() != url.as_ref()) {
-                match open_member_details(req, &input, &member, &channel, &fresh, &allocated, None, open_deadline).await
-                {
-                    Ok(retried) => {
-                        details = retried;
-                        url = Arc::from(fresh);
-                    }
-                    Err(class) => return Err(fail(class, half_open)),
-                }
-            }
-        }
-    }
 
     let release =
         |details: StreamDetails| app_state.connection_manager.release_managed_provider_handle(details.provider_handle);

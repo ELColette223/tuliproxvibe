@@ -412,7 +412,6 @@ async fn no_first_byte_failure_allows_next_request_to_prefer_provider_a() {
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     });

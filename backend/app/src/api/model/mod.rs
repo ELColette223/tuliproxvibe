@@ -3,7 +3,6 @@ mod epg_scan_coordinator;
 mod hls_playlist_handoff;
 mod hls_provisioning;
 mod proxy;
-mod stalker_resolve_coordinator;
 mod streams;
 
 #[cfg(test)]
@@ -23,7 +22,6 @@ pub use self::{
 };
 pub(crate) use self::{
     epg_scan_coordinator::{check_scan_cancelled, EpgFileStamp, EpgKeySet, EpgScanCoordinator},
-    stalker_resolve_coordinator::StalkerResolveCoordinator,
     streams::*,
 };
 // Provider value types moved to `model`; re-exported so `api` keeps its names.

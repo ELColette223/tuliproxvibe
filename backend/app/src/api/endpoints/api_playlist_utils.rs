@@ -6,52 +6,24 @@ use crate::{
         },
         endpoints::v1_api_playlist::{
             epg_status::{apply_overlay_input, apply_overlay_target},
-            items::visible_in_target_listing,
+            items::{iter_media_server_input_playlist, visible_in_target_listing},
         },
         model::AppState,
     },
-    iptv::{m3u, xtream},
+    iptv::xtream,
     model::{ConfigInput, ConfigTarget},
-    processing::processor::{download_stalker_playlist, StalkerCluster},
-    repository::{
-        iter_raw_m3u_input_playlist, iter_raw_m3u_target_playlist, iter_raw_xtream_input_playlist,
-        iter_raw_xtream_target_playlist,
-    },
+    repository::{iter_raw_m3u_target_playlist, iter_raw_xtream_input_playlist, iter_raw_xtream_target_playlist},
 };
 use axum::response::IntoResponse;
 use serde_json::json;
 use shared::{
     model::{ImdbRatingSource, InputPersistence, TargetType, UiPlaylistItem, XtreamCluster},
-    utils::{
-        concat_path, concat_path_leading_slash, interner_gc, is_valid_provider_rating, seal_web_ui_resource_url,
-        Internable,
-    },
+    utils::{concat_path, concat_path_leading_slash, is_valid_provider_rating, seal_web_ui_resource_url, Internable},
 };
 use std::sync::Arc;
 use tokio_stream::StreamExt;
 use tuliprox_core::model::ImdbConfig;
 
-pub(in crate::api::endpoints) const STALKER_RESOURCE_SCHEME: &str = "stalker://";
-
-fn stalker_cluster(cluster: XtreamCluster) -> StalkerCluster {
-    match cluster {
-        XtreamCluster::Live => StalkerCluster::Live,
-        XtreamCluster::Video => StalkerCluster::Vod,
-        XtreamCluster::Series => StalkerCluster::Series,
-    }
-}
-
-fn stalker_refresh_pending_response(accept: Option<&str>) -> axum::response::Response {
-    let items: Vec<UiPlaylistItem> = Vec::new();
-    let mut response = json_or_bin_response(accept, &items).into_response();
-    response.headers_mut().insert(
-        axum::http::HeaderName::from_static("x-tuliprox-refresh-state"),
-        axum::http::HeaderValue::from_static("in-progress"),
-    );
-    response
-}
-
-/// Collects the mapped explorer rows of `stream`; unreadable records are skipped and logged.
 async fn collect_explorer_items<S, T, E, F>(mut stream: S, map_fn: F, source_name: &str) -> Vec<UiPlaylistItem>
 where
     S: tokio_stream::Stream<Item = Result<T, E>> + Unpin,
@@ -173,6 +145,7 @@ pub(in crate::api::endpoints) async fn get_playlist_for_target(
             });
             return stream_json_or_bin_response_try_stream(accept, converted_stream).into_response();
         }
+        return empty_json_list_response();
     }
     (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error": "Invalid Arguments"}))).into_response()
 }
@@ -220,29 +193,6 @@ pub(crate) fn apply_raw_item_effective_rating(
     );
     item
 }
-
-/// Item as handed to the Web UI: icon wrapped into a proxy link, playback URL routed through the
-/// resource route.
-///
-/// Both rewrites live in one place, so a preview path cannot ship the icon rewrite and forget the
-/// other way around: an icon that is not wrapped can name a destination internal to this instance.
-fn preview_item(encrypt_secret: &[u8; 16], resource_url: &str, input_id: u16, item: UiPlaylistItem) -> UiPlaylistItem {
-    let item = rewrite_resource_url(encrypt_secret, resource_url, item);
-    rewrite_stalker_playback_url(encrypt_secret, resource_url, input_id, item)
-}
-
-fn rewrite_stalker_playback_url(
-    encrypt_secret: &[u8; 16],
-    resource_url: &str,
-    input_id: u16,
-    mut item: UiPlaylistItem,
-) -> UiPlaylistItem {
-    let locator =
-        format!("{STALKER_RESOURCE_SCHEME}{input_id}/{}/{}", item.xtream_cluster.as_stream_type(), item.provider_id);
-    item.url = concat_path(resource_url, &seal_web_ui_resource_url(encrypt_secret, &locator)).intern();
-    item
-}
-
 pub(in crate::api::endpoints) async fn get_playlist_for_input(
     cfg_input: Option<&Arc<ConfigInput>>,
     app_state: &Arc<AppState>,
@@ -257,11 +207,19 @@ pub(in crate::api::endpoints) async fn get_playlist_for_input(
         let web_ui_path = config.web_ui.as_ref().and_then(|web_ui| web_ui.path.as_ref()).map_or("", String::as_str);
         let resource_url = concat_path_leading_slash(web_ui_path, "api/v1/playlist/resource");
         let encrypt_secret = app_state.get_encrypt_secret();
-        if input.input_type.is_xtream() {
-            let Some(channel_iterator) = iter_raw_xtream_input_playlist(&app_state.app_config, input, cluster).await
-            else {
-                return empty_json_list_response();
-            };
+        let records = if input.input_type.is_xtream() {
+            iter_raw_xtream_input_playlist(&app_state.app_config, input, cluster).await
+        } else {
+            iter_media_server_input_playlist(&app_state.app_config, input).await
+        };
+        if let Some(records) = records {
+            let is_media_server = input.input_type.is_media_server();
+            let channel_iterator = records.filter(move |entry| {
+                !is_media_server
+                    || entry
+                        .as_ref()
+                        .map_or(true, |item| item.xtream_cluster == cluster && visible_in_target_listing(cluster, item))
+            });
             if explorer {
                 let imdb_config = config.metadata_update.as_ref().map(|m| &m.imdb);
                 let mut items = collect_explorer_items(
@@ -284,68 +242,6 @@ pub(in crate::api::endpoints) async fn get_playlist_for_input(
                 entry.map(|item| rewrite_resource_url(&encrypt_secret, &resource_url, UiPlaylistItem::from(item)))
             });
             return stream_json_or_bin_response_try_stream(accept, converted_stream).into_response();
-        } else if input.input_type.is_m3u() || input.input_type.is_plugin() {
-            let Some(channels) = iter_raw_m3u_input_playlist(&app_state.app_config, input, Some(cluster)).await else {
-                return empty_json_list_response();
-            };
-            if explorer {
-                let imdb_config = config.metadata_update.as_ref().map(|m| &m.imdb);
-                let mut items = collect_explorer_items(
-                    channels,
-                    |item| {
-                        Some(rewrite_resource_url(
-                            &encrypt_secret,
-                            &resource_url,
-                            apply_raw_item_effective_rating(UiPlaylistItem::from_m3u(item, true), imdb_config),
-                        ))
-                    },
-                    &input.name,
-                )
-                .await;
-                assign_explorer_virtual_ids(&mut items);
-                apply_overlay_input(&mut items, input, app_state).await;
-                return stream_json_or_bin_response_stream(accept, tokio_stream::iter(items)).into_response();
-            }
-            let converted_stream = channels.map(move |entry| {
-                entry.map(|item| rewrite_resource_url(&encrypt_secret, &resource_url, UiPlaylistItem::from(item)))
-            });
-            return stream_json_or_bin_response_try_stream(accept, converted_stream).into_response();
-        } else if input.input_type.is_stalker() {
-            // TODO refactor
-            let stalker_cluster = stalker_cluster(cluster);
-            let client = app_state.http_clients.default.load();
-            let fetch = download_stalker_playlist(
-                &app_state.app_config,
-                client.as_ref(),
-                input,
-                Some(&[stalker_cluster]),
-                crate::processing::processor::StalkerRefreshMode::ServerSlice,
-                true,
-                shared::model::UpdateQualityPolicy::Enforce,
-            )
-            .await;
-            if fetch.groups.is_empty() {
-                if fetch.partial {
-                    return stalker_refresh_pending_response(accept);
-                }
-                if fetch.errors.is_empty() {
-                    return json_or_bin_response(accept, &Vec::<UiPlaylistItem>::new()).into_response();
-                }
-                let error_strings: Vec<String> = fetch.errors.iter().map(ToString::to_string).collect();
-                return (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error": error_strings.join(", ")})))
-                    .into_response();
-            }
-            let mut channels: Vec<UiPlaylistItem> = fetch
-                .groups
-                .iter()
-                .flat_map(|group| group.channels.iter())
-                .map(|item| preview_item(&encrypt_secret, &resource_url, input.id, UiPlaylistItem::from(item)))
-                .collect();
-            interner_gc();
-            if explorer {
-                apply_overlay_input(&mut channels, input, app_state).await;
-            }
-            return json_or_bin_response(accept, &channels).into_response();
         }
     }
     (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error": "Invalid Arguments"}))).into_response()
@@ -361,12 +257,7 @@ pub(in crate::api::endpoints) async fn get_playlist_for_custom_provider(
     let cfg = app_state.app_config.config.load();
     match cfg_input {
         Some(input) => {
-            let (result, errors, partial) = match input.persistence_with_plugins(&app_state.plugins) {
-                InputPersistence::M3u => {
-                    let (playlist, errors) =
-                        m3u::download_m3u_playlist(&app_state.app_config, client, &cfg, input).await;
-                    (playlist, errors, false)
-                }
+            let (result, errors) = match input.get_download_input_type().persistence() {
                 InputPersistence::Xtream => {
                     let fetch = xtream::download_xtream_playlist_direct(
                         &app_state.app_config,
@@ -376,14 +267,7 @@ pub(in crate::api::endpoints) async fn get_playlist_for_custom_provider(
                         Some(&[cluster]),
                     )
                     .await;
-                    (fetch.groups, fetch.errors, fetch.partial)
-                }
-                InputPersistence::Library => {
-                    return (
-                        axum::http::StatusCode::BAD_REQUEST,
-                        axum::Json(json!({ "error": "Library inputs are not supported on this endpoint"})),
-                    )
-                        .into_response();
+                    (fetch.groups, fetch.errors)
                 }
                 InputPersistence::MediaServer => {
                     return (
@@ -392,27 +276,8 @@ pub(in crate::api::endpoints) async fn get_playlist_for_custom_provider(
                     )
                         .into_response();
                 }
-                InputPersistence::Stalker => {
-                    let stalker_cluster = stalker_cluster(cluster);
-                    // A live preview materializes the requested active cluster; provider-side
-                    // persistence remains an implementation detail of the named fetch result.
-                    let fetch = download_stalker_playlist(
-                        &app_state.app_config,
-                        client,
-                        input,
-                        Some(&[stalker_cluster]),
-                        crate::processing::processor::StalkerRefreshMode::ServerSlice,
-                        true,
-                        shared::model::UpdateQualityPolicy::Enforce,
-                    )
-                    .await;
-                    (fetch.groups, fetch.errors, fetch.partial)
-                }
             };
             if result.is_empty() {
-                if partial {
-                    return stalker_refresh_pending_response(accept);
-                }
                 if errors.is_empty() {
                     return json_or_bin_response(accept, &Vec::<UiPlaylistItem>::new()).into_response();
                 }
@@ -426,12 +291,11 @@ pub(in crate::api::endpoints) async fn get_playlist_for_custom_provider(
                     cfg.web_ui.as_ref().and_then(|web_ui| web_ui.path.as_ref()).map_or("", String::as_str);
                 let resource_url = concat_path_leading_slash(web_ui_path, "api/v1/playlist/resource");
                 let encrypt_secret = app_state.get_encrypt_secret();
-                let input_id = input.id;
                 let imdb_config = cfg.metadata_update.as_ref().map(|m| m.imdb.clone());
                 let converted_stream =
                     tokio_stream::iter(result.into_iter().flat_map(|g| g.channels).map(move |pli| {
                         let item = apply_raw_item_effective_rating(UiPlaylistItem::from(&pli), imdb_config.as_ref());
-                        preview_item(&encrypt_secret, &resource_url, input_id, item)
+                        rewrite_resource_url(&encrypt_secret, &resource_url, item)
                     }));
                 stream_json_or_bin_response_stream(accept, converted_stream).into_response()
             }
@@ -444,10 +308,10 @@ pub(in crate::api::endpoints) async fn get_playlist_for_custom_provider(
 
 #[cfg(test)]
 mod tests {
-    use super::{preview_item, rewrite_resource_url, stalker_refresh_pending_response};
+    use super::rewrite_resource_url;
     use shared::{
         model::{PlaylistItemType, UiPlaylistItem, XtreamCluster},
-        utils::{open_web_ui_resource_url, seal_web_ui_resource_url, Internable},
+        utils::{seal_web_ui_resource_url, Internable},
     };
 
     fn sample_item(logo: &str) -> UiPlaylistItem {
@@ -472,23 +336,13 @@ mod tests {
     }
 
     #[test]
-    fn pending_stalker_preview_keeps_array_contract_and_marks_progress() {
-        let response = stalker_refresh_pending_response(None);
-        assert_eq!(response.status(), axum::http::StatusCode::OK);
-        assert_eq!(
-            response.headers().get("x-tuliprox-refresh-state").and_then(|value| value.to_str().ok()),
-            Some("in-progress")
-        );
-    }
-
-    #[test]
     fn rewrite_resource_url_keeps_internal_api_paths() {
         let secret = [7u8; 16];
-        let item = sample_item("/api/v1/library/thumbnail/test-uuid");
+        let item = sample_item("/api/v1/recording/poster/test-uuid");
 
         let rewritten = rewrite_resource_url(&secret, "/api/v1/playlist/resource", item);
 
-        assert_eq!(rewritten.logo.as_ref(), "/api/v1/library/thumbnail/test-uuid");
+        assert_eq!(rewritten.logo.as_ref(), "/api/v1/recording/poster/test-uuid");
     }
 
     #[test]
@@ -511,24 +365,6 @@ mod tests {
 
         assert_eq!(rewritten.logo.as_ref(), format!("/api/v1/playlist/resource/{expected_suffix}"));
     }
-
-    #[test]
-    fn preview_item_wraps_icon_and_routes_playback() {
-        let secret = [7u8; 16];
-        let item = sample_item("http://192.168.1.20/logo.png");
-
-        let previewed = preview_item(&secret, "/api/v1/playlist/resource", 5, item);
-
-        assert!(previewed.logo.starts_with("/api/v1/playlist/resource/"), "{}", previewed.logo);
-        assert!(!previewed.logo.contains("192.168.1.20"), "{}", previewed.logo);
-        let playback = previewed.url.trim_start_matches("/api/v1/playlist/resource/");
-        assert_ne!(playback, previewed.url.as_ref(), "playback URL must be wrapped too");
-        assert_eq!(
-            open_web_ui_resource_url(&secret, playback).expect("decodable playback link"),
-            "stalker://5/live/provider"
-        );
-    }
-
     #[test]
     fn rewrite_resource_url_hides_private_destinations_from_the_client() {
         let secret = [7u8; 16];
@@ -591,43 +427,6 @@ mod tests {
         assert_eq!(items[1].virtual_id, 26);
         assert_eq!(items[2].virtual_id, 25);
         assert_eq!(items[3].virtual_id, 27);
-    }
-
-    #[tokio::test]
-    async fn test_get_playlist_for_input_routes_plugin_input_as_m3u() {
-        use crate::{
-            api::model::create_test_app_state,
-            model::{Config, ConfigInput},
-        };
-        use axum::response::IntoResponse;
-        use shared::model::InputType;
-        use std::sync::Arc;
-
-        let dir = tempfile::TempDir::new().unwrap();
-        let config = Config { storage_dir: dir.path().to_string_lossy().to_string(), ..Config::default() };
-        let app_state = create_test_app_state(config);
-
-        let input = Arc::new(ConfigInput {
-            name: Arc::from("youtube-plugin-input"),
-            input_type: InputType::Plugin,
-            plugin: Some(Arc::from("youtube-input")),
-            url: "http://localhost/playlist.m3u".to_string(),
-            enabled: true,
-            ..ConfigInput::default()
-        });
-
-        let response = super::get_playlist_for_input(Some(&input), &app_state, XtreamCluster::Live, None, false)
-            .await
-            .into_response();
-
-        assert_eq!(response.status(), axum::http::StatusCode::OK);
-
-        let explorer_response =
-            super::get_playlist_for_input(Some(&input), &app_state, XtreamCluster::Live, None, true)
-                .await
-                .into_response();
-
-        assert_eq!(explorer_response.status(), axum::http::StatusCode::OK);
     }
 
     #[test]

@@ -1,21 +1,19 @@
 // https://github.com/tellytv/go.xtream-codes/blob/master/structs.go
 // Xtream api -> https://9tzx6f0ozj.apidog.io/
-use super::m3u_api::{apply_generated_archive_provider_template, resolve_effective_source_url};
 use crate::{
     api::{
         api_utils,
         api_utils::{
             admission_failure_response, blocks_new_playback, coalesce_byte_stream, create_api_proxy_user,
-            create_catchup_session_key, create_m3u_catchup_session_key, create_playback_session_fingerprint,
-            create_session_fingerprint, empty_json_response_as_array, empty_json_response_as_object,
-            evaluate_free_join,
+            create_catchup_session_key, create_playback_session_fingerprint, empty_json_response_as_array,
+            empty_json_response_as_object, evaluate_free_join,
             failover_group::{archive_member_order, handle_stream_failure_for_group, resolve_playback_source},
             force_provider_stream_response, get_session_reservation_ttl_secs, get_user_target,
             get_user_target_by_credentials, internal_server_error, is_dedicated_requested, is_running_playback,
-            is_seekable_media_request, is_session_based_playback, is_stream_share_enabled, local_stream_response,
+            is_seekable_media_request, is_session_based_playback, is_stream_share_enabled,
             maintenance_rejection_response, recording_vod_applies, recording_vod_documents, recording_vod_info,
-            redirect, redirect_response, reentry_suppressed_response, resolve_initial_stalker_playback_url,
-            resource_proxy_response, resource_redirect_or_proxy, separate_number_and_remainder, serve_recording_vod,
+            redirect, redirect_response, reentry_suppressed_response, resource_proxy_response,
+            resource_redirect_or_proxy, separate_number_and_remainder, serve_recording_vod,
             should_allow_exhausted_shared_reconnect, stream_response, stream_response_with_provider_handle,
             try_option_bad_request, try_result_bad_request, try_unwrap_body, visible_recording_by_vod_id,
             AppendRecordingVod, RedirectParams,
@@ -36,10 +34,7 @@ use crate::{
         },
     },
     auth::{verify_access_token, Fingerprint},
-    iptv::{
-        m3u::{is_xtream_m3u_catchup_supported, resolve_xtream_m3u_catchup_url, ResolvedM3uCatchup},
-        xtream::{self, create_vod_info_from_item},
-    },
+    iptv::xtream::{self, create_vod_info_from_item},
     model::{
         xtream_mapping_option_from_target_options, AppConfig, ConfigInput, ConfigInputFlags, ConfigTarget, InputSource,
         ProxyUserCredentials,
@@ -79,7 +74,6 @@ use shared::{
     },
 };
 use std::{
-    borrow::Cow,
     fmt::{Display, Formatter, Write},
     str::FromStr,
     sync::Arc,
@@ -197,11 +191,6 @@ pub(in crate::api) fn get_xtream_player_api_stream_url(
     action_path: &str,
     fallback_url: &Arc<str>,
 ) -> Option<Arc<str>> {
-    // The resolved M3U archive URL is authoritative for timeshift requests.
-    if context == ApiStreamContext::Timeshift && input.input_type.is_m3u() && !fallback_url.is_empty() {
-        return Some(fallback_url.clone());
-    }
-
     if input.input_type.is_media_server() || fallback_url.starts_with("media-server://") {
         return (!fallback_url.is_empty()).then(|| fallback_url.clone());
     }
@@ -492,7 +481,7 @@ async fn xtream_player_api_stream_with_query(
     let mut last_response = None;
     for (cand_idx, cand_pli) in candidates.into_iter().enumerate() {
         let is_last = cand_idx + 1 == num_candidates;
-        let mut pli = cand_pli;
+        let pli = cand_pli;
         let virtual_id = pli.virtual_id;
         let input_option = if pli.item_type.is_video() {
             let owner = app_state.app_config.vod_catalogue_sources(&target.name).owner_of(&pli.input_name).cloned();
@@ -509,21 +498,7 @@ async fn xtream_player_api_stream_with_query(
         let client_stream_ext = input_option
             .as_deref()
             .map_or(stream_ext, |input| override_live_hls_extension(stream_req.context, input, stream_ext));
-        // Resolve M3U timeshift once before the admission/output gates so HLS-ness checks
-        // observe the resolved archive URL extension while preserving error precedence.
-        let m3u_timeshift_result = if stream_req.context == ApiStreamContext::Timeshift {
-            input_option
-                .as_deref()
-                .map_or(Ok(None), |input| resolve_m3u_xtream_timeshift(input, &pli, stream_req.action_path))
-        } else {
-            Ok(None)
-        };
-        let has_m3u_timeshift = matches!(m3u_timeshift_result, Ok(Some(_)));
-        if let Ok(Some(resolved)) = m3u_timeshift_result.as_ref() {
-            pli.url = resolved.url.as_str().intern();
-        }
-        let requested_extension =
-            resolve_effective_playback_extension(has_m3u_timeshift, client_stream_ext, &pli).unwrap_or_default();
+        let requested_extension = resolve_xtream_playback_extension(client_stream_ext, &pli).unwrap_or_default();
         let effective_stream_ext = (!requested_extension.is_empty()).then_some(requested_extension.as_str());
         let is_hls_manifest_request = effective_stream_ext == Some(HLS_EXT);
 
@@ -592,62 +567,6 @@ async fn xtream_player_api_stream_with_query(
             );
         }
 
-        let m3u_timeshift = match m3u_timeshift_result {
-            Ok(m) => m,
-            Err(err) => {
-                if is_last {
-                    debug!("M3U Xtream timeshift rejected for stream {virtual_id}: {err}");
-                    return axum::http::StatusCode::BAD_REQUEST.into_response();
-                }
-                continue;
-            }
-        };
-
-        if pli.item_type.is_local() {
-            let playback_session_token =
-                create_session_fingerprint(fingerprint, &user.username, virtual_id.get(), false);
-            let user_session =
-                app_state.active_users.get_and_update_user_session(&user.username, &playback_session_token).await;
-            let playback_id = crate::api::api_utils::effective_playback_id_for_user(
-                &app_state.app_config.config.load(),
-                &user,
-                req_headers,
-            );
-            let (admission, _grace_mode, request_class) =
-                crate::api::api_utils::resolve_playback_request_admission_with_playback_id(
-                    &app_state.admission_ctx(),
-                    &user,
-                    fingerprint,
-                    user_session.as_ref(),
-                    playback_session_token.as_str(),
-                    false,
-                    crate::api::api_utils::EvictionReentryGuard::Session(playback_session_token.as_str()),
-                    false,
-                    false,
-                    playback_id,
-                )
-                .await;
-            if admission.is_reentry_suppressed() {
-                return reentry_suppressed_response();
-            }
-            return local_stream_response(
-                fingerprint,
-                app_state,
-                pli.to_stream_channel(target.id),
-                req_headers,
-                &input,
-                &target,
-                &user,
-                admission.permission(),
-                admission.kind().unwrap_or(crate::api::model::ConnectionKind::Normal),
-                Some(playback_session_token.as_str()),
-                Some(request_class),
-                true,
-            )
-            .await
-            .into_response();
-        }
-
         let (cluster, item_type) =
             if stream_req.context == ApiStreamContext::Timeshift || pli.item_type == PlaylistItemType::Catchup {
                 (XtreamCluster::Video, PlaylistItemType::Catchup)
@@ -655,35 +574,6 @@ async fn xtream_player_api_stream_with_query(
                 (pli.xtream_cluster, pli.item_type)
             };
 
-        let url_before_stalker = Arc::clone(&pli.url);
-        if !is_group {
-            pli.url = match resolve_initial_stalker_playback_url(
-                app_state,
-                &input,
-                &user,
-                pli.provider_id,
-                pli.xtream_cluster,
-                item_type,
-                &pli.url,
-            )
-            .await
-            {
-                Ok(url) => url,
-                Err(err) => {
-                    error!(
-                        "Failed to resolve initial Stalker playback URL: {}",
-                        sanitize_sensitive_info(&err.to_string())
-                    );
-                    return axum::http::StatusCode::BAD_GATEWAY.into_response();
-                }
-            };
-        }
-
-        let requested_extension = if !has_m3u_timeshift && !is_group && !Arc::ptr_eq(&url_before_stalker, &pli.url) {
-            resolve_xtream_playback_extension(client_stream_ext, &pli).unwrap_or_default()
-        } else {
-            requested_extension
-        };
         let stream_ext = (!requested_extension.is_empty()).then_some(requested_extension.as_str());
 
         debug_if_enabled!(
@@ -697,9 +587,7 @@ async fn xtream_player_api_stream_with_query(
         let playback_ext: &str = if playback_ext.is_empty() { &requested_extension } else { &playback_ext };
 
         let session_vid = if is_group { req_virtual_id } else { virtual_id.get() };
-        let session_key = if let Some(resolved) = m3u_timeshift.as_ref() {
-            create_m3u_catchup_session_key(fingerprint, &user.username, session_vid, &resolved.discriminator)
-        } else if item_type == PlaylistItemType::Catchup {
+        let session_key = if item_type == PlaylistItemType::Catchup {
             create_catchup_session_key(fingerprint, &user.username, session_vid, stream_req.action_path)
         } else {
             create_playback_session_fingerprint(
@@ -797,11 +685,7 @@ async fn xtream_player_api_stream_with_query(
                 .into_response();
             }
 
-            if m3u_timeshift.is_some() {
-                pli.url.clone()
-            } else {
-                session.stream_url.clone()
-            }
+            session.stream_url.clone()
         } else {
             pli.url.clone()
         };
@@ -937,7 +821,7 @@ async fn xtream_player_api_stream_with_query(
                 error!("HLS input stream identity missing for virtual_id={}; refresh target playlist", pli.virtual_id);
                 return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
             };
-            let original_hls_entry_path = build_virtual_hls_entry_path(&target, &input, &user, pli.virtual_id.get());
+            let original_hls_entry_path = build_virtual_hls_entry_path(&target, &user, pli.virtual_id.get());
             let archive_reference = m3u_archive_epg_reference_ts(stream_url.as_ref())
                 .or_else(|| m3u_archive_epg_reference_ts(pli.url.as_ref()))
                 .or_else(|| m3u_catchup_epg_reference_from_session_token(&session_key));
@@ -1063,18 +947,6 @@ pub(crate) fn get_query_path(
     get_query_path_with_sources(action_path, stream_ext, pli, sources.as_ref())
 }
 
-fn resolve_effective_playback_extension(
-    has_m3u_timeshift: bool,
-    stream_ext: Option<&str>,
-    pli: &XtreamPlaylistItem,
-) -> Option<String> {
-    if has_m3u_timeshift {
-        extract_extension_from_url(&pli.url).map(ToString::to_string)
-    } else {
-        resolve_xtream_playback_extension(stream_ext, pli)
-    }
-}
-
 // Catalogue defaults are for clients, not upstream paths. Keep the provider's spelling
 // and leave a bare request bare when the movie has no known suffix.
 fn resolve_xtream_playback_extension(stream_ext: Option<&str>, pli: &XtreamPlaylistItem) -> Option<String> {
@@ -1092,37 +964,6 @@ fn resolve_xtream_playback_extension(stream_ext: Option<&str>, pli: &XtreamPlayl
     }
 }
 
-// M3U timeshift must use the resolved archive URL instead of reconstructing an Xtream URL.
-fn resolve_m3u_xtream_timeshift(
-    input: &ConfigInput,
-    item: &XtreamPlaylistItem,
-    action_path: &str,
-) -> Result<Option<ResolvedM3uCatchup>, TuliproxError> {
-    if !input.input_type.is_m3u() {
-        return Ok(None);
-    }
-    let (duration, start) = action_path.split_once('/').ok_or_else(|| {
-        TuliproxError::ApiXtream("M3U Xtream timeshift requires action_path in 'duration/start' form".to_string())
-    })?;
-    let props = item
-        .additional_properties
-        .as_ref()
-        .ok_or_else(|| TuliproxError::ApiXtream("M3U Xtream timeshift item has no stream properties".to_string()))?;
-    let StreamProperties::Live(live) = props else {
-        return Err(TuliproxError::ApiXtream("M3U Xtream timeshift requires a live stream".to_string()));
-    };
-    let catchup = live
-        .catchup
-        .as_ref()
-        .ok_or_else(|| TuliproxError::ApiXtream("M3U Xtream timeshift item has no catch-up metadata".to_string()))?;
-    let resolved_source = resolve_effective_source_url(&item.url, input)?;
-    let mut effective_catchup = Cow::Borrowed(catchup);
-    apply_generated_archive_provider_template(input, resolved_source.as_ref(), &mut effective_catchup);
-    let resolved =
-        resolve_xtream_m3u_catchup_url(resolved_source.as_ref(), effective_catchup.as_ref(), start, duration)?;
-    Ok(Some(resolved))
-}
-
 // Advertise M3U archives only when the timeshift bridge supports their template.
 fn single_item_supports_archive(app_state: &Arc<AppState>, pli: &XtreamPlaylistItem) -> bool {
     let Some(StreamProperties::Live(live)) = pli.additional_properties.as_ref() else {
@@ -1134,17 +975,7 @@ fn single_item_supports_archive(app_state: &Arc<AppState>, pli: &XtreamPlaylistI
     let Some(input) = app_state.app_config.get_input_by_name(&pli.input_name) else {
         return false;
     };
-    if input.input_type.is_m3u() {
-        let Some(catchup) = live.catchup.as_ref() else {
-            return false;
-        };
-        match input.resolve_url(&pli.url) {
-            Ok(resolved) => is_xtream_m3u_catchup_supported(resolved.as_ref(), catchup),
-            Err(_) => false,
-        }
-    } else {
-        true
-    }
+    input.input_type.is_xtream()
 }
 
 fn member_supports_archive(app_state: &Arc<AppState>, member: &GroupMember) -> bool {
@@ -1157,17 +988,7 @@ fn member_supports_archive(app_state: &Arc<AppState>, member: &GroupMember) -> b
     let Some(input) = app_state.app_config.get_input_by_name(&member.input_name) else {
         return false;
     };
-    if input.input_type.is_m3u() {
-        let Some(catchup) = live.catchup.as_ref() else {
-            return false;
-        };
-        match input.resolve_url(&member.url) {
-            Ok(resolved) => is_xtream_m3u_catchup_supported(resolved.as_ref(), catchup),
-            Err(_) => false,
-        }
-    } else {
-        true
-    }
+    input.input_type.is_xtream()
 }
 
 /// Archive window, in days, of a channel whose archive has no known duration.
@@ -1308,7 +1129,7 @@ pub(in crate::api) async fn xtream_player_api_stream_with_resolved_target(
             Some(stream_req.context.cluster()),
         )
         .await;
-        let mut pli = match pli_res {
+        let pli = match pli_res {
             Ok(pli) => pli,
             Err(err) => match &resolved_target {
                 ResolvedStreamTarget::Group(group) => member_to_xtream_item(group, 0),
@@ -1340,11 +1161,6 @@ pub(in crate::api) async fn xtream_player_api_stream_with_resolved_target(
             )
         );
 
-        // The token stream route has no action path from which to resolve an M3U archive.
-        if stream_req.context == ApiStreamContext::Timeshift && input.input_type.is_m3u() {
-            return axum::http::StatusCode::BAD_REQUEST.into_response();
-        }
-
         let mut user = if is_recording {
             crate::api::api_utils::create_recording_proxy_user(app_state)
         } else {
@@ -1352,54 +1168,6 @@ pub(in crate::api) async fn xtream_player_api_stream_with_resolved_target(
         };
         if let Some(p) = priority {
             user.priority = p;
-        }
-
-        if pli.item_type.is_local() {
-            let playback_session_token = create_session_fingerprint(fingerprint, "webui", virtual_id.get(), false);
-            return local_stream_response(
-                fingerprint,
-                app_state,
-                pli.to_stream_channel(target.id),
-                req_headers,
-                &input,
-                &target,
-                &user,
-                UserConnectionPermission::Allowed,
-                crate::api::model::ConnectionKind::Normal,
-                Some(playback_session_token.as_str()),
-                None,
-                true,
-            )
-            .await
-            .into_response();
-        }
-
-        if !is_group {
-            let resolution_item_type = if stream_req.context == ApiStreamContext::Timeshift {
-                PlaylistItemType::Catchup
-            } else {
-                pli.item_type
-            };
-            pli.url = match resolve_initial_stalker_playback_url(
-                app_state,
-                &input,
-                &user,
-                pli.provider_id,
-                pli.xtream_cluster,
-                resolution_item_type,
-                &pli.url,
-            )
-            .await
-            {
-                Ok(url) => url,
-                Err(err) => {
-                    error!(
-                        "Failed to resolve initial Stalker playback URL: {}",
-                        sanitize_sensitive_info(&err.to_string())
-                    );
-                    return axum::http::StatusCode::BAD_GATEWAY.into_response();
-                }
-            };
         }
 
         let requested_extension = resolve_xtream_playback_extension(stream_ext, &pli);
@@ -1425,7 +1193,7 @@ pub(in crate::api) async fn xtream_player_api_stream_with_resolved_target(
                 error!("HLS input stream identity missing for virtual_id={virtual_id}; refresh target playlist");
                 return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
             };
-            let original_hls_entry_path = build_virtual_hls_entry_path(&target, &input, &user, virtual_id.get());
+            let original_hls_entry_path = build_virtual_hls_entry_path(&target, &user, virtual_id.get());
             return handle_hls_stream_request(
                 fingerprint,
                 app_state,
@@ -1799,7 +1567,7 @@ pub async fn xtream_get_stream_info_response(
         app_state.app_config.get_input_by_member_name(&pli.input_name)
     };
     let configured_container_extension = member_input.as_deref().and_then(ConfigInput::default_container_extension);
-    let is_media_server = input.as_ref().is_some_and(|i| i.is_media_server_with_plugins(&app_state.plugins));
+    let is_media_server = input.as_ref().is_some_and(|i| i.input_type.is_media_server());
     // handle local items, media server, and items with embedded details
     // (e.g. M3U-synthesized SeriesInfo carrying seasons/episodes).
     if pli.item_type.is_local() || is_media_server || pli.has_details() {

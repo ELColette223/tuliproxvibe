@@ -93,7 +93,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn aes_endpoint_fixture() ->
     let input = ConfigInput {
         id: 1,
         name: Arc::from("encrypted-m3u-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: origin.base_url.clone(),
         max_connections: 1,
         enabled: true,
