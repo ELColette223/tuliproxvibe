@@ -635,7 +635,7 @@ impl PartialEq for ProviderAllocation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::model::{InputFetchMethod, InputType, StagedInputType};
+    use shared::model::{InputFetchMethod, InputType};
     use std::{
         collections::HashMap,
         sync::atomic::{AtomicUsize, Ordering},
@@ -661,8 +661,6 @@ mod tests {
             media_server: None,
             aliases: None,
             method: InputFetchMethod::default(),
-            staged_type: StagedInputType::default(),
-            staged: None,
             exp_date: None,
             t_batch_url: None,
             inline_batch: false,
@@ -670,9 +668,6 @@ mod tests {
             provider_configs: None,
             playback_provider: None,
             cache_duration_seconds: 0,
-            stalker: None,
-            plugin: None,
-            plugin_options: Vec::new(),
             managed_channels: Vec::new(),
         };
         let conn = Arc::new(RwLock::new(ProviderConfigConnection::default()));

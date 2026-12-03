@@ -443,17 +443,6 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
             inputs.push(input);
         }
 
-        // Resolve staged playlist inputs to their configured download type.
-        // The provider link is kept for overlay routing and must not affect staged playlist fetching.
-        if inputs.iter().any(|input| input.input_type.is_staged()) {
-            for input in &mut inputs {
-                if !input.input_type.is_staged() {
-                    continue;
-                }
-                input.resolve_staged_download_type();
-            }
-        }
-
         check_unique_member_names(&inputs)?;
 
         let inputs: Vec<Arc<ConfigInput>> = inputs.into_iter().map(Arc::new).collect();
@@ -537,12 +526,6 @@ impl SourcesConfig {
     }
 
     pub fn get_source_at(&self, idx: usize) -> Option<&ConfigSource> { self.sources.get(idx) }
-
-    pub fn get_staged_input_for_provider(&self, provider_name: &Arc<str>) -> Option<&Arc<ConfigInput>> {
-        self.inputs.iter().find(|input| {
-            input.staged.as_ref().and_then(|staged| staged.for_input.as_ref()).is_some_and(|name| name == provider_name)
-        })
-    }
 
     pub fn get_target_by_id(&self, target_id: u16) -> Option<Arc<ConfigTarget>> {
         for source in &self.sources {
@@ -671,7 +654,9 @@ mod tests {
             provider: None,
             inputs: vec![ConfigInputDto {
                 name: "first-input".into(),
-                url: "https://provider.example/playlist.m3u".to_string(),
+                url: "https://provider.example".to_string(),
+                username: Some("fixture".to_string()),
+                password: Some("fixture".to_string()),
                 ..ConfigInputDto::default()
             }],
             sources: Vec::new(),
@@ -704,7 +689,9 @@ mod tests {
         let mut dto = sources_dto();
         dto.inputs.push(ConfigInputDto {
             name: "first-input".into(),
-            url: "https://other.example/playlist.m3u".to_string(),
+            url: "https://other.example".to_string(),
+            username: Some("fixture".to_string()),
+            password: Some("fixture".to_string()),
             ..ConfigInputDto::default()
         });
 
@@ -723,7 +710,9 @@ mod tests {
         }]);
         dto.inputs.push(ConfigInputDto {
             name: "second-input".into(),
-            url: "https://second.example/playlist.m3u".to_string(),
+            url: "https://second.example".to_string(),
+            username: Some("fixture".to_string()),
+            password: Some("fixture".to_string()),
             aliases: Some(vec![ConfigInputAliasDto {
                 name: "shared-alias".into(),
                 url: "https://second.example/alias.m3u".to_string(),
@@ -742,7 +731,9 @@ mod tests {
         let mut dto = sources_dto();
         dto.inputs.push(ConfigInputDto {
             name: "second-input".into(),
-            url: "https://second.example/playlist.m3u".to_string(),
+            url: "https://second.example".to_string(),
+            username: Some("fixture".to_string()),
+            password: Some("fixture".to_string()),
             aliases: Some(vec![ConfigInputAliasDto {
                 name: "first-input".into(),
                 url: "https://second.example/alias.m3u".to_string(),
@@ -761,7 +752,9 @@ mod tests {
         let mut dto = sources_dto();
         dto.inputs.push(ConfigInputDto {
             name: "second-input".into(),
-            url: "https://second.example/playlist.m3u".to_string(),
+            url: "https://second.example".to_string(),
+            username: Some("fixture".to_string()),
+            password: Some("fixture".to_string()),
             aliases: Some(vec![ConfigInputAliasDto {
                 name: "second-alias".into(),
                 url: "https://second.example/alias.m3u".to_string(),

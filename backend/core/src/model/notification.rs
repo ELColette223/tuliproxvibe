@@ -471,7 +471,7 @@ mod tests {
     fn stats_content() -> MessageContent {
         let input = InputStats {
             name: "Provider A".to_string(),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             error_count: 2,
             raw_stats: PlaylistStats { group_count: 100, channel_count: 1000 },
             processed_stats: PlaylistStats { group_count: 50, channel_count: 500 },
@@ -645,7 +645,7 @@ mod tests {
     fn a_playlist_update_carries_its_sources_targets_and_errors_as_sections() {
         let input = InputStats {
             name: "demo-in".to_string(),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             error_count: 2,
             raw_stats: PlaylistStats { group_count: 10, channel_count: 100 },
             processed_stats: PlaylistStats { group_count: 5, channel_count: 50 },
@@ -657,11 +657,14 @@ mod tests {
         let event = NotificationEvent::from_content(&MessageContent::ProcessingStats(stats));
         let headings: Vec<_> = event.sections.iter().map(|section| section.heading.as_str()).collect();
         assert_eq!(headings, ["Sources", "Targets", "Errors"]);
-        assert_eq!(event.sections[0].lines, ["demo-in (M3u)", "10/100 -> 5/50 groups/channels, 2 error(s), 2:05 mins"]);
+        assert_eq!(
+            event.sections[0].lines,
+            ["demo-in (Xtream)", "10/100 -> 5/50 groups/channels, 2 error(s), 2:05 mins"]
+        );
         assert_eq!(event.sections[1].lines, ["main: ok", "kids: failed"]);
         assert_eq!(event.sections[2].lines, ["first", "second"]);
         // The body is still the complete plain-text fallback.
-        assert!(event.body.contains("demo-in (M3u)"));
+        assert!(event.body.contains("demo-in (Xtream)"));
     }
 
     #[test]

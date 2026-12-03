@@ -519,9 +519,7 @@ pub async fn get_batch_aliases(
     url: &str,
 ) -> Result<Option<(PathBuf, Vec<ConfigInputAliasDto>)>, TuliproxError> {
     // An inline batch has no CSV; its aliases are in the source file.
-    if matches!(input_type, InputType::M3uBatch | InputType::XtreamBatch | InputType::StalkerBatch)
-        && !url.trim().is_empty()
-    {
+    if input_type.is_batch() && !url.trim().is_empty() {
         if url.starts_with(PROVIDER_SCHEME_PREFIX) {
             return Err(TuliproxError::Config(format!(
                 "Batch input type '{input_type}' does not support provider:// URLs. \
@@ -1184,9 +1182,7 @@ pub async fn sanitize_sources_for_persist(mut source_config: SourcesConfigDto) -
                 });
             }
         }
-        if matches!(input.input_type, InputType::XtreamBatch | InputType::M3uBatch | InputType::StalkerBatch)
-            && is_csv_file(input.url.as_str())
-        {
+        if input.input_type.is_batch() && is_csv_file(input.url.as_str()) {
             if let Some(aliases) = &input.aliases {
                 if let Err(err) = csv_write_inputs(input.url.as_str(), aliases).await {
                     error!("Could not persist aliases to csv {}: {}", input.url, err);
@@ -1666,21 +1662,21 @@ sources:
     }
 
     #[tokio::test]
-    async fn stalker_batch_loads_and_persists_csv_aliases() {
+    async fn xtream_batch_loads_and_persists_csv_aliases() {
         let dir = tempdir().expect("temp dir");
-        let path = dir.path().join("stalker.csv");
+        let path = dir.path().join("xtream.csv");
         std::fs::write(&path, "#name;username;password;url;max_connections\nalias;user;pass;http://portal.example;1\n")
             .expect("write csv");
 
-        let (_, aliases) = get_batch_aliases(InputType::StalkerBatch, path.to_string_lossy().as_ref())
+        let (_, aliases) = get_batch_aliases(InputType::XtreamBatch, path.to_string_lossy().as_ref())
             .await
             .expect("read batch")
-            .expect("stalker batch aliases");
+            .expect("xtream batch aliases");
         assert_eq!(aliases.len(), 1);
 
         let sources = SourcesConfigDto {
             inputs: vec![ConfigInputDto {
-                input_type: InputType::StalkerBatch,
+                input_type: InputType::XtreamBatch,
                 url: path.to_string_lossy().into_owned(),
                 aliases: Some(vec![ConfigInputAliasDto { name: "updated".intern(), ..Default::default() }]),
                 ..Default::default()
@@ -1952,8 +1948,10 @@ api:
         let source_yml = r#"
 inputs:
   - name: demo
-    type: m3u
-    url: http://provider.example/test.m3u
+    type: xtream
+    url: http://provider.example
+    username: fixture
+    password: fixture
 sources:
   - inputs: [demo]
     targets:
