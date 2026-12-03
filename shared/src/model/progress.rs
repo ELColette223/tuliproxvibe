@@ -29,9 +29,6 @@ pub enum PlaylistUpdateProgressDetail {
     InputCompletedPartially,
     InputFailed,
     ForcedUpdateRequested,
-    LibraryRescanStarted,
-    LibraryRescanCompleted,
-    LibraryRescanFailed,
 }
 
 /// Runtime facts proven for one cluster during a playlist-update run.

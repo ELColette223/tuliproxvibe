@@ -509,8 +509,6 @@ pub struct PluginUninstallQueryDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginReferenceKind {
-    /// A `type: plugin` input.
-    Input,
     /// A target's `type: plugin` output.
     TargetOutput,
     /// A target strategy such as `sort: {strategy: plugin:<id>}`.
@@ -663,16 +661,9 @@ pub struct PluginUiDto {
     pub config_extensions: Vec<PluginConfigExtensionDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_tab: Option<PluginConfigTabDto>,
-    /// `ui.input_form`: the fields this plugin adds to a `type: plugin` input.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub input_form: Vec<PluginFormSectionDto>,
     /// `ui.output_form`: the fields this plugin adds to a `type: plugin` output.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub output_form: Vec<PluginFormSectionDto>,
-    /// Present iff the plugin provides inputs (`input.fetch`): its source
-    /// editor tile.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_tile: Option<PluginSourceTileDto>,
     /// Present iff the plugin renders outputs (`output.render`): its source
     /// editor tile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
