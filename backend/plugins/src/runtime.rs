@@ -123,11 +123,7 @@ impl PluginLimits {
             .map_or(config.instance_memory, |mb| (u64::from(mb) * 1024 * 1024).min(config.instance_memory));
         let exec = resources.max_exec_ms.map_or(config.exec, |ms| Duration::from_millis(ms).min(config.exec));
         let max_instances = resources.max_instances.map_or(config.instances, |n| n.min(config.instances));
-        Self {
-            memory_bytes: usize::try_from(memory).unwrap_or(usize::MAX),
-            exec,
-            max_instances: max_instances.max(1),
-        }
+        Self { memory_bytes: usize::try_from(memory).unwrap_or(usize::MAX), exec, max_instances: max_instances.max(1) }
     }
 
     /// The wall-clock cap of one call.
@@ -775,12 +771,8 @@ mod tests {
     #[test]
     fn clamp_takes_the_smaller_of_manifest_and_config() {
         let config = config();
-        let asked = Resources {
-            max_memory_mb: Some(16),
-            max_exec_ms: Some(100),
-            max_instances: Some(2),
-            ..Default::default()
-        };
+        let asked =
+            Resources { max_memory_mb: Some(16), max_exec_ms: Some(100), max_instances: Some(2), ..Default::default() };
         let limits = PluginLimits::clamp(&asked, &config);
         assert_eq!(limits.memory_bytes, 16 * 1024 * 1024);
         assert_eq!(limits.exec, Duration::from_millis(100));
@@ -963,11 +955,7 @@ mod tests {
         let _ticker = EpochTicker::start(&engine).expect("ticker");
         let module = Module::new(&engine, SPIN).expect("module");
         let mut store = Store::new(&engine, ());
-        let limits = PluginLimits {
-            memory_bytes: 1 << 20,
-            exec: Duration::from_millis(200),
-            max_instances: 1,
-        };
+        let limits = PluginLimits { memory_bytes: 1 << 20, exec: Duration::from_millis(200), max_instances: 1 };
         let cpu = CpuBudget::install(&mut store, limits);
         let instance = wasmtime::Instance::new_async(&mut store, &module, &[]).await.expect("instance");
         let spin = instance.get_typed_func::<(), ()>(&mut store, "spin").expect("spin");
@@ -1007,11 +995,7 @@ mod tests {
     const EMPTY_COMPONENT: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
 
     fn small_limits() -> PluginLimits {
-        PluginLimits {
-            memory_bytes: MIB_BYTES,
-            exec: Duration::from_millis(100),
-            max_instances: 1,
-        }
+        PluginLimits { memory_bytes: MIB_BYTES, exec: Duration::from_millis(100), max_instances: 1 }
     }
 
     #[test]
@@ -1048,11 +1032,8 @@ mod tests {
     #[test]
     fn prepare_rejects_a_plugin_larger_than_the_budget() {
         let runtime = Runtime::new(RuntimeConfig { total_memory: 32 * MIB, ..config() }).expect("runtime");
-        let limits = PluginLimits {
-            memory_bytes: 64 * 1024 * 1024,
-            exec: Duration::from_millis(100),
-            max_instances: 1,
-        };
+        let limits =
+            PluginLimits { memory_bytes: 64 * 1024 * 1024, exec: Duration::from_millis(100), max_instances: 1 };
         let err = runtime.check_memory(limits).expect_err("64 MiB > 32 MiB");
         assert!(err.to_string().contains("max_total_memory"), "{err}");
         let fits = PluginLimits { memory_bytes: 32 * 1024 * 1024, ..limits };

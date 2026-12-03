@@ -1017,10 +1017,8 @@ mod tests {
 
     #[test]
     fn collect_call_secrets_collects_credentials_options_and_form_secrets() {
-        let options = vec![
-            ("token".to_string(), "tok-sec".to_string()),
-            ("plain_opt".to_string(), "not-a-secret".to_string()),
-        ];
+        let options =
+            vec![("token".to_string(), "tok-sec".to_string()), ("plain_opt".to_string(), "not-a-secret".to_string())];
         let form_secrets = vec!["form-secret-val".to_string()];
         let secrets = collect_call_secrets_from_values(Some("my_user"), Some("my_pass"), &options, &form_secrets);
         assert!(secrets.iter().any(|i| i == "my_user"));

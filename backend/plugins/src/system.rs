@@ -17,8 +17,8 @@ use shared::{
     error::TuliproxError,
     model::{
         EpgProgramme, HookCtx, PlaylistItem, PluginAbort, PluginChannelProgrammes, PluginChnoMap, PluginDuplicateGroup,
-        PluginEpgChannel, PluginGroupMerge, PluginHook, PluginHost, PluginKeepers, PluginMatchRequest, PluginOutputRequest,
-        PluginRunReport, PluginScopes, PluginSortKeys,
+        PluginEpgChannel, PluginGroupMerge, PluginHook, PluginHost, PluginKeepers, PluginMatchRequest,
+        PluginOutputRequest, PluginRunReport, PluginScopes, PluginSortKeys,
     },
 };
 use std::sync::Arc;

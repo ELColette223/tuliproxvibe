@@ -848,7 +848,12 @@ fn review(validated: &Validated, replaces: Option<String>) -> PluginUploadReview
         abi: ABI_VERSION.to_string(),
         wasm_sha256: validated.wasm_sha256.clone(),
         capabilities,
-        hooks: manifest.hooks.iter().filter(|hook| !hook.is_legacy_input()).map(|hook| hook.as_str().to_string()).collect(),
+        hooks: manifest
+            .hooks
+            .iter()
+            .filter(|hook| !hook.is_legacy_input())
+            .map(|hook| hook.as_str().to_string())
+            .collect(),
         events: manifest.event_names.clone(),
         tasks: manifest.tasks.iter().map(|task| task.id.clone()).collect(),
         secrets: validated.secret_paths.clone(),
