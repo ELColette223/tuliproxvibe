@@ -205,6 +205,27 @@ impl InputFetchMethod {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use strum::IntoEnumIterator;
+
+    #[test]
+    fn lists_only_supported_input_types() {
+        let actual = InputType::iter().map(|kind| kind.to_string()).collect::<Vec<_>>();
+        assert_eq!(actual, ["xtream", "xtream_batch", "emby", "jellyfin"]);
+    }
+
+    #[test]
+    fn absent_input_type_defaults_to_xtream() {
+        let input: crate::model::ConfigInputDto = serde_saphyr::from_str("name: account").unwrap();
+        assert_eq!(input.input_type, InputType::Xtream);
+    }
+
+    #[test]
+    fn rejects_unsupported_source_types_in_yaml_and_json() {
+        for kind in ["m3u", "m3u_batch", "library", "stalker", "stalker_batch", "staged", "plex", "silo", "plugin"] {
+            assert!(serde_saphyr::from_str::<crate::model::ConfigInputDto>(&format!("name: account\ntype: {kind}")).is_err(), "YAML accepted {kind}");
+            assert!(serde_json::from_value::<crate::model::ConfigInputDto>(serde_json::json!({"name":"account", "type":kind})).is_err(), "JSON accepted {kind}");
+        }
+    }
 
     #[test]
     fn input_type_silo_roundtrips_json_and_yaml() {
