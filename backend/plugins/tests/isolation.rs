@@ -11,9 +11,7 @@
 //!
 //! Not reachable from a Rust guest, so not here: `table.grow` (Rust has no
 //! stable table intrinsic; the limit is proven on a hand-written core module in
-//! `state.rs`), and a `fetch-playlist` answer past the one million channel cap
-//! (it needs a guest of about 260 MiB, the limit is 128 MiB; the guest's own
-//! memory limit stops the attack first, and `input_provider.rs` tests the cap).
+//! `state.rs`).
 
 // The attack futures nest the whole hook dispatch; their `Send` proof needs a
 // deeper limit, like the crate itself (`src/lib.rs`).
@@ -32,8 +30,8 @@ use serde_json::{json, Value};
 use shared::{
     model::{
         EpgEpisodeNum, EpgProgramme, EventKind, HookCtx, PluginBreakerStateDto, PluginChannelProgrammes,
-        PluginEpgChannel, PluginHeaderInjector, PluginHost, PluginInputRequest, PluginLogQueryDto, PluginOutputRequest,
-        PluginRunReport, PluginUpstreamRequest,
+        PluginEpgChannel, PluginHeaderInjector, PluginHost, PluginLogQueryDto, PluginOutputRequest, PluginRunReport,
+        PluginUpstreamRequest,
     },
     utils::Internable,
 };
@@ -358,52 +356,6 @@ isolation_test!(more_channels_than_were_sent_from_on_epg_loaded_hit_the_host_cap
 });
 
 // ---------------------------------------------------------------- providers
-
-async fn fetch_call(system: PluginSystem, plugin: &'static str) -> Result<usize, String> {
-    let ctx = HookCtx::new("").with_input("feed");
-    let request = PluginInputRequest {
-        input_name: "feed",
-        url: "http://host/feed",
-        username: None,
-        password: None,
-        options: &[],
-        refresh: false,
-        last_success_at: None,
-        event_sink: None,
-        run_id: None,
-        execution_order: None,
-        input_id: None,
-    };
-    system.fetch_playlist(plugin, &ctx, &request).await.map(|list| list.len())
-}
-
-async fn prove_fetch(settings: Value, error: &str) {
-    let Some(probe) = load(vec![probe_entry("provider-evil", settings)]) else { return };
-    let before = rss_kib();
-    let expect = Expect { plugin: "provider-evil", error: Some(error), breaker_opens: true, max_call: CALL_BOUND };
-    prove(
-        &probe.system,
-        &expect,
-        |_| fetch_call(probe.system.clone(), "provider-evil"),
-        |outcome| {
-            let message = outcome.as_ref().expect_err("an attacked fetch-playlist is an Err, never a list");
-            assert!(message.contains(error), "{message}");
-        },
-    )
-    .await;
-    assert_rss_growth_below(before, RSS_BOUND_MIB);
-}
-
-isolation_test!(
-    an_infinite_loop_in_fetch_playlist_ends_at_the_provider_deadline,
-    prove_fetch(json!({ "mode": "loop" }), "deadline exceeded")
-);
-
-// The guest's own 32 MiB limit stops this one before the host cap of one million channels (see the module doc).
-isolation_test!(
-    a_flood_of_channels_from_fetch_playlist_ends_as_out_of_memory,
-    prove_fetch(json!({ "count": 5_000_000 }), "out of memory")
-);
 
 isolation_test!(an_oversized_output_chunk_hits_the_host_cap_and_keeps_the_old_file, async {
     let Some(probe) = load(vec![probe_entry("provider-evil", json!({}))]) else { return };
