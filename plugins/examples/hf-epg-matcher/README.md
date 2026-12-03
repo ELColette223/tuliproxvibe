@@ -55,9 +55,9 @@ for the call count, `--down` to simulate an outage):
 python3 -I plugins/examples/hf-epg-matcher/mock/hf_api.py --port 18971
 ```
 
-`demo/` has a playlist, an XMLTV guide and the config fragments built around the case the plugin can actually fire
-on (`BBC Too` against the guide's `BBC Two`, with a `BBC Two` playlist channel already keeping `bbc.two`);
-`demo/CHECKS.md` has the exact steps and the expected results.
+`demo/` has an XMLTV guide and config fragments for an offline Xtream lineup (`--lineup hf-epg` in the Sports
+Enricher mock). It exercises `BBC Too` against the guide's `BBC Two`, with a `BBC Two` channel already keeping
+`bbc.two`. See [the demo checks](demo/CHECKS.md) for both mocks and the expected results.
 
 ## Tests
 

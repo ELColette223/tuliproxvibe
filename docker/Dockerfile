@@ -170,14 +170,14 @@ RUN apk add --no-cache tzdata \
 
 
 # -----------------------------------------------------------------
-# Stage 5: Build official plugins
+# Stage 5: Prepare the plugin directory (no bundled plugins)
 # -----------------------------------------------------------------
 FROM rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS plugin-build
 
 WORKDIR /src
-COPY . .
-RUN apt-get update && apt-get install -y --no-install-recommends unzip make python3 && \
-    rustup target add wasm32-wasip2 && \
+COPY Makefile ./
+RUN apt-get update && apt-get install -y --no-install-recommends make && \
+    rm -rf /var/lib/apt/lists/* && \
     make plugins
 
 # =================================================================

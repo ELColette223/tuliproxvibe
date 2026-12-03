@@ -3,7 +3,7 @@
 Written for the orchestrator's real run in SERVER mode. Nothing here was run when it was written (the example lane
 may not run a server), so the expected values below are derived from the code and the mock, not observed.
 
-Ports: tuliprox 18980, HF API mock 18971.
+Ports: tuliprox 18980, HF API mock 18971, Xtream provider mock 18974.
 
 ## What the demo is built around
 
@@ -34,12 +34,13 @@ cd "$REPO" && bin/package-plugin.sh plugins/examples/hf-epg-matcher
 unzip -o target/plugin-examples/hf-epg-matcher.tlpx -d "$RUN/config/plugins/hf-epg-matcher"
 
 # 2. config: the source needs the absolute demo path
-DEMO="$REPO/examples/plugins/hf-epg-matcher/demo"
+DEMO="$REPO/plugins/examples/hf-epg-matcher/demo"
 cp "$DEMO/config.yml" "$DEMO/api-proxy.yml" "$RUN/config/"
 sed "s#@DEMO_DIR@#$DEMO#g" "$DEMO/source.yml" > "$RUN/config/source.yml"
 
-# 3. the HF API mock
-python3 -I "$REPO/examples/plugins/hf-epg-matcher/mock/hf_api.py" --port 18971 &
+# 3. the HF API and Xtream provider mocks
+python3 -I "$REPO/plugins/examples/hf-epg-matcher/mock/hf_api.py" --port 18971 &
+python3 -I "$REPO/plugins/examples/sports-enricher/mock/xtream_provider.py" --lineup hf-epg --port 18974 &
 curl -s http://127.0.0.1:18971/_stats          # {"calls": 0, "sentences": 0}
 
 # 4. tuliprox (server mode, refresh on boot is in config.yml)

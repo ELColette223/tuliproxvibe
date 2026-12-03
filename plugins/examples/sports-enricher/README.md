@@ -59,12 +59,12 @@ Install it with `POST /api/v1/plugins` (multipart field `file`), then approve an
 ## Mock and demo
 
 ```bash
-python3 -I plugins/examples/sports-enricher/mock/sports_api.py --port 18970    # fixtures, logos, /_stats
-python3 -I plugins/examples/sports-enricher/mock/xtream_provider.py --port 18973   # VOD for enrich-metadata
+python3 -I plugins/examples/sports-enricher/mock/sports_api.py --port 18970    # sport fixtures, logos, XMLTV, /_stats
+python3 -I plugins/examples/sports-enricher/mock/xtream_provider.py --port 18973   # live and VOD lineup
 ```
 
 `sports_api.py` accepts `--token`, `--base` (the unix time the fixture offsets count from), and `--down` / `--fail` to simulate
-an unreachable or broken API. `GET /_stats` counts the calls. `demo/` holds the playlist, the guide, the config fragments
+an unreachable or broken API. `GET /_stats` counts the calls. `demo/` holds the guide, the config fragments
 (`config.yml` with `plugins:`, a `plugin_task` schedule and `mcp:`; `source.yml`; `api-proxy.yml`) and `CHECKS.md`, the steps and
 the expected result for every feature.
 

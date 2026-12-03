@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Offline Xtream Codes provider for the Sports Enricher VOD metadata check. Standard library only.
+"""Offline Xtream Codes provider for the plugin demos (stdlib only).
 
-    python3 -I mock/xtream_provider.py --port 18973
+    python3 -I mock/xtream_provider.py --port 18973 [--lineup sports|hf-epg|matrix]
 
-Serves `GET /player_api.php?username=demo&password=demo[&action=...]`: login, live and VOD categories
-and streams, `get_vod_info`, and empty series lists. It holds three VOD titles: two sports
-documentaries and one that is not about sport. `GET /_stats` counts the calls per action.
+Serves `GET /player_api.php?username=demo&password=demo[&action=...]`: login and catalog.
+The sports lineup includes three VOD titles for `get_vod_info`. The HF lineup has no EPG IDs.
+Matrix has two short fake streams and one that returns 404. `GET /_stats` counts API actions.
 """
 
 import argparse
@@ -18,12 +18,44 @@ from urllib.parse import parse_qs, urlparse
 USER, PASSWORD = "demo", "demo"
 ADDED = "1700000000"
 
-LIVE_CATEGORIES = [{"category_id": "1", "category_name": "Provider Sports", "parent_id": 0}]
-LIVE = [
-    {"num": 1, "name": "Eurosport Tennis HD", "stream_type": "live", "stream_id": 501, "stream_icon": "",
-     "epg_channel_id": "eurosport.tennis", "added": ADDED, "category_id": "1", "custom_sid": "",
-     "tv_archive": 0, "direct_source": "", "tv_archive_duration": 0},
+SPORTS_GROUPS = ["Sports", "Sport HD", "UK Sports", "News", "Movies", "Provider Sports"]
+SPORTS_LIVE = [
+    ("Planet Football", "Sports", "", ""),
+    ("LaLiga TV HD", "Sport HD", "laliga.tv.es", ""),
+    ("TNT Sports 1", "UK Sports", "tnt.sports.1.uk", "tnt-sports"),
+    ("Sky Sports Premier League", "UK Sports", "sky.sports.premierleague.uk", ""),
+    ("ESPN NBA", "Sport HD", "espn.nba.us", "espn"),
+    ("NBA TV", "Sport HD", "nba.tv.us", ""),
+    ("NFL Network", "UK Sports", "nfl.network.us", ""),
+    ("Eurosport Tennis", "Sport HD", "eurosport.tennis", "eurosport"),
+    ("Arena Highlights", "UK Sports", "", "arena"),
+    ("BBC One", "News", "bbc.one.uk", "bbc"),
+    ("CNN International", "News", "cnn.us", "cnn"),
+    ("Movie Max", "Movies", "movie.max", ""),
+    ("Eurosport Tennis HD", "Provider Sports", "eurosport.tennis", ""),
 ]
+HF_LIVE = [(name, "UK", "", "") for name in (
+    "BBC One", "BBC Two", "BBC Too", "Channel Four", "Channel Fore", "Mystery Box",
+)]
+MATRIX_LIVE = [("Mock One", "News", "one", ""), ("Mock Two", "News", "two", ""),
+               ("Mock Dead", "Broken", "dead", "")]
+LINEUPS = {"sports": (SPORTS_GROUPS, SPORTS_LIVE), "hf-epg": (["UK"], HF_LIVE),
+           "matrix": (["News", "Broken"], MATRIX_LIVE)}
+
+
+def live_catalog(groups, channels):
+    ids = {name: str(i) for i, name in enumerate(groups, 1)}
+    categories = [{"category_id": id_, "category_name": name, "parent_id": 0} for name, id_ in ids.items()]
+    streams = [
+        {"num": i, "name": name, "stream_type": "live", "stream_id": 500 + i,
+         "stream_icon": f"http://127.0.0.1:18970/logos/{logo}.png" if logo else "",
+         "epg_channel_id": epg_id, "added": ADDED, "category_id": ids[group], "custom_sid": "",
+         "tv_archive": 0, "direct_source": "", "tv_archive_duration": 0}
+        for i, (name, group, epg_id, logo) in enumerate(channels, 1)
+    ]
+    return categories, streams
+
+
 VOD_CATEGORIES = [{"category_id": "10", "category_name": "Documentaries", "parent_id": 0}]
 VOD = {
     101: ("Anfield Stories: A Football Documentary", "Documentary",
@@ -75,7 +107,13 @@ class State:
             return {"by_action": dict(sorted(self.counters.items()))}
 
 
-def make_handler(state, port):
+def make_handler(state, port, lineup):
+    sports = lineup == "sports"
+    live_categories, live_streams = live_catalog(*LINEUPS[lineup])
+    matrix_live_paths = {
+        f"/live/{USER}/{PASSWORD}/{stream['stream_id']}.ts" for stream in live_streams[:2]
+    } if lineup == "matrix" else set()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "XtreamMock/1.0"
 
@@ -90,9 +128,25 @@ def make_handler(state, port):
             self.end_headers()
             self.wfile.write(body)
 
+        def send_stream(self):
+            chunk = bytes(range(256)) * 16
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp2t")
+            self.send_header("Content-Length", str(len(chunk) * 5))
+            self.end_headers()
+            try:
+                for _ in range(5):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+                    time.sleep(0.4)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
         def do_GET(self):
             url = urlparse(self.path)
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if url.path in matrix_live_paths:
+                return self.send_stream()
             if url.path == "/_stats":
                 return self.send(200, state.snapshot())
             if url.path != "/player_api.php":
@@ -114,9 +168,11 @@ def make_handler(state, port):
                                     "timestamp_now": now, "time_now": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now))},
                 })
             if action == "get_live_categories":
-                return self.send(200, LIVE_CATEGORIES)
+                return self.send(200, live_categories)
             if action == "get_live_streams":
-                return self.send(200, LIVE)
+                return self.send(200, live_streams)
+            if not sports:
+                return self.send(200, [])
             if action == "get_vod_categories":
                 return self.send(200, VOD_CATEGORIES)
             if action == "get_vod_streams":
@@ -138,8 +194,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18973)
+    parser.add_argument("--lineup", choices=tuple(LINEUPS), default="sports")
     args = parser.parse_args()
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(State(), args.port))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(State(), args.port, args.lineup))
     print(f"xtream mock on http://{args.host}:{args.port} user={USER} password={PASSWORD}", flush=True)
     try:
         server.serve_forever()

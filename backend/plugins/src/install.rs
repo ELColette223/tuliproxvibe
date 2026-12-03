@@ -817,8 +817,7 @@ fn review(validated: &Validated, replaces: Option<String>) -> PluginUploadReview
         .collect();
     let mut warnings = validated.warnings.clone();
     if manifest.provides.input_type {
-        warnings
-            .push(format!("Registers an input type: sources can use `type: plugin` with `plugin: {}`.", manifest.id));
+        warnings.push("Legacy input provider exports are ignored; this plugin cannot act as a source.".to_string());
     }
     if let Some(format) = &manifest.provides.output_format {
         warnings.push(format!(
@@ -849,7 +848,7 @@ fn review(validated: &Validated, replaces: Option<String>) -> PluginUploadReview
         abi: ABI_VERSION.to_string(),
         wasm_sha256: validated.wasm_sha256.clone(),
         capabilities,
-        hooks: manifest.hooks.iter().map(|hook| hook.as_str().to_string()).collect(),
+        hooks: manifest.hooks.iter().filter(|hook| !hook.is_legacy_input()).map(|hook| hook.as_str().to_string()).collect(),
         events: manifest.event_names.clone(),
         tasks: manifest.tasks.iter().map(|task| task.id.clone()).collect(),
         secrets: validated.secret_paths.clone(),

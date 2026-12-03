@@ -256,19 +256,16 @@ const fn rpc_kind_dto(kind: RpcKind) -> PluginRpcKindDto {
     }
 }
 
-/// Whether the manifest has anything the web UI would render. An input or
-/// output provider always has: the source editor shows a tile for it, with or
-/// without a `ui:` part.
+/// Whether the manifest has anything the web UI would render. An output provider
+/// gets its source-editor tile even without a `ui:` part.
 fn has_ui(manifest: &Manifest) -> bool {
     let ui = &manifest.ui;
-    manifest.has_hook(HookId::InputFetch)
-        || manifest.has_hook(HookId::OutputRender)
+    manifest.has_hook(HookId::OutputRender)
         || ui.config_section.is_some()
         || !ui.config_extensions.is_empty()
         || ui.config_tab.is_some()
         || !ui.contributions.is_empty()
         || !ui.rpc_exports.is_empty()
-        || !ui.input_form.is_empty()
         || !ui.output_form.is_empty()
 }
 
@@ -364,9 +361,7 @@ fn ui_entry(record: &PluginRecord) -> Option<PluginUiDto> {
                 schema: extension.schema.clone(),
             })
             .collect(),
-        input_form: form_sections(&record.dir, &ui.input_form),
         output_form: form_sections(&record.dir, &ui.output_form),
-        input_tile: source_tile(manifest, HookId::InputFetch, ui.input_tile.as_ref()),
         output_tile: source_tile(manifest, HookId::OutputRender, ui.output_tile.as_ref()),
         config_tab: ui.config_tab.as_ref().map(|tab| {
             let (schema, element) = match &tab.source {
@@ -438,26 +433,25 @@ mod tests {
         "hooks: [input.fetch, output.render]\nprovides: { input_type: true, output_format: demo-out }\n";
 
     #[test]
-    fn a_provider_without_a_ui_part_still_has_ui_and_both_tiles() {
+    fn a_mixed_provider_without_a_ui_part_still_has_an_output_tile() {
         let manifest = manifest(&format!("description: \"  Fetches\\u0007 things  \"\n{PROVIDER}"));
         assert!(has_ui(&manifest));
-        let input = source_tile(&manifest, HookId::InputFetch, manifest.ui.input_tile.as_ref()).unwrap();
-        assert_eq!(input.title, "Demo Input", "the plugin name is the fallback title");
-        assert_eq!(input.description.as_deref(), Some("Fetches things"), "trimmed, control characters stripped");
-        assert_eq!((input.title_key, input.icon, input.description_key), (None, None, None));
-        assert!(source_tile(&manifest, HookId::OutputRender, manifest.ui.output_tile.as_ref()).is_some());
+        let output = source_tile(&manifest, HookId::OutputRender, manifest.ui.output_tile.as_ref()).unwrap();
+        assert_eq!(output.title, "Demo Input", "the plugin name is the fallback title");
+        assert_eq!(output.description.as_deref(), Some("Fetches things"), "trimmed, control characters stripped");
+        assert_eq!((output.title_key, output.icon, output.description_key), (None, None, None));
     }
 
     #[test]
     fn the_manifest_tile_wins_over_the_fallbacks() {
         let manifest = manifest(&format!(
-            "description: plugin text\n{PROVIDER}ui:\n  locales: [en]\n  input_tile: {{ title: YouTube, title_key: t.k, icon: Video, description: tile text, description_key: d.k }}\n"
+            "description: plugin text\n{PROVIDER}ui:\n  locales: [en]\n  output_tile: {{ title: Demo Output, title_key: t.k, icon: Video, description: tile text, description_key: d.k }}\n"
         ));
-        let tile = source_tile(&manifest, HookId::InputFetch, manifest.ui.input_tile.as_ref()).unwrap();
+        let tile = source_tile(&manifest, HookId::OutputRender, manifest.ui.output_tile.as_ref()).unwrap();
         assert_eq!(
             tile,
             PluginSourceTileDto {
-                title: "YouTube".to_string(),
+                title: "Demo Output".to_string(),
                 title_key: Some("t.k".to_string()),
                 icon: Some("Video".to_string()),
                 description: Some("tile text".to_string()),
@@ -465,17 +459,19 @@ mod tests {
             }
         );
         let mut with_long = manifest.clone();
-        with_long.ui.input_tile.as_mut().unwrap().description = Some("x".repeat(600));
-        let cut = source_tile(&with_long, HookId::InputFetch, with_long.ui.input_tile.as_ref()).unwrap();
+        with_long.ui.output_tile.as_mut().unwrap().description = Some("x".repeat(600));
+        let cut = source_tile(&with_long, HookId::OutputRender, with_long.ui.output_tile.as_ref()).unwrap();
         assert_eq!(cut.description.unwrap().chars().count(), MAX_DESCRIPTION_CHARS);
     }
 
     #[test]
-    fn a_plugin_without_the_hook_has_no_tile() {
-        let manifest = manifest("hooks: [input.fetch]\nprovides: { input_type: true }\n");
-        assert!(source_tile(&manifest, HookId::OutputRender, None).is_none());
-        assert!(source_tile(&manifest, HookId::InputFetch, None).is_some());
-        assert!(!has_ui(&self::manifest("")), "a plugin with neither a ui part nor a provider hook");
+    fn legacy_input_hooks_do_not_enable_source_editor_ui() {
+        for hook in ["input.fetch", "media.fetch"] {
+            let manifest = manifest(&format!("hooks: [{hook}]\nprovides: {{ input_type: true }}\n"));
+            assert!(source_tile(&manifest, HookId::OutputRender, None).is_none());
+            assert!(!has_ui(&manifest), "{hook} must not expose a source-editor tile");
+        }
+        assert!(!has_ui(&self::manifest("")), "a plugin with neither UI nor an output hook");
     }
 
     /// A plugin dir with `ui/` holding the given files (relative to `ui/`).

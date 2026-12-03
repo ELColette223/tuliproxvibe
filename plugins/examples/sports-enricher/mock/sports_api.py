@@ -7,7 +7,7 @@ Routes
     GET /v1/leagues                 bearer token required
     GET /v1/fixtures?league=<id>    bearer token required; one league with its fixtures
     GET /logos/<slug>.png           public (the host image cache sends no credentials)
-    GET /demo/<file>                the demo playlist and guide (../demo/playlist.m3u, ../demo/guide.xml)
+    GET /demo/guide.xml             the demo XMLTV guide (../demo/guide.xml)
     GET /_stats                     call counters as JSON (?reset=1 zeroes them)
 
 Fixture times are `--base` plus fixed offsets, so a run is deterministic. `--base` defaults to
@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 HOUR = 3600
-DEMO_FILES = {"playlist.m3u": "audio/x-mpegurl", "guide.xml": "application/xml"}
+DEMO_FILES = {"guide.xml": "application/xml"}
 
 # (id, name, sport, keywords, [(fixture id, home, away, offset seconds, venue, round, broadcasters, stats)])
 LEAGUES = [

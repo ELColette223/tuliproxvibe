@@ -119,23 +119,7 @@ pub(crate) fn option_is_secret(key: &str) -> bool {
 }
 
 /// Collects every secret that must not appear in a result or log line:
-/// password, username, secret-looking option values, and writeOnly form-secret values.
-pub(crate) fn collect_call_secrets(
-    username: Option<&str>,
-    password: Option<&str>,
-    options: &[(String, String)],
-    form_secret_paths: &[String],
-) -> Vec<String> {
-    let form_secrets = if form_secret_paths.is_empty() {
-        Vec::new()
-    } else {
-        let options_map: serde_json::Map<String, Value> =
-            options.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
-        crate::settings::secret_values(&Value::Object(options_map), form_secret_paths)
-    };
-    collect_call_secrets_from_values(username, password, options, &form_secrets)
-}
-
+/// password, username, secret-looking option values, and form-secret values.
 pub(crate) fn collect_call_secrets_from_values(
     username: Option<&str>,
     password: Option<&str>,
@@ -1036,10 +1020,9 @@ mod tests {
         let options = vec![
             ("token".to_string(), "tok-sec".to_string()),
             ("plain_opt".to_string(), "not-a-secret".to_string()),
-            ("nested".to_string(), "form-secret-val".to_string()),
         ];
-        let form_paths = vec!["nested".to_string()];
-        let secrets = collect_call_secrets(Some("my_user"), Some("my_pass"), &options, &form_paths);
+        let form_secrets = vec!["form-secret-val".to_string()];
+        let secrets = collect_call_secrets_from_values(Some("my_user"), Some("my_pass"), &options, &form_secrets);
         assert!(secrets.iter().any(|i| i == "my_user"));
         assert!(secrets.iter().any(|i| i == "my_pass"));
         assert!(secrets.iter().any(|i| i == "tok-sec"));

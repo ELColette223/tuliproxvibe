@@ -8,8 +8,13 @@
 # match without the exact "BBC Two" / "Channel Four" channels.
 inputs:
   - name: uk-demo
-    type: m3u
-    url: file://@DEMO_DIR@/playlist.m3u
+    type: xtream
+    url: http://127.0.0.1:18974
+    username: demo
+    password: demo
+    options:
+      skip_vod: true
+      skip_series: true
     epg:
       sources:
         - url: file://@DEMO_DIR@/guide.xml

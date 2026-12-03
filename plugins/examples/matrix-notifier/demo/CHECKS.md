@@ -1,7 +1,7 @@
 # Matrix Notifier: manual checks (server mode)
 
-Ports: tuliprox `18980`, mock Matrix homeserver `18972`. All commands run from the
-repo root; `RUN` is a scratch directory. Nothing here is committed output.
+Ports: tuliprox `18980`, mock Matrix homeserver `18972`, mock Xtream provider `18975`.
+All commands run from the repo root; `RUN` is a scratch directory.
 
 ## 0. Set up
 
@@ -13,10 +13,11 @@ D=plugins/examples/matrix-notifier
 bin/package-plugin.sh $D                       # builds plugin.wasm, writes target/plugin-examples/matrix-notifier.tlpx
 unzip -q target/plugin-examples/matrix-notifier.tlpx -d $RUN/plugins/matrix-notifier
 
-cp $D/demo/config.yml $D/demo/source.yml $D/demo/api-proxy.yml $RUN/cfg/ && cp $D/demo/input.m3u $RUN/
+cp $D/demo/config.yml $D/demo/source.yml $D/demo/api-proxy.yml $RUN/cfg/
 sed -i.bak "s#__RUN__#$RUN#g" $RUN/cfg/*.yml && rm $RUN/cfg/*.bak
 
-python3 -I $D/mock/matrix_hs.py --port 18972 > $RUN/mock.log 2>&1 &     # the homeserver
+python3 -I $D/mock/matrix_hs.py --port 18972 > $RUN/mock.log 2>&1 &
+python3 -I plugins/examples/sports-enricher/mock/xtream_provider.py --lineup matrix --port 18975 &
 (cd $RUN && /path/to/tuliprox -s -c cfg/config.yml -i cfg/source.yml -a cfg/api-proxy.yml > server.log 2>&1) &
 ```
 
@@ -103,7 +104,7 @@ entry is gone. One notification, one message, despite N attempts.
 
 ### (b3) Connection refused
 
-Kill the mock (`kill %1` or the pid), `refresh`, wait for one retry: `plog` shows
+Stop only the Matrix homeserver mock (leave the Xtream mock running), `refresh`, wait for one retry: `plog` shows
 `will retry ... http transport error: ...` and the outbox entry stays. Start the mock again
 (same command as step 0): the next retry delivers, `count` `1`.
 

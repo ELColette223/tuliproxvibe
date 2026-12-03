@@ -30,9 +30,8 @@ Failure modes (flags, or switched at run time with POST /_mode):
                           change the mode without restarting; GET /_mode shows it
     kill the process      the "connection refused" outage
 
-It also serves a tiny fake upstream for the demo playlist, so no second mock is
-needed: GET /live/<n>.ts streams 20 KiB over about 2 s, and GET /live/404.ts
-answers 404 (a "dead" stream for the probe check).
+The demo runs a separate Xtream mock so the upstream stays available while the
+homeserver is stopped for the notification retry checks.
 
 Observability:
 
@@ -49,7 +48,6 @@ import hashlib
 import json
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
@@ -130,22 +128,6 @@ def make_handler(state):
             except ValueError:
                 return None
 
-        def stream(self, path):
-            if path == "/live/404.ts":
-                return self.send_json(404, {"error": "no such stream"})
-            chunk = bytes(range(256)) * 16  # 4 KiB, deterministic
-            self.send_response(200)
-            self.send_header("Content-Type", "video/mp2t")
-            self.send_header("Content-Length", str(len(chunk) * 5))
-            self.end_headers()
-            try:
-                for _ in range(5):
-                    self.wfile.write(chunk)
-                    self.wfile.flush()
-                    time.sleep(0.4)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-
         def do_GET(self):
             path = urlsplit(self.path).path
             with state.lock:
@@ -153,8 +135,6 @@ def make_handler(state):
                     return self.send_json(200, state.stats())
                 if path == "/_mode":
                     return self.send_json(200, state.mode)
-            if path.startswith("/live/") and path.endswith(".ts"):
-                return self.stream(path)
             self.send_json(404, {"errcode": "M_NOT_FOUND", "error": "unknown route"})
 
         def do_POST(self):

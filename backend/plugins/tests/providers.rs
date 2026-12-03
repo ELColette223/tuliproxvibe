@@ -1,27 +1,11 @@
-//! `type: plugin` inputs and outputs against the built `provider-probe`
-//! fixture. Skips, with a note, when the fixtures are not built (`bin/build_plugin_fixture.sh`).
+//! Output providers against the built `provider-probe` fixture.
+//! Skips, with a note, when the fixtures are not built (`bin/build_plugin_fixture.sh`).
 
 mod common;
 
 use common::{load_probe, probe_entry};
-use shared::model::{HookCtx, PlaylistItemType, PluginHost, PluginInputRequest, PluginOutputRequest, XtreamCluster};
+use shared::model::{HookCtx, PluginHost, PluginOutputRequest};
 use std::path::Path;
-
-fn request(options: &[(String, String)]) -> PluginInputRequest<'_> {
-    PluginInputRequest {
-        input_name: "feed",
-        url: "http://host/feed",
-        username: Some("u"),
-        password: None,
-        options,
-        refresh: false,
-        last_success_at: None,
-        event_sink: None,
-        run_id: None,
-        execution_order: None,
-        input_id: None,
-    }
-}
 
 async fn render(
     system: &impl PluginHost,
@@ -37,74 +21,14 @@ async fn render(
 }
 
 #[tokio::test]
-async fn fetch_playlist_returns_the_default_five_deterministic_channels() {
-    let Some(probe) = load_probe(vec![probe_entry("provider-probe", serde_json::json!({}))], common::default_services)
-    else {
-        return;
-    };
-    let ctx = HookCtx::new("").with_input("feed");
-    let first = probe.system.fetch_playlist("provider-probe", &ctx, &request(&[])).await.expect("fetch-playlist");
-    let second = probe.system.fetch_playlist("provider-probe", &ctx, &request(&[])).await.expect("fetch-playlist");
-
-    assert_eq!(first.len(), 5);
-    assert_eq!(common::snapshot(&first), common::snapshot(&second), "the same call gives the same channels");
-    let header = &first[1].header;
-    assert_eq!(&*header.name, "ch-001");
-    assert_eq!(&*header.group, "Group 1");
-    assert_eq!(&*header.url, "http://provider.example/live/1.ts");
-    assert_eq!(header.epg_channel_id.as_deref(), Some("epg.ch-001"));
-    assert_eq!(header.item_type, PlaylistItemType::Live);
-    assert_eq!(header.xtream_cluster, XtreamCluster::Live);
-    // Host-issued: the input name is the request's, the ordinal counts from 1 in order returned.
-    assert_eq!(&*header.input_name, "feed");
-    assert_eq!(header.source_ordinal, 2);
-    assert_eq!(&*header.id, "1001");
-}
-
-#[tokio::test]
-async fn the_count_setting_sets_the_number_of_channels() {
-    let Some(probe) =
-        load_probe(vec![probe_entry("provider-probe", serde_json::json!({ "count": 3 }))], common::default_services)
-    else {
-        return;
-    };
-    let ctx = HookCtx::new("").with_input("feed");
-    let items = probe.system.fetch_playlist("provider-probe", &ctx, &request(&[])).await.expect("fetch-playlist");
-    assert_eq!(items.len(), 3);
-}
-
-#[tokio::test]
-async fn fetch_epg_is_an_empty_ok_for_a_provider_without_epg() {
-    let Some(probe) = load_probe(vec![probe_entry("provider-probe", serde_json::json!({}))], common::default_services)
-    else {
-        return;
-    };
-    let ctx = HookCtx::new("").with_input("feed");
-    let epg = probe.system.fetch_epg("provider-probe", &ctx, &request(&[])).await.expect("fetch-epg");
-    assert!(epg.is_empty());
-}
-
-#[tokio::test]
-async fn an_unknown_or_missing_plugin_is_an_err_not_a_panic() {
-    let Some(probe) = load_probe(vec![probe_entry("provider-probe", serde_json::json!({}))], common::default_services)
-    else {
-        return;
-    };
-    let ctx = HookCtx::new("").with_input("feed");
-    let err = probe.system.fetch_playlist("no-such-plugin", &ctx, &request(&[])).await.unwrap_err();
-    assert!(err.contains("does not provide an input type"), "{err}");
-
-    // A plugin that runs other hooks only is no provider either.
-    let err = probe.system.fetch_playlist("probe-full", &ctx, &request(&[])).await.unwrap_err();
-    assert!(err.contains("does not provide an input type"), "{err}");
-}
-
-#[tokio::test]
 async fn render_output_writes_header_lines_and_trailer_and_leaves_no_temp_file() {
     let Some(probe) = load_probe(vec![probe_entry("provider-probe", serde_json::json!({}))], common::default_services)
     else {
         return;
     };
+    let summary = probe.system.api_list(None).into_iter().find(|entry| entry.id == "provider-probe").unwrap();
+    assert!(summary.hooks.iter().any(|hook| hook == "output.render"));
+    assert!(!summary.hooks.iter().any(|hook| hook == "input.fetch"), "the legacy export is not a supported source");
     let dir = tempfile::tempdir().expect("temporary dir");
     let path = dir.path().join("list.txt");
     let items = common::items(3);

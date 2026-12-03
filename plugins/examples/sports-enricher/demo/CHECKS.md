@@ -14,7 +14,7 @@ CFG=/tmp/sports-demo/config                # the tuliprox config directory of th
 BASE=1793491200                            # 2026-11-01 00:00 UTC, the mock's fixture base
 NOW=$((BASE + 36000))                      # 2026-11-01 10:00 UTC, the frozen host clock of the checks
 API=http://127.0.0.1:18980/api/v1
-EX=$REPO/examples/plugins/sports-enricher
+EX=$REPO/plugins/examples/sports-enricher
 
 # build and package (wasm32-wasip2 target, see README)
 cd "$REPO" && bin/package-plugin.sh plugins/examples/sports-enricher   # -> target/plugin-examples/sports-enricher.tlpx
@@ -81,8 +81,7 @@ curl -s "$S/xmltv.php?$U"
 ### 3.1 Regroup sport channels (`after-filter`, scope)
 
 Expect in the M3U `group-title` lines: `⚽ Football` (Sky Sports Premier League, TNT Sports 1, LaLiga TV HD, Planet Football),
-`🏀 Basketball` (ESPN NBA, NBA TV), `🏈 American Football` (NFL Network), `🎾 Tennis` (Eurosport Tennis and the Xtream
-Eurosport Tennis HD). `Arena Highlights` stays in `UK Sports` (no sport keyword, no fixture), `BBC One` and `CNN International`
+`🏀 Basketball` (ESPN NBA, NBA TV), `🏈 American Football` (NFL Network), `🎾 Tennis` (Eurosport Tennis and Eurosport Tennis HD). `Arena Highlights` stays in `UK Sports` (no sport keyword, no fixture), `BBC One` and `CNN International`
 stay in `News`, `Movie Max` in `Movies`, and the groups `Sports`, `Sport HD` and `Provider Sports` are gone.
 
 - `TNT Sports 1` has no sport in its name: it is regrouped because it broadcasts a cached fixture (EPG id `tnt.sports.1.uk`).
@@ -95,7 +94,7 @@ stay in `News`, `Movie Max` in `Movies`, and the groups `Sports`, `Sport HD` and
 
 In the `⚽ Football` group (`get_live_streams` with that `category_id`, or the M3U order) expect exactly:
 Sky Sports Premier League (epl, 20:45 on day 0), TNT Sports 1 (epl, day 1 16:30), LaLiga TV HD (laliga, rank after epl),
-Planet Football (no league, last). The M3U lists them in the opposite order (`demo/playlist.m3u`), so the order is the plugin's.
+Planet Football (no league, last). The provider's categories and stream lists present them in a different order.
 In `🏀 Basketball`: ESPN NBA (has a fixture) before NBA TV (league named in its name only).
 Repeat with the clock frozen twice (restart): the order is identical (stable for ties, by handle).
 
@@ -105,8 +104,8 @@ not match, and `after-sort` would never see them.
 
 ### 3.3 Fixtures over HTTP, KV cache with TTL, refresh task
 
-- `curl -s http://127.0.0.1:18970/_stats`: `fixtures_calls` is 3 (one per league; 3 to 6 if the two inputs raced on the cold
-  cache), `unauthorized` is 0 (the bearer token is the `api_key` secret).
+- `curl -s http://127.0.0.1:18970/_stats`: `fixtures_calls` is 3 on a cold cache (one per league), `unauthorized` is 0
+  (the bearer token is the `api_key` secret).
 - Run the task: `curl -s -X POST $API/plugins/sports-enricher/tasks/refresh-fixtures/run`. Expect HTTP 200 and
   `refreshed 3 leagues, 10 fixtures`; mock `fixtures_calls` +3. A second request while one runs answers 409 (`concurrency: skip`).
 - `curl -s $API/plugins/sports-enricher/tasks` lists `refresh-fixtures` with its default schedule.
@@ -194,7 +193,7 @@ Boot without `TULIPROX_PLUGIN_FROZEN_CLOCK`, mock without `--base`, then open <h
 - **Menu `Sports Guide`** (title from `menu.title`; `de` and `fr` in the language switch give `Sport-Guide`, `Guide du sport`):
   a table of the next fixtures, a league select (filters the rows) and a reload button. The status column shows `Live` for a match
   in progress and `Upcoming` otherwise.
-- **Source editor tile**: open a source (`sports-m3u`): the tile "Sports Enricher" lists leagues, fixtures cached, API calls today,
+- **Source editor tile**: open a source (`sports-xtream`): the tile "Sports Enricher" lists leagues, fixtures cached, API calls today,
   last fixture refresh, last playlist refresh and the enriched counts.
 - **EPG overlay**: Playlist, EPG view, pick `Sky Sports Premier League`, focus the programme `Liverpool vs Arsenal`: the overlay
   shows match, league and round, kick-off, status, venue and the stats (home form, away form, head to head). A programme that is

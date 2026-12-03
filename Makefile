@@ -250,35 +250,12 @@ plugin-examples: ## Build + package the example plugins and the rendered templat
 	@./bin/package-plugin.sh target/plugin-examples/template/my-plugin
 	@echo "✅ Example plugins written to target/plugin-examples/*.tlpx"
 
-# The input plugins that live in this repository, under plugins/inputs/<id>.
-INPUT_PLUGINS := youtube-input
-
-.PHONY: plugin-inputs
-plugin-inputs: ## Build + package every input plugin (wasm32-wasip2) into target/plugin-<id>/<id>.tlpx
-	@echo "==> Building the input plugins (wasm32-wasip2): $(INPUT_PLUGINS)"
-	@for id in $(INPUT_PLUGINS); do \
-		mkdir -p target/plugin-$$id; \
-		./bin/package-plugin.sh plugins/inputs/$$id --out target/plugin-$$id/$$id.tlpx || exit 1; \
-	done
-	@echo "✅ Input plugins written to target/plugin-<id>/<id>.tlpx"
-
-.PHONY: plugin-youtube-input
-plugin-youtube-input: ## Build + package the youtube-input plugin (wasm32-wasip2) into target/plugin-youtube-input
-	@echo "==> Building youtube-input (wasm32-wasip2)"
-	@mkdir -p target/plugin-youtube-input
-	@./bin/package-plugin.sh plugins/inputs/youtube-input --out target/plugin-youtube-input/youtube-input.tlpx
-	@echo "✅ youtube-input written to target/plugin-youtube-input/youtube-input.tlpx"
-
+# CI, release bundles, and Docker still need the staging directory when nothing is bundled.
 .PHONY: plugins
-plugins: plugin-inputs ## Build + stage every bundled plugin into target/staged-plugins/<id>/
-	@echo "==> Staging bundled plugins into target/staged-plugins"
+plugins: ## Prepare an empty target/staged-plugins directory for packaging
 	@rm -rf target/staged-plugins
 	@mkdir -p target/staged-plugins
-	@for id in $(INPUT_PLUGINS); do \
-		mkdir -p target/staged-plugins/$$id; \
-		unzip -qo target/plugin-$$id/$$id.tlpx -d target/staged-plugins/$$id || exit 1; \
-	done
-	@echo "✅ Bundled plugins staged into target/staged-plugins"
+	@echo "==> No bundled plugins; prepared target/staged-plugins"
 
 .PHONY: build
 build: ## Build the entire workspace in parallel using detected CPU count
@@ -310,6 +287,8 @@ architecture-check: ## Verify workspace dependency direction and Docker crate li
 	./bin/check-workspace-deps.sh
 	@echo "==> Checking Docker skeleton crate lists"
 	./bin/check-docker-crates.sh
+	@echo "==> Checking the bundled plugin staging contract"
+	bash ./bin/staged-plugins-test.sh
 	@echo "==> Checking the plugin SDK version"
 	./bin/plugin-sdk-version.sh --check
 
@@ -345,7 +324,7 @@ fmt: ## Format all code using nightly rules (Compact)
 
 .PHONY: plugin-fmt
 plugin-fmt: ## Format all plugin crates using nightly rules
-	@for d in plugins/inputs/* plugins/examples/*-notifier; do \
+	@for d in plugins/examples/*-notifier; do \
 		if [ -d "$$d" ] && [ -f "$$d/Cargo.toml" ]; then \
 			$(CARGO_NIGHTLY) fmt --manifest-path "$$d/Cargo.toml"; \
 		fi; \
@@ -361,7 +340,7 @@ fmt-check: ## Check if code follows formatting rules (Nightly)
 
 .PHONY: plugin-fmt-check
 plugin-fmt-check: ## Check formatting on all plugin crates
-	@for d in plugins/inputs/* plugins/examples/*-notifier; do \
+	@for d in plugins/examples/*-notifier; do \
 		if [ -d "$$d" ] && [ -f "$$d/Cargo.toml" ]; then \
 			$(CARGO_NIGHTLY) fmt --manifest-path "$$d/Cargo.toml" -- --check || exit 1; \
 		fi; \

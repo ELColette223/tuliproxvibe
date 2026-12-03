@@ -113,7 +113,7 @@ if [ "$PHASE" != "publish" ]; then
 
     cd "$WORKING_DIR"
 
-    echo "🔌 Building official plugins..."
+    echo "🔌 Preparing bundled plugin staging directory..."
     make plugins
 
     # -----------------------------------------
