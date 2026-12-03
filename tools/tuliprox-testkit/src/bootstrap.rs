@@ -218,11 +218,12 @@ fn render_config(
         let _ = writeln!(web_ui_block, "  player_api_enabled: {player_api_enabled}");
     }
     let mut config = format!(
-        "api:\n  host: 127.0.0.1\n  port: {}\n  web_root: {}\nworking_dir: {}\nbackup_dir: {}\nuser_access_control: {user_access_control}\nupdate_on_boot: true\nlog:\n  log_level: debug\n{web_ui_block}{web_auth_block}reverse_proxy:\n  stream:\n    grace_period_millis: {grace_millis}\n    grace_period_hold_stream: {grace_hold}\n    shared_subscriber_idle_timeout_secs: 1\n",
+        "api:\n  host: 127.0.0.1\n  port: {}\n  web_root: {}\nworking_dir: {}\nbackup_dir: {}\nmapping_path: {}\nuser_access_control: {user_access_control}\nupdate_on_boot: true\nlog:\n  log_level: debug\n{web_ui_block}{web_auth_block}reverse_proxy:\n  stream:\n    grace_period_millis: {grace_millis}\n    grace_period_hold_stream: {grace_hold}\n    shared_subscriber_idle_timeout_secs: 1\n",
         tuliprox_address.port(),
         yaml_scalar(web_root),
         yaml_scalar(storage_dir),
         yaml_scalar(backup_dir),
+        yaml_scalar(&root.join("mapping.yml")),
     );
     if let Some(policy) = policy {
         if let Some(strategies) = &policy.admission_strategies {
@@ -328,9 +329,12 @@ fn render_provider_input(
             rendered.push_str("    aliases:\n");
             for alias in aliases {
                 let name = yaml_string(&alias.name);
+                // A distinct alias base lets the SUT map an alias playback URL back to the root
+                // account when a retry returns to the first pool member.
                 let _ = writeln!(
                     rendered,
-                    "      - name: {name}\n        url: http://{origin_address}\n        username: {name}\n        password: {ORIGIN_PASSWORD}\n        max_connections: {}",
+                    "      - name: {name}\n        url: http://localhost:{}\n        username: {name}\n        password: {ORIGIN_PASSWORD}\n        max_connections: {}",
+                    origin_address.port(),
                     alias.max_connections,
                 );
                 if let Some(priority) = alias.priority {
@@ -998,6 +1002,41 @@ mod tests {
         assert!(source.contains("  - inputs:\n      - 'input-a'\n      - 'input-b'\n    targets:"), "{source}");
         assert!(source.contains("failover_groups:\n            enabled: true\n"), "{source}");
         assert!(!source.contains("testkit-origin"), "{source}");
+    }
+
+    #[test]
+    fn provider_pool_alias_uses_its_own_origin_base() {
+        let policy = PolicyContract {
+            provider_pool: vec![
+                crate::config::ProviderPoolAccount { name: "account-a".to_owned(), max_connections: 1, priority: None },
+                crate::config::ProviderPoolAccount { name: "account-b".to_owned(), max_connections: 1, priority: None },
+            ],
+            ..Default::default()
+        };
+        let source = render_sources(
+            "run",
+            "127.0.0.1:9910".parse().unwrap(),
+            &HashMap::new(),
+            Some(&policy),
+            &crate::config::FixtureStreamOptions::default(),
+            false,
+            &FixtureInputPlan::default(),
+        );
+
+        assert!(source.contains("    url: http://127.0.0.1:9910\n    username: 'account-a'"), "{source}");
+        assert!(
+            source.contains("        url: http://localhost:9910\n        username: 'account-b'"),
+            "a distinct alias base is what lets the SUT map an alias URL back to the root account: {source}"
+        );
+    }
+
+    #[test]
+    fn render_config_points_at_the_fixture_mapping_file() -> Result<(), TestkitError> {
+        let root = Path::new("/tmp/testkit-run");
+        let cfg = render_config(SocketAddr::from(([127, 0, 0, 1], 8901)), root, root, root, root, root, None)?;
+        let mapping = root.join("mapping.yml");
+        assert!(cfg.contains(&format!("mapping_path: '{}'\n", mapping.to_string_lossy())), "{cfg}");
+        Ok(())
     }
 
     #[test]
