@@ -16,8 +16,8 @@ reference, see [HLS Cache State Machines](./hls-cache-state-machine.md).
 | HLS cache user session token | Per playback admission | Generated for the Shared HLS entry request. | Connects the access lease to Tuliprox user session accounting and connection handling. |
 
 The key design point is that `proxy_session_id` is shared, but `hls_access_lease_id` is not. The `stream_ref` field used
-inside `HlsSessionKey` is exactly the original `input_stream_id`: an Xtream provider/origin stream ID as a decimal string,
-or the parser-resolved M3U ID, including alphanumeric IDs and stable URL-derived hashes. `target_id` and `virtual_id` stay
+inside `HlsSessionKey` is exactly the original `input_stream_id`: the Xtream provider stream ID as a decimal string.
+`target_id` and `virtual_id` stay
 in the routing and access context and do not affect this shared identity.
 
 ## End-to-end request flow
@@ -358,5 +358,4 @@ Players should reopen the original generated playlist entry URL when they recove
 
 An upgrade from `virtual_id`-based session identity also makes old canonical URLs stale when the virtual and input stream
 IDs differ. New entry requests receive the new `proxy_session_id`; old cache namespaces are left for normal garbage
-collection. Persisted M3U-to-Xtream data that lost a nonnumeric input ID as `provider_id = 0` must be refreshed before the
-entry can safely join a shared session.
+collection.

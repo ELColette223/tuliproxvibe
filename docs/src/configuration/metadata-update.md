@@ -33,7 +33,7 @@ metadata_update:
 
 | Parameter                      | Type     | Default      | Technical Impact & Background                                                                                                                                                          |
 |:-------------------------------|:---------|:-------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cache_path`                   | String   | `"metadata"` | Directory where TMDB cache files and metadata are stored. Relative paths are resolved against `storage_dir`. Used by all metadata resolution paths (Xtream VOD/Series, local library). |
+| `cache_path`                   | String   | `"metadata"` | Directory where TMDB cache files and metadata are stored. Relative paths are resolved against `storage_dir`. Used by all metadata resolution paths (Xtream VOD/Series). |
 | `retry_delay`                  | Duration | `"2s"`       | General minimum wait time when the worker encounters temporary runtime errors (e.g. socket timeout). Prevents very fast retry loops in case of transient network issues.               |
 | `worker_idle_timeout`          | Duration | `"1m"`       | Time of inactivity (empty queue) after which the background worker kills itself to free RAM/CPU resources.                                                                             |
 | `max_queue_size`               | Int      | `100000`     | RAM Safety Limit: Maximum number of metadata tasks kept in memory per input simultaneously. New tasks are rejected once this limit is reached.                                         |
@@ -191,9 +191,8 @@ Tuliprox resolves the IMDb id (`tt1234567`) of a VOD or series entry in this ord
 
 1. Title tags such as `imdbid-tt6549510`, `[tt6549510]` or `imdb=tt6549510`. The first id wins; the digits need at
    least 7 characters.
-2. Provider data and media-server provider ids (Plex, Emby, Jellyfin).
+2. Provider data and media-server provider IDs (Jellyfin, Emby).
 3. TMDB external ids (movie and TV) found by the background metadata resolution.
-4. Local library NFO or TMDB metadata.
 
 An entry whose IMDb id comes only from TMDB receives its rating on the playlist update after the background metadata
 resolution found the id. Title tags and provider ids work on the first update.
@@ -202,9 +201,8 @@ resolution found the id. Title tags and provider ids work on the first update.
 
 The result of the rating lookup is the **effective rating**:
 
-* `imdb_then_provider` (default): the IMDb rating when its votes reach `min_votes`, else the item's own rating (the
-  provider rating; for local library items the NFO or TMDB rating), else no rating. This is the same approach as the
-  Jellyfin IMDb rating updater. Xtream and M3U items do not receive a TMDB rating.
+* `imdb_then_provider` (default): the IMDb rating when its votes reach `min_votes`, else the item's provider rating, else no
+  rating. Xtream items do not receive a TMDB rating.
 * `imdb`: only IMDb ratings that pass `min_votes`; every other item stays unrated. Use `Rating IS EMPTY` in a filter
   to find these items.
 * `provider`: the provider rating only. The filter fields still work.
@@ -412,7 +410,7 @@ When a playlist update starts (via Scheduler, API, or Boot), Tuliprox runs this 
 1. **Download & Cache Check:** For each configured `input`, it checks if provider data needs re-downloading (controlled
    by
    `cache_duration`).
-2. **Input Storage (B+Tree):** The raw data (M3U, Xtream categories) is written to a local, extremely fast B+Tree
+2. **Input Storage (B+Tree):** The raw Xtream catalog data is written to a local, extremely fast B+Tree
    database
    (`input_name.db`). This drastically saves RAM.
 3. **Target Processing:** For each defined `target` (output playlist), data is loaded from the input and routed through

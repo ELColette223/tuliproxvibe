@@ -173,7 +173,7 @@ To build the complete project and create a standard docker image based on your h
 directory:
 
 ```bash
-docker build --rm -f docker/Dockerfile -t tuliprox .
+docker build --rm -f docker/Dockerfile --target alpine-final -t tuliprox-fork:local .
 ```
 
 ### Multi-Arch & Specific Targets
@@ -205,16 +205,15 @@ docker build --rm -f docker/Dockerfile -t tuliprox \
 
 ### Running the Custom Image (`docker-compose.yml`)
 
-When running your custom local image via `docker-compose`, ensure you change `image: ghcr.io/euzu/tuliprox:latest` to
-`image: tuliprox`.
-The configuration also includes a lightweight CLI-based healthcheck.
+Use the local fork image tag from the standard build, or change `image:` to match the tag you built. Upstream image
+and release artifacts may have a different input scope. The example includes a CLI-based healthcheck.
 
 ```yaml
 version: '3'
 services:
   tuliprox:
     container_name: tuliprox
-    image: tuliprox
+    image: tuliprox-fork:local
     user: "133:144"
     working_dir: /app
     volumes:
@@ -251,7 +250,7 @@ and compile it:
 apk update
 apk add nano git yarn bash cargo perl-local-lib perl-module-build make
 cd /opt
-git clone https://github.com/euzu/tuliprox.git
+git clone YOUR_FORK_REPOSITORY_URL tuliprox
 
 # Build Backend
 cd /opt/tuliprox/bin

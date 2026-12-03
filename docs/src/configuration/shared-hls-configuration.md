@@ -382,8 +382,9 @@ response runs do not establish long-term player, origin-failure or resource stab
 ## Reproducible startup checks
 
 The testkit has isolated shared-HLS scenarios for `conservative`, `first_ready`, `progressive` and `optimistic`, plus
-missing-head scenarios for every fast mode. Existing scenarios retain their original origin behavior. The new
-`origin.hls_profile` publishes six segments, sends a complete synthetic frame immediately, and delays the second
+missing-head scenarios for every fast mode. The `m3u-hls-*` scenario names refer to playback through M3U output;
+the synthetic catalog uses an Xtream input. The `origin.hls_profile` publishes six segments, sends a complete
+synthetic frame immediately, and delays the second
 frame by `prefix_delay_millis`. `missing_head_segments` returns alternating HTTP 404/410 at the head;
 `abort_segments` injects a body error after the prefix. `unknown_length` omits origin Content-Length.
 These frames test HTTP delivery and cache identity, not MPEG-TS decoding or picture startup.

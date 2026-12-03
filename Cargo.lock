@@ -5229,7 +5229,6 @@ dependencies = [
  "tuliprox-dvr",
  "tuliprox-hls",
  "tuliprox-iptv",
- "tuliprox-library",
  "tuliprox-media-server",
  "tuliprox-messaging",
  "tuliprox-metadata",
@@ -5449,8 +5448,6 @@ dependencies = [
 name = "tuliprox-iptv"
 version = "3.3.216"
 dependencies = [
- "base64 0.23.1",
- "bytes",
  "chrono",
  "futures",
  "http 1.5.0",
@@ -5461,9 +5458,7 @@ dependencies = [
  "serde_json",
  "shared",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tuliprox-core",
  "tuliprox-parser",
  "tuliprox-repository",
@@ -5474,15 +5469,12 @@ dependencies = [
 name = "tuliprox-library"
 version = "3.3.216"
 dependencies = [
- "blake3",
  "bytes",
  "chrono",
  "fancy-regex",
- "filetime",
  "log",
  "paste",
  "path-clean",
- "quick-xml",
  "regex",
  "reqwest",
  "serde",
@@ -5490,11 +5482,9 @@ dependencies = [
  "shared",
  "strsim",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tuliprox-core",
  "url",
- "uuid",
 ]
 
 [[package]]
@@ -5508,7 +5498,6 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
@@ -5655,7 +5644,6 @@ dependencies = [
  "tokio",
  "tuliprox-btree",
  "tuliprox-core",
- "tuliprox-media-server",
  "tuliprox-plugin-api",
  "wasmtime",
  "wasmtime-wasi",

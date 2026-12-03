@@ -1,8 +1,9 @@
 # WebAssembly Plugins
 
-A plugin is a WebAssembly component that runs inside tuliprox. It can change playlists and EPG data, supply
-inputs and outputs, send notifications, run scheduled work, expose settings and a sandboxed admin page, and
-answer calls from the web UI and MCP clients.
+A plugin is a WebAssembly component that runs inside Tuliprox. It can change playlists and EPG data, render
+outputs, send notifications, run scheduled work, expose settings and a sandboxed admin page, and answer calls
+from the Web UI and MCP clients. Plugins cannot provide a `type: plugin` input in this fork. Hooks can still
+work on supported inputs and targets, including [Managed Channels](./managed-channels.md).
 
 When the server starts and `config.yml` has no `plugins:` section, it appends a minimal one (`plugins: {enabled: true}`)
 so the Plugin Manager works. The section is added once as plain text; your comments and values stay as they are, and a
@@ -68,9 +69,8 @@ interfaces it implements. The file defines one world per hook interface (`playli
 `notifier-plugin` and so on, all including `base`), and one composite, `enricher-plugin`. The host does not assume a
 world: it binds each interface by name and finds the exports when it loads the component.
 
-Each supported hook id in `hooks:` maps to exactly one interface. The contract defines 28 hook ids; 27 are currently
-supported. A manifest that declares the reserved `epg.resolve-conflict` hook is rejected until its host integration is
-implemented. [Hook Reference](./hooks.md) lists the hooks with their timing and requirements.
+Each supported hook ID in `hooks:` maps to exactly one interface. The [Hook Reference](./hooks.md) lists the
+runtime hooks with their timing and requirements.
 
 Capabilities are the permissions an admin grants. The manifest names them under `capabilities:`:
 `network`, `storage`, `epg_write`, `image_cache`, `notifications`, `stream_headers` and `process`. Nothing is granted by
@@ -137,10 +137,8 @@ In the Web UI, click the **Pending approval** chip of the plugin to open that re
 Disable and uninstall are `PUT /api/v1/plugins/{id}/disable` and `DELETE /api/v1/plugins/{id}`. Uninstall can also
 delete the plugin's storage with `?purge_kv=true`.
 
-**Removing a plugin never stops the server.** A `source.yml` entry that still names it is reported once at startup
-(``invalid plugin references: input my-feed: no loaded plugin my-plugin provides fetch-input``) and then ignored: that
-input or target is inactive and keeps its last playlist, every other input and target runs. See
-[Input providers](./events-notifications-inputs.md#input-providers).
+Removing a renderer does not turn a `type: plugin` target output into a built-in output. Remove or replace its
+configuration if you uninstall the plugin. See [Output providers](./events-notifications-inputs.md#output-providers).
 
 The full route list is in [Quickstart](./quickstart.md) and [Packaging](./packaging.md).
 

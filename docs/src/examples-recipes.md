@@ -13,20 +13,22 @@ To use Tuliprox, you need to configure at least three core files:
 
 ### Scenario: Minimal Xtream Setup
 
-You have an Xtream provider (`http://fantastic.provider.xyz:8080`) and want to simply "pass through" the streams while utilizing the Web UI.
+You have an Xtream provider (`https://provider.example.invalid:8443`) and want to simply "pass through" the streams while utilizing the Web UI.
 
 **1. `config.yml` (Core Engine):**
 
 ```yaml
 api:
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8901
   web_root: ./web
 storage_dir: ./data
 update_on_boot: true
 ```
 
-*This configuration starts Tuliprox on port 8901. Downloaded playlists are stored inside the `data` folder.*
+*This example binds to loopback. Configure [Web UI authentication](./configuration/config.md#2-web-ui--administration-web_ui)
+and replace the demo credentials before exposing it. Set `PROVIDER_URL`, `PROVIDER_USER` and `PROVIDER_PASS` to
+your authorized Xtream account before starting. Tuliprox starts on port 8901. Downloaded playlists are stored inside the `data` folder.*
 *Setting `update_on_boot: true` is helpful during initial setup to immediately pull provider data.*
 
 **2. `source.yml` (Inputs & Targets):**
@@ -35,9 +37,9 @@ update_on_boot: true
 inputs:
   - type: xtream
     name: my_provider
-    url: http://fantastic.provider.xyz:8080
-    username: tvjunkie
-    password: junkie.secret
+    url: "${env:PROVIDER_URL}"
+    username: "${env:PROVIDER_USER}"
+    password: "${env:PROVIDER_PASS}"
 
 sources:
   - inputs:
@@ -57,7 +59,7 @@ The optional target filter is omitted, so every entry passes the processing stag
 server:
   - name: default
     protocol: http
-    host: 192.168.1.41
+    host: 127.0.0.1
     port: 8901
     timezone: Europe/Berlin
     message: Welcome to tuliprox
@@ -67,6 +69,7 @@ server:
     port: 443
     timezone: Europe/Berlin
     path: iptv
+    message: Welcome to tuliprox
 
 user:
   - target: clean_list
@@ -77,32 +80,33 @@ user:
         server: default
 ```
 
-*We define two server endpoints (internal LAN and external HTTPS). We then bind a user to the `clean_list` target.*
+*We define two server endpoints (loopback for testing and an example external HTTPS profile). We then bind a user to the `clean_list` target.*
 *Using `proxy: redirect` saves bandwidth on your server during initial testing.*
 
 **Resulting Client Endpoints:**
 You can now enter the following credentials into your IPTV player (e.g., TiviMate, IPTV Smarters):
 
-* **Portal URL:** `http://192.168.1.41:8901`
+* **Portal URL:** `http://127.0.0.1:8901`
 * **Username:** `me`
 * **Password:** `mypass`
 
 Start `tuliprox`,  fire up your IPTV-Application, enter credentials and watch.
 
-### Scenario: Minimal M3U Setup
+### Scenario: Add independent M3U output
 
-If your provider uses standard M3U instead of the Xtream Codes API, simply adjust the input type in `source.yml`.
-Tuliprox automatically extracts credentials from the URL if present.
-
-**`source.yml` (M3U Variation):**
+Keep the Xtream input above. To support M3U players as well, add `m3u` to the same target's `output` list:
 
 ```yaml
-inputs:
-  - type: m3u
-    name: my_m3u_provider
-    url: "http://fantastic.provider.xyz:8080/get.php?username=tvjunkie&password=junkie.secret&type=m3u_plus&output=ts"
-    cache_duration: 1d
+        output:
+          - type: xtream
+          - type: m3u
+            filename: clean_list.m3u
 ```
+
+After updating the target, the same example player account can download its playlist from
+`http://127.0.0.1:8901/get.php?username=me&password=mypass&type=m3u_plus`. This is a generated client playlist,
+not an upstream input. A provider that supplies only an M3U playlist is not supported; obtain authorized Xtream API
+access or configure another [supported input](./configuration/source.md#2-inputs-data-sources-inputs).
 
 ---
 
@@ -263,7 +267,7 @@ This architecture ensures your IPTV provider only sees the VPN IP, your clients 
 bots are blocked instantly by CrowdSec before they even reach the Rust backend.
 
 >**⚠️ Important:** make sure you add
->[tuliprox-cover-whitelist.yaml](../../docker/container-templates/crowdsec/crowdsec/config/parsers/s02-enrich/tuliprox-cover-whitelist.yaml)  
+> [tuliprox-cover-whitelist.yaml](./docker/container-templates/crowdsec/crowdsec/config/parsers/s02-enrich/tuliprox-cover-whitelist.yaml)
 > to `crowdsec/config/parsers/s02-enrich/tuliprox-cover-whitelist.yaml` in your Crowdsec instance.  
 > Otherwise, you could quickly end up banning yourself.
 

@@ -120,13 +120,14 @@ seconds (catalog) or 120 seconds (package). Package URLs that resolve to local o
 The official plugins are not stored as packages in the source repository. The workflow
 `.github/workflows/plugins-release.yml` runs `bin/publish-plugins.sh` on every push to `develop` that touches `plugins/`:
 
-1. For each plugin under `plugins/inputs/`, it reads `id` and `version` from `manifest.yml`. If the release
+1. For each plugin still under `plugins/inputs/`, it reads `id` and `version` from `manifest.yml`. If the release
    `plugin-<id>-v<version>` does not exist yet, it builds the package and creates that release with
    `<id>-<version>.tlpx` and `<id>-<version>.release.json` (the catalog entry of this version). An existing release is
    never replaced; a changed plugin needs a new version in its manifest.
-2. It rebuilds `marketplace.json` from the `release.json` of every plugin release and uploads it to the fixed release
-   `plugin-marketplace`. The catalog URL never changes:
-   `https://github.com/euzu/tuliprox/releases/download/plugin-marketplace/marketplace.json`.
+2. It rebuilds `marketplace.json` from the releases belonging to plugins currently in `plugins/inputs/` (producing an
+   empty `plugins: []` catalog when no bundled input plugins remain, so retired plugins drop out of the catalog while
+   their old release tags stay intact) and uploads it to the fixed release `plugin-marketplace`. The catalog URL never
+   changes: `https://github.com/euzu/tuliprox/releases/download/plugin-marketplace/marketplace.json`.
 
 The catalog data comes from the manifest: `name`, `description`, `author`, `category`, `homepage` (default: the plugin
 folder on GitHub), `min_tuliprox_version`, `api_version` (as `plugin_api`) and the enabled `capabilities`. Every published

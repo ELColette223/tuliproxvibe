@@ -12,7 +12,7 @@ mappings:
       value: 'Group ~ "Business"'
 
   mapping:
-    - id: iptv-org
+    - id: xtream-demo
       match_as_ascii: true
       mapper:
         - filter: "!bbc!"
@@ -30,9 +30,9 @@ mappings:
         - filter: "!business!"
           script: |
             @Group = "News"
-        - filter: 'Input ~ "iptv-org"'
+        - filter: 'Input ~ "xtream-demo"'
           script: |
-            @Caption = concat(@Caption, " (iptv-org)")
+            @Caption = concat(@Caption, " (xtream-demo)")
 
     # stage: after_epg runs once EPG channel IDs and logos are enriched.
     # Uncomment to mirror the EPG channel id onto the channel name (sample only).

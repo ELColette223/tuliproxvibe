@@ -114,12 +114,10 @@ requests. The network capability is described in [Security Model](./security.md)
 
 - Hook calls have a deadline set by `plugins.max_exec` (default `5s`), clamped by the manifest's `resources.max_exec_ms`.
 - Scheduled task runs have a deadline set by `plugins.max_task_exec` (default `10m`), clamped by the task's `max_exec_ms`.
-- Media provider `resolve-stream` and `resolve-image` calls have their own deadline: 5 s by default, set by the manifest's
-  `resources.resolve_ms` and clamped to 1 ms ... 30 s.
 - The engine checks its epoch every 10 ms. The wall-clock limit has one second of slack beyond the CPU deadline
   (`backend/plugins/src/runtime.rs`).
 - `stream.inject-headers` runs under a 50 ms clamp for the whole step, see [Hook Reference](./hooks.md).
-- Input and output provider calls run under ten times the hook deadline, never above `plugins.max_task_exec`.
+- Output provider calls run under ten times the hook deadline, never above `plugins.max_task_exec`.
 
 ## Memory and instances
 
@@ -132,9 +130,9 @@ requests. The network capability is described in [Security Model](./security.md)
 
 The `plugins.directories` list specifies the search directories holding plugins. Relative entries are resolved
 against the config directory. When the list is empty, tuliprox searches `plugins.directory` (default `plugins`,
-resolved to `<config>/plugins`) alone, preceded by `/app/plugins` when that directory exists (the bundled plugins
-of the container image). In Docker the default is therefore `[/app/plugins, /app/config/plugins]`, and installs land
-on the config volume.
+resolved to `<config>/plugins`) alone, preceded by `/app/plugins` when that directory exists (the container image's
+plugin directory, empty because this fork bundles no plugins). In Docker the default is therefore
+`[/app/plugins, /app/config/plugins]`, and installs land on the config volume.
 
 `plugins.directory` serves as the target directory for custom plugin installations and uploads when `directories` is
 not configured. Bundled plugins (such as `/app/plugins`) are listed separately and are not affected. In the Web UI, it

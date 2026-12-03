@@ -39,7 +39,7 @@ In the Web UI:
 Grouping runs at the end of the target processing, after filters, renames and mappings. The target
 `filter.persist` filter restricts the published playlist but does not restrict the members of a failover group.
 
-1. Only live channels take part (`XtreamCluster::Live`, no local library items).
+1. Only live channels take part (`XtreamCluster::Live`).
 2. Each channel gets a **match key** from the field chosen by `match_by` (`caption`, `name`, `title` or
    `epg_channel_id`), normalized with `match_as_ascii` and `match_normalize`.
 3. Channels with the same key form a group; a key with a single channel leaves that channel as it is.
@@ -215,13 +215,10 @@ Live HLS group streams fail over at start and while playing:
   or slow-delivery detection). Tuliprox rewrites the new member's playlist so the media sequence continues. In master/child
   setups, stale child playlist URLs of the previous member that a player continues polling after a member switch are
   served from the newly selected member (matching variant bandwidth or falling back to the first variant), preventing
-  404 rejections. For a Stalker member, Tuliprox resolves a fresh link first. Alternate audio renditions
+  404 rejections. Alternate audio renditions
   (`#EXT-X-MEDIA`) of the previous member are not matched yet; such a URL receives the new member's variant playlist.
 - **Top-level master playlists.** A live member that answers with a single-variant master playlist is followed to its
   media playlist by the shared cache as well, like at start.
-- **Stalker links.** When a portal rejects a cached Stalker link during the probe, Tuliprox requests a fresh link
-  once and probes again before it counts a member failure. A Stalker member on the shared cache reuses the link of
-  its session for playlist refreshes and resolves a link for the session's account only when none is stored.
 - **QoS.** Start probes, start failures and playback of an HLS member are written to the stream history of that
   member, so its `qos_24h`, `qos_7d` and confidence values are filled like for MPEG-TS members.
 - **Member requests.** A fresh live request using a member's individual channel ID (flat or nested M3U URL, or live HLS)

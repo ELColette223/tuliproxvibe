@@ -1,21 +1,22 @@
 # Core Features
 
-## Input side
+## Supported inputs
 
-Tuliprox can ingest:
+- **Xtream** (`xtream`): IPTV Live, VOD and Series, with provider aliases and EPG.
+- **Xtream Batch** (`xtream_batch`): multiple Xtream accounts from CSV or inline aliases.
+- **Jellyfin** (`jellyfin`) and **Emby** (`emby`): selected movie and TV libraries, direct play and artwork.
 
-- M3U / M3U8 playlists
-- Xtream inputs
-- local library content
+Other input types are rejected, not converted. See [Inputs and migration](./configuration/source.md#migrating-from-a-removed-input-type).
 
 ## Output side
 
 Tuliprox can publish:
 
-- M3U
-- Xtream-style outputs
-- HDHomeRun
-- STRM Files
+- M3U playlists and playback (independent of the removed M3U input)
+- Xtream Codes API
+- HDHomeRun tuner and discovery
+- STRM files
+- [Plugin output renderers](./plugins/events-notifications-inputs.md#output-providers)
 
 That makes it usable both for IPTV players and for media-server-oriented workflows.
 
@@ -31,7 +32,7 @@ That makes it usable both for IPTV players and for media-server-oriented workflo
 ## Runtime streaming
 
 - reverse-proxy streams instead of redirecting them
-- proxy M3U catchup and archive playback for template-based and native Flussonic HLS or MPEG-TS URLs
+- proxy HLS and MPEG-TS playback and serve provider catchup to compatible M3U and Xtream clients
 - keep provider account affinity where clients need it
 - share live streams across users
 - enforce user connection limits
@@ -48,8 +49,7 @@ That makes it usable both for IPTV players and for media-server-oriented workflo
 
 - resolve VOD and series metadata
 - probe stream capabilities
-- scan local media
-- combine local library content with IPTV-oriented outputs
+- combine Jellyfin and Emby libraries with Xtream catalogs in the same outputs
 
 ## Operational features
 

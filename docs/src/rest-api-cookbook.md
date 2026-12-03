@@ -287,7 +287,7 @@ Typical use:
 - verify `playlist.write` permission
 - integrate Tuliprox into external automation
 
-## Example 10: Preview a Stalker live input in the Web UI playlist API
+## Example 10: Preview an Xtream live input in the Web UI playlist API
 
 ```bash
 #!/bin/bash
@@ -299,26 +299,15 @@ curl -s -X POST "$BASE_URL/api/v1/playlist/live" \
     -H "Authorization: Bearer $TOKEN" \
     -H "Accept: application/json" \
     -H "Content-Type: application/json" \
-    --data-raw '{"Input":"stalker"}' | jq .
+    --data-raw '{"Input":"my-xtream"}' | jq .
 ```
 
 Typical use:
 
-- verify that a configured Stalker input handshakes and returns playlist preview rows
-- confirm that the Web UI playlist explorer can inspect Stalker live content
-- distinguish preview/catalog problems from later playback-resolution problems
+- verify that a configured Xtream input has published live catalog rows
+- distinguish playlist preview problems from playback problems
 
-Notes:
-
-- Replace `"stalker"` with the configured input name.
-- The preview endpoint returns catalog items. Actual playback resolves the Stalker `create_link` URL when the request reaches
-  the stream endpoint.
-- If a Stalker item has not been materialized yet, Tuliprox does not expose the raw portal `cmd` as the playlist URL. Runtime
-  playback resolves a real media URL later through the reverse-proxy path.
-- Expired temp links are refreshed automatically, including one re-handshake when the portal rejects the session. Only
-  portal-specific extra header/cookie requirements remain a possible follow-up.
-- Runtime refresh only produces `http`/`https` playback URLs; Stalker `rtmp://` / `rtsp://` commands are rejected explicitly rather
-  than proxied half-supported.
+Replace `my-xtream` with the configured input name. Update the input before previewing its stored catalog.
 
 ## Example 11: Dry-run a filter expression against a target
 
@@ -443,7 +432,7 @@ An input can be taken out of service while its provider is down. While an input 
 - every **new** stream request for it (live, VOD, series, catch-up, HLS entry, redirect mode) gets the
   `maintenance.ts` custom video instead of a provider connection,
 - playlist and EPG updates keep serving the last persisted playlist and EPG without contacting the provider,
-- probes, metadata resolution and Stalker refreshes for the input are paused,
+- probes, metadata resolution and provider refreshes for the input are paused,
 - DVR recordings that would start fail with `Input is in maintenance mode`; use **Retry** afterwards.
 
 Running streams, seeks within them, and running recordings continue. The state is stored in
@@ -1197,7 +1186,7 @@ form's scheduled interval, never as a hard block.
 
 | Method | Path                                                      | Purpose                                                                                             |
 |--------|-----------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
-| `POST` | `/api/v1/playlist/live`                                   | Query live playlist content for the Web UI, including Stalker inputs                                |
+| `POST` | `/api/v1/playlist/live`                                   | Query live playlist content for the Web UI                                |
 | `POST` | `/api/v1/playlist/vod`                                    | Query VOD playlist content                                                                          |
 | `POST` | `/api/v1/playlist/series`                                 | Query series playlist content                                                                       |
 | `POST` | `/api/v1/playlist/resolve_url`                            | Resolve provider-backed stream URLs                                                                 |
@@ -1216,7 +1205,7 @@ form's scheduled interval, never as a hard block.
 
 ### Media-server inputs
 
-The routes address one core media-server input (`plex`, `emby`, `jellyfin`, `silo`) by name. An unknown name answers
+The routes address one core media-server input (`jellyfin`, `emby`) by name. An unknown name answers
 `404`, an input of another type `400`. The status route contacts the configured server once (15 s bound), while the
 libraries route makes two sequential calls, each with a 15-second bound (total up to ~30 s). A hanging server
 answers `504`. The routes never return tokens, passwords or URLs.
@@ -1413,14 +1402,6 @@ recurring recording rule they own.
 | `GET`    | `/api/v1/me/streams/joinable`                | Active shared streams joinable without extra provider connection |
 | `GET`    | `/api/v1/me/channels`                        | Search visible live channels with content filtering              |
 | `GET`    | `/api/v1/me/epg`                             | Programme guide for a visible channel with caller timeshift      |
-
-### Library
-
-| Method | Path                               | Purpose                    |
-|--------|------------------------------------|----------------------------|
-| `GET`  | `/api/v1/library/status`           | Local library status       |
-| `POST` | `/api/v1/library/scan`             | Trigger a library scan     |
-| `GET`  | `/api/v1/library/thumbnail/{uuid}` | Read a generated thumbnail |
 
 ### RBAC management
 

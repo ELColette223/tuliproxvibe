@@ -39,7 +39,6 @@ proxy:
 ipcheck:
 hdhomerun:
 mcp:
-library:
 reverse_proxy:
 metadata_update:
 failover_groups:
@@ -102,12 +101,11 @@ instead of your mount point.
 | `proxy`           | SOCKS5/HTTP proxy settings for outgoing requests.                                 | [See section](#7-outgoing-proxy-proxy)               |
 | `ipcheck`         | IP detection to verify in the Web UI which public IP Tuliprox is currently using. | [See section](#8-ip-check-ipcheck)                   |
 | `hdhomerun`       | Virtual DVB-C/T network tuner emulation.                                          | [See section](#9-hdhomerun-emulation-hdhomerun)      |
-| `library`         | Local Media Library integration.                                                  | [See Local Library](./local-library.md)              |
 | `reverse_proxy`   | Streaming buffers, rate limits, caching.                                          | [See Reverse Proxy](./reverse-proxy.md)              |
 | `metadata_update` | TMDB matching, FFprobe processing, Job Queues.                                    | [See Metadata Update](./metadata-update.md)          |
 | `failover_groups` | Matching, source selection and failover of failover groups.                       | [See Failover Groups](./failover-groups-settings.md) |
 
-*(Note: The advanced topics **Local Library**, **Reverse Proxy** and **Metadata Update** are extremely extensive and
+*(Note: The advanced topics **Reverse Proxy** and **Metadata Update** are extremely extensive and
 have their own
 dedicated subchapters. Here we cover the global base settings.)*
 
@@ -710,10 +708,6 @@ schedules:
     type: PlaylistUpdate
     targets: [ "m3u_target", "xtream_target" ]
 
-  # Every evening at 20:00:00 (Full Library Scan)
-  - schedule: "0 0 20 * * * *"
-    type: LibraryScan
-
   # Every Monday at 04:00:00 (Geo-IP Database Refresh)
   - schedule: "0 0 4 * * 1 *"
     type: GeoIpUpdate
@@ -737,8 +731,6 @@ schedules:
 
 * **`PlaylistUpdate`**: Triggers the processing pipeline for your target playlists.
   It downloads provider data, applies filters/maps, and updates the local databases.
-* **`LibraryScan`**: Initiates a scan of the local media library.
-  *Note: This requires the `library` configuration to be enabled.*
 * **`GeoIpUpdate`**: Downloads the latest MaxMind/Geo-IP database and rebuilds
   the internal binary file. *Note: Requires `reverse_proxy.geoip.enabled: true`.*
 * **`ImdbRatingsUpdate`**: Downloads the current IMDb ratings dataset and rebuilds the local rating index.
@@ -806,22 +798,12 @@ negative pattern does, so `["*", "!system.info"]` reads the way it looks.
 | `provider.priority.fallback`      | warn             | An input started being served from a different provider priority group.                                                                          |
 | `config.changed`                  | info             | A configuration file was changed and reloaded.                                                                                                   |
 | `config.reload_failed`            | error            | A configuration file changed but could not be reloaded.                                                                                          |
-| `library.scan.completed`          | info             | A local library scan finished.                                                                                                                   |
-| `library.scan.failed`             | error            | A local library scan could not complete.                                                                                                         |
 | `metadata.update.started`         | info             | A metadata update started for an input.                                                                                                          |
 | `metadata.update.completed`       | info             | A metadata update finished for an input.                                                                                                         |
 | `metadata.update.failed`          | error            | A metadata update cycle ended with tasks it could not finish.                                                                                    |
 | `user.connection.changed`         | info             | A user connected or disconnected. High frequency - subscribe deliberately.                                                                       |
 | `provider.connections.changed`    | info             | A provider's active connection count changed. High frequency - subscribe deliberately.                                                           |
 | `user.connection.denied`          | warn             | A user was refused a connection because their limits were full.                                                                                  |
-| `recording.queue.changed`         | info             | The recording queue changed.                                                                                                                     |
-| `recording.rules.changed`         | info             | The recording rule set changed.                                                                                                                  |
-| `maintenance.changed`             | warn             | An input was put into or taken out of maintenance mode.                                                                                          |
-| `scheduled_task.failed`           | error            | A scheduled task could not complete.                                                                                                             |
-| `plugin.update.available`         | info             | A plugin update is staged and waits for an admin.                                                                                                |
-| `plugin.update.applied`           | info             | A plugin was updated to a newer release.                                                                                                         |
-| `plugin.update.failed`            | warn             | A plugin update was rejected or rolled back; the previous version still runs.                                                                    |
-| `notification.dead_lettered`      | error            | A notification was permanently undeliverable and has been dropped.                                                                               |
 | `user.created`                    | info             | An API-proxy user account was created.                                                                                                           |
 | `user.updated`                    | info             | An API-proxy user account was changed.                                                                                                           |
 | `user.deleted`                    | warn             | An API-proxy user account was deleted.                                                                                                           |
@@ -830,6 +812,14 @@ negative pattern does, so `["*", "!system.info"]` reads the way it looks.
 | `auth.sign_in.throttled`          | warn             | A sign-in was refused without checking credentials because the caller is backing off after repeated failures.                                    |
 | `auth.permission.denied`          | warn             | An authenticated principal asked for something its permissions do not cover.                                                                     |
 | `stream.probe.failed`             | warn             | A stream probe returned no metadata; the stream may be dead. Deduplicated per input, so a provider outage notifies once rather than per channel. |
+| `recording.queue.changed`         | info             | The recording queue changed.                                                                                                                     |
+| `recording.rules.changed`         | info             | The recording rule set changed.                                                                                                                  |
+| `maintenance.changed`             | warn             | An input was put into or taken out of maintenance mode.                                                                                          |
+| `scheduled_task.failed`           | error            | A scheduled task could not complete.                                                                                                             |
+| `plugin.update.available`         | info             | A plugin update is staged and waits for an admin.                                                                                                |
+| `plugin.update.applied`           | info             | A plugin was updated to a newer release.                                                                                                         |
+| `plugin.update.failed`            | warn             | A plugin update was rejected or rolled back; the previous version still runs.                                                                    |
+| `notification.dead_lettered`      | error            | A notification was permanently undeliverable and has been dropped.                                                                               |
 
 <!-- END GENERATED EVENT TABLE -->
 
@@ -1271,7 +1261,7 @@ video:
 ```
 
 * `web_search`: A template URL used in the Web UI to quickly search for a movie title (replaces `{}` with the title).
-* `extensions`: Defines which file endings Tuliprox categorizes as VOD/Video content when transforming M3U to Xtream.
+* `extensions`: Legacy video-extension list. It does not enable M3U input detection.
 * `recording`: Configuration for the DVR.
   * `directory`: Where recordings are saved.
   * `headers` (optional): Custom HTTP headers used for the download request. This is useful for bypassing basic

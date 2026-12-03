@@ -1,0 +1,9 @@
+# Tuliprox documentation index
+
+- [Book contents](src/SUMMARY.md): full navigation for operation, configuration, and development.
+- [Source and target configuration](src/configuration/source.md): Xtream and Xtream Batch accounts, Jellyfin/Emby catalogs,
+  provider failover, and output formats.
+- [Main configuration](src/configuration/config.md): API, proxy, logging, schedules, messaging, and web UI.
+- [REST API cookbook](src/rest-api-cookbook.md): authentication, admin, playlist management, and streaming requests.
+- [DVR and recording library](src/operator/dvr.md): recording rules, storage, and playback.
+- [Plugin platform](src/plugins/quickstart.md): configuration, extension hooks, and output setup.

@@ -3,7 +3,11 @@
 Welcome to the **Tuliprox Operator Manual**.
 
 **Tuliprox** is a highly optimized, resource-efficient IPTV proxy and playlist processor written in Rust 🦀. It acts as an intelligent middleware
-layer between your upstream IPTV providers (or local hard drives) and your local media clients (Plex, Jellyfin, Emby, Kodi, TiviMate, etc.).
+layer between upstream Xtream providers or Jellyfin and Emby libraries and downstream clients such as Plex, Kodi and TiviMate.
+
+This fork accepts only [Xtream, Xtream Batch, Jellyfin and Emby inputs](./configuration/source.md#2-inputs-data-sources-inputs).
+Removed inputs are rejected, not converted. M3U is still an independent output, alongside Xtream, STRM, HDHomeRun and
+plugin outputs; generic HLS playback and the Web UI, authentication and DVR are retained.
 
 ## System Architecture
 
@@ -81,6 +85,8 @@ sequenceDiagram
 
 This Operator Manual will guide you through every single configuration variable to help you extract the maximum potential from this engine.
 
+* [Core Features & Fork Scope](./features.md)
+* [Quick Start](./getting-started.md)
 * [Build & Deploy](./build-and-deploy.md)
 * **[Installation](./installation.md)**
 * [REST API Cookbook](./rest-api-cookbook.md)
@@ -88,11 +94,12 @@ This Operator Manual will guide you through every single configuration variable 
   * [Main Config](./configuration/config.md)
     * [Streaming & Proxy Behavior](./configuration/reverse-proxy.md)
     * [Metadata Update & Probe](./configuration/metadata-update.md)
-    * [Local Library](./configuration/local-library.md)
-  * [Sources & Targets](./configuration/source.md)
+  * [Supported Inputs, Migration & Outputs](./configuration/source.md)
   * [API Proxy](./configuration/api-proxy.md)
   * [Templates](./configuration/template.md)
   * [Mapping](./configuration/mapping-dsl.md)
 * **[Examples & Recipes](./examples-recipes.md)**
+* [WebAssembly Plugins: output, EPG, playlist, UI and notifications](./plugins/overview.md)
+* [DVR Operator Reference](./operator/dvr.md)
 * [Operations & Debugging](./operations-debugging.md)
 * [Troubleshooting & Resilience](./troubleshooting.md)

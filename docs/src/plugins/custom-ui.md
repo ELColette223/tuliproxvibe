@@ -59,7 +59,7 @@ and the same names are used in the manifest:
 | `menu` | A page in the main menu |
 | `config-section` | The plugin's settings form |
 | `config-tab` | A tab on the config page. Each contribution is its own tab, next to the `ui.config_tab` tab if the plugin also has one |
-| `source-editor-tile` | A frame on the source editor canvas, shared by every contributing plugin. Not an input or output: a provider's sidebar tile is `ui.input_tile` / `ui.output_tile` ([Source editor tiles](./settings.md#source-editor-tiles)) |
+| `source-editor-tile` | A frame on the source editor canvas, shared by every contributing plugin. Not an input or output: a renderer's sidebar tile is `ui.output_tile` ([Source editor tiles](./settings.md#source-editor-tiles)) |
 | `dashboard-card` | A card on the dashboard |
 | `playlist-explorer-action` | An action on the selected channels of the playlist explorer |
 | `channel-detail-panel` | A panel in the series view of the playlist explorer; for live and VOD channels, an entry in the channel's menu that opens the panel in a dialog |
@@ -179,7 +179,7 @@ This example is from `plugins/examples/sports-enricher/manifest.yml`.
   schema the result is checked against) and `input_scoped` (the method works per configured input and gets it as
   `{"args": …, "input": …}`). See
   [Events, Notifications and Providers](./events-notifications-inputs.md#mcp-tools) for annotations, output schemas,
-  input-scoped payloads and the pagination convention.
+  output schemas and the pagination convention.
 - The description is shown in the install review, with control characters removed and at most 512 characters kept.
 - The request body is at most 64 KiB and the result at most 256 KiB. A result that contains a resolved secret is
   redacted.

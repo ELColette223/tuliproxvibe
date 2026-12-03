@@ -1,8 +1,8 @@
 # **tuliprox** — Self-Hosted IPTV Proxy, Media Gateway & Playlist Processor with Web UI
 
 ![tuliprox logo](https://github.com/user-attachments/assets/8ef9ea79-62ff-4298-978f-22326c5c3d02)
-`tuliprox` is a high-performance, self-hosted media gateway for bringing IPTV providers, media servers, playlists, EPG data,  
-and local media libraries together behind one clean and controllable interface.
+`tuliprox` is a high-performance, self-hosted media gateway for bringing authorized Xtream providers, Jellyfin and Emby
+libraries, and EPG data together behind one controllable interface.
 
 Instead of configuring every player against every upstream source, Tuliprox sits in the middle: it imports your authorized  
 media sources, normalizes and enriches their metadata, filters and reorganizes the catalog, manages provider connections,  
@@ -28,8 +28,7 @@ Tuliprox is built for more than playlist conversion. It is designed to become th
 
 - **Configure everything in the browser** — a guided setup wizard and a full Web UI cover every feature, from sources and
   users to failover groups, plugins, recordings and monitoring. No YAML required.
-- **Unify fragmented sources** — combine Xtream, M3U/M3U8, Stalker/Ministra, Plex, Emby, Jellyfin, Silo, local media,
-  staged catalogs, plugin inputs such as YouTube, and EPG data in one place.
+- **Combine supported inputs** — import Xtream accounts (individually or in batches) and selected Jellyfin or Emby libraries.
 - **Publish once, consume everywhere** — expose the same processed catalog as M3U, Xtream Codes API, HDHomeRun, or STRM without  
   maintaining separate setups.
 - **Protect provider connections** — share streams, enforce connection limits, prioritize users, recover from upstream problems,  
@@ -39,7 +38,7 @@ Tuliprox is built for more than playlist conversion. It is designed to become th
 - **Shape the catalog your way** — filter, rename, map, sort, merge, deduplicate, curate, and enrich content before it reaches users.
 - **Operate multiple users safely** — assign targets, plans, output clusters, network restrictions, priorities, limits, and  
   server profiles per user.
-- **Extend it safely** — sandboxed WebAssembly plugins add inputs, media servers, outputs, filters, EPG matchers,
+- **Extend it safely** — sandboxed WebAssembly plugins add outputs, filters, EPG matchers,
   notification channels, Web UI panels and AI tools, installable from a built-in marketplace.
 - **Let AI assistants help** — an optional MCP server gives Claude, Cursor and other assistants read access to status,
   streams, playlists and EPG diagnostics, under your permissions.
@@ -55,13 +54,13 @@ Tuliprox is built for more than playlist conversion. It is designed to become th
 | Area           | What Tuliprox gives you                                                                                      |
 |:---------------|:-------------------------------------------------------------------------------------------------------------|
 | **Web UI**     | Setup wizard, editors for every setting, dashboard, playlist explorer, live logs, stream and QoS views       |
-| **Inputs**     | Xtream, M3U/M3U8, Stalker/Ministra, Plex, Emby, Jellyfin, Silo, local libraries, staged sources, plugins     |
+| **Inputs**     | Xtream, Xtream Batch, Jellyfin and Emby                                                                      |
 | **Outputs**    | M3U/M3U8, Xtream Codes API, HDHomeRun, STRM                                                                  |
 | **Processing** | Filtering, mapping DSL, sorting, templates, EPG matching, metadata enrichment, curation                      |
 | **Streaming**  | Reverse proxy, redirects, shared MPEG-TS/HLS, HLS cache/prefetch, catchup proxying, live failover groups     |
 | **Users**      | Multi-user gateway, plans, connection limits, priorities, output clusters, category access, network policies |
 | **Player API** | User `/api/v1/me` routes, dedicated switches, source switching, split, progress, events, DVR, rules          |
-| **Plugins**    | Sandboxed WebAssembly plugins, marketplace, SDK, custom inputs, media servers, outputs, UI panels, MCP tools |
+| **Plugins**    | Sandboxed WebAssembly plugins, marketplace, SDK, custom outputs, pipeline hooks, UI panels, MCP tools |
 | **AI**         | Optional MCP server for AI assistants, read-only by default, with the REST API's permissions                 |
 | **Operations** | REST API, scheduler, health/readiness probes, notifications, QoS, stream history, DVR, watchdog              |
 | **Storage**    | Embedded B+Tree engine, WAL protection, mmap scans, compression, compaction — no external DB required        |
@@ -77,10 +76,9 @@ monitored in the browser; the YAML files are written for you.
 #### Setup and configuration
 
 - **Setup wizard** on the first start: main settings, sources, users, plugins and MCP in a few guided steps
-- **Source Editor** — a visual block editor for M3U, Xtream, Stalker, Plex, Emby, Jellyfin, Silo, local-library,
-  staged and plugin inputs and their targets, with drag & drop, block selection, batch editing and bouquet
-  whitelist/blacklist editing
-- One **media server** block: pick Plex, Emby, Jellyfin or Silo and only the fields for that server appear
+- **Source Editor** — a visual block editor for Xtream, Xtream Batch, Jellyfin and Emby inputs and their targets,
+  with drag & drop, block selection, batch editing and bouquet whitelist/blacklist editing
+- One **media server** block for Jellyfin and Emby, with library selection and authentication
 - **Failover Groups editor** to review automatic groups, correct them and build your own
 - Editors for every configuration area: main settings, reverse proxy and streaming, connection admission, schedules,
   messaging and notification templates, recordings, metadata and probing, HDHomeRun devices, logging, the Web UI
@@ -97,7 +95,7 @@ monitored in the browser; the YAML files are written for you.
 - **Maintenance card** that turns red while inputs are in maintenance, with a dialog to put inputs into or take them
   out of maintenance with a remark
 - **Input-focused Update view** with per-input actions, affected-target selection, status, last update time and
-  capability-aware Update/Refresh/Force Update/Rescan actions
+  capability-aware Update/Refresh/Force Update actions
 - **Update Details** explain where data came from, which quality guards were applied, processing order, target
   results and technical versus quality failures; the status survives a browser reload
 - **Playlist Explorer** with tree/gallery views, EPG timeline, text/regex and field-scoped search
@@ -141,26 +139,20 @@ Tuliprox is written in Rust and designed to keep the runtime footprint small eve
 **Benefit:** Tuliprox can stay in the background as infrastructure instead of becoming another heavyweight service stack  
 you constantly have to maintain.
 
-### 3. Bring All Your Media Sources Together
+### 3. Supported Inputs and Migration
 
-Use different upstream technologies without forcing every downstream player to understand them.
+- **Xtream (`xtream`)** — Live, VOD, Series, catchup, EPG, provider aliases and account management.
+- **Xtream Batch (`xtream_batch`)** — multiple Xtream accounts in a local CSV or inline aliases.
+- **Jellyfin (`jellyfin`) and Emby (`emby`)** — import selected movie and TV libraries, then proxy direct playback
+  and artwork without exposing upstream credentials.
 
-- **Xtream Codes** — Live, VOD, Series, Catchup, EPG metadata, provider aliases, and CSV batch accounts
-- **M3U/M3U8** — remote or local playlists with headers, credentials, EPG sources, and CSV batch inputs
-- **Stalker & Ministra** — full portal catalogs with MAC, credential or combined authentication, configurable MAG profiles,  
-  `create_link` playback resolution, resumable refreshes, and per-alias configuration
-- **Plex, Emby, Jellyfin & Silo** — import selected movie and TV libraries, each as its own category, and resolve protected playback  
-  and artwork through Tuliprox
-- **Plugin inputs** — YouTube channels, playlists and live streams through the official `youtube-input` plugin, and any
-  other media server or source through your own WebAssembly plugin
-- **Local Media Library** — scan movies and series from disk and enrich them with NFO or TMDB metadata
-- **Staged Sources** — overlay a prepared Live, VOD, or Series catalog while keeping the original provider responsible for  
-  actual stream delivery
+Removed input types are **rejected, not converted**: M3U/M3U8 playlist inputs and M3U Batch, Stalker/Ministra and
+Stalker Batch, local library, staged catalogs, Plex, Silo, and plugin-provided inputs (including YouTube). To migrate,
+replace those definitions with supported connections or remove their routing references; renaming an input type is
+not enough. See [Inputs and targets](docs/src/configuration/source.md#migrating-from-a-removed-input-type).
 
-Tuliprox can also stream large provider catalogs incrementally instead of requiring the complete catalog to be buffered in  
-memory before processing starts.
-
-**Benefit:** change providers, combine sources, or migrate clients without rebuilding your whole media setup around one vendor-specific API.
+**M3U output is independent and remains supported**, as do Xtream, STRM, HDHomeRun, and plugin outputs. HLS (`.m3u8`)
+remains a supported playback protocol. Web UI, administration, authentication, and DVR are unchanged by the input scope.
 
 ### 4. WebAssembly Plugins — Extend Tuliprox Without Forking It
 
@@ -168,15 +160,11 @@ Plugins add features to Tuliprox without touching its code. They run sandboxed i
 Tuliprox binary — no Python, Node.js or other runtime to install.
 
 - **Marketplace** in the Web UI: browse by category, review the requested capabilities, install, update and configure
-- **Input plugins** bring new sources, for example the official `youtube-input` plugin for YouTube channels, playlists
-  and live streams
-- **Media server plugins** connect any further media server: the plugin delivers the library, Tuliprox handles
-  storage, series, outputs, playback with seeking and artwork exactly like for Plex, Emby, Jellyfin and Silo
 - **Output plugins** render additional playlist formats
 - **Pipeline hooks** for filtering, renaming, mapping, sorting, deduplication, channel numbering, metadata, EPG
   loading, matching and enrichment, stream headers and managed channels
 - **Notification channels** such as Matrix, Discord, ntfy or Gotify as plugins (source examples in `plugins/examples/`)
-- **Custom UI**: settings forms, source-editor tiles, dashboard cards, explorer actions and pages inside the Web UI
+- **Custom UI**: settings forms, output tiles, dashboard cards, explorer actions and pages inside the Web UI
 - **MCP tools**: plugins can offer their own tools to AI assistants
 - **Scheduled tasks**, HTTP routes, a key-value store, an image cache and controlled network access
 - **Safe by design**: capabilities need explicit approval; every call has memory, CPU and time limits; a plugin that
@@ -196,7 +184,7 @@ down.
 - Structured results and tool annotations, so assistants know which calls only read
 - Configurable in the Web UI and in the setup wizard
 
-### 6. One Catalog, Four Output Formats
+### 6. One Catalog, Four Built-in Output Formats
 
 | Format               | Best for                                                                               |
 |----------------------|----------------------------------------------------------------------------------------|
@@ -205,7 +193,7 @@ down.
 | **HDHomeRun**        | Plex, Jellyfin, Emby, and compatible tuner-based integrations with SSDP discovery      |
 | **STRM**             | Kodi, Jellyfin, and Emby libraries with multi-version support and quality tags         |
 
-Generate several output types from the same processed source at the same time.
+Generate several output types from the same processed source at the same time. Plugins can render additional formats.
 
 **Benefit:** the player no longer dictates how your upstream sources must be organized.
 
@@ -285,18 +273,18 @@ Upstream providers are not always reliable. Tuliprox is designed to preserve usa
   correct automatic groups and create your own
 - Choose whether a provider resumes from the last working URL or restarts from the first URL on future requests
 - `provider://` references resolve to the currently active provider URL
-- `playback_provider` binds a provider profile to inputs with plain `http(s)://` playlist URLs, so mapped `provider://` playback URLs fail over too
+- `playback_provider` binds a provider profile to inputs with plain `http(s)://` Xtream catalog endpoints, so mapped
+  `provider://` playback URLs fail over too
 - Asynchronous DNS resolution and caching
 - Persisted resolved IPs without overwriting source configuration
 - HTTP, HTTPS, and SOCKS5 outbound proxy support for VPN gateways, corporate proxies, or Gluetun
 - Effective public IPv4/IPv6 display in the Web UI to verify routing
 - Provider aliases and CSV batch configuration for larger account pools
-- **Per-cluster update quality guards** for Xtream, Stalker, and M3U inputs can reject suspicious Live/VOD/Series refreshes  
-  and retain the last accepted data
+- **Per-cluster update quality guards** for Xtream inputs can reject suspicious Live/VOD/Series refreshes and
+  retain the last accepted data
 - Quality rejections are reported separately from technical failures
 - Independent inputs can update in parallel while optional sequential groups protect providers that must not be refreshed concurrently
 - Automatic Xtream account-expiration refresh with throttling designed to reduce unnecessary provider requests
-- Stalker capability knowledge is reused during a running client session to avoid repeatedly probing known-failing endpoint variants
 - **Maintenance mode** takes an input out of service from the dashboard or the REST API: new streams get a
   dedicated maintenance video, the last playlist and EPG keep being served, and no subsystem contacts the provider until
   maintenance ends; running streams and recordings continue
@@ -478,11 +466,9 @@ Tuliprox includes its own storage engine for playlist and runtime data.
 ### 17. Scheduling and Automation
 
 - Cron-based scheduling with optional target selection
-- Scheduled local-library scans
 - Optional playlist update on startup
 - Configuration file watching and hot reload
 - Playlist/provider caching with configurable duration
-- Staged-input processing
 - Panel API integration for provider account provisioning/renewal workflows
 - Dependency-aware parallel input processing
 - Management REST API for configuration, processing, transfers, recordings, status, stream history, QoS, and system information
@@ -507,21 +493,7 @@ or CLI when manual control is needed.
 - Custom server messages
 - Multiple advertised server profiles with different protocols, hosts, ports, and paths
 
-### 19. Local Media Library
-
-- Recursive directory scanning
-- Automatic Movie/Series classification
-- NFO, TMDB, and filename-based metadata resolution
-- Incremental scans for new or changed files
-- Scheduled rescans
-- Stable virtual IDs
-- Episode artwork/background integration
-- Publish local content through the same Xtream, M3U, and STRM outputs as provider content
-- Rebuild selected targets automatically after successful library rescans
-
-**Benefit:** local files and provider content can live in one catalog instead of separate client libraries and workflows.
-
-### 20. Dedicated Player API & Client Integration
+### 19. Dedicated Player API & Client Integration
 
 Bring advanced gateway capabilities directly to external IPTV players (Android TV, mobile, desktop) using personal
 tokens with Xtream login credentials:
@@ -557,7 +529,7 @@ tokens with Xtream login credentials:
 **Benefit:** external IPTV players can offer premium gateway features — such as manual source selection and personal DVR — without
 requiring full administrative privileges or exposing provider details.
 
-### 21. Operations and Deployment
+### 20. Operations and Deployment
 
 - Alpine and Scratch Docker images
 - Docker Compose templates for Traefik, CrowdSec, Gluetun/SOCKS5, iptv-org/epg, and Tuliprox
@@ -639,13 +611,14 @@ All templates live in [`docker/container-templates`](docker/container-templates/
 
 ## ⚡ Quick Start
 
-Start the latest Docker image:
+Run a Docker image built from this fork. The Compose example assumes the local image tag `tuliprox-fork:local`; see
+[Build & Deploy](docs/src/build-and-deploy.md). Upstream images may have a different input scope.
 
 ```yaml
 services:
   tuliprox:
     container_name: tuliprox
-    image: ghcr.io/euzu/tuliprox-alpine:latest
+    image: tuliprox-fork:local
     working_dir: /app
     volumes:
       - /home/tuliprox/config:/app/config
@@ -702,7 +675,7 @@ Main entry points:
 - [WebAssembly Plugins](docs/src/plugins/overview.md)
   - [Plugin Quickstart](docs/src/plugins/quickstart.md)
   - [Plugin Marketplace](docs/src/plugins/marketplace.md)
-  - [Connecting a Media Server as a Plugin](docs/src/plugins/media-server-plugins.md)
+  - [Plugin Events, Notifications and Outputs](docs/src/plugins/events-notifications-inputs.md)
 
 ## ❓ FAQ
 
@@ -715,8 +688,8 @@ No. Tuliprox stores everything in its own embedded storage engine; it runs as a 
 
 **Which IPTV players and media servers does it work with?**
 Any player that understands M3U/M3U8 or the Xtream Codes API (for example TiviMate, iMPlayer or VLC), HDHomeRun
-clients such as Plex, Jellyfin and Emby, and STRM-based libraries such as Kodi. Plex, Emby, Jellyfin and Silo can also
-be used as sources.
+clients such as Plex, Jellyfin and Emby, and STRM-based libraries such as Kodi. Of those media servers, only Jellyfin
+and Emby are also supported as inputs.
 
 **What happens when a provider fails during playback?**
 Provider URLs fail over automatically, and failover groups switch a running live stream to another provider or
