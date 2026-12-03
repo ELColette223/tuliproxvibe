@@ -298,6 +298,7 @@ impl Fixture {
     }
 
     /// Stored records of an input, as a production input load would leave them.
+    #[allow(clippy::needless_pass_by_value)]
     fn write_input_playlist(&self, name: &str, items: Vec<M3uPlaylistItem>) {
         self.write_xtream_input_playlist(
             name,

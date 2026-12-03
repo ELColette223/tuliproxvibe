@@ -32,7 +32,7 @@ mod tests {
                 BlockType::OutputPlugin
             ],
         );
-        assert!(BLOCK_TYPES_OUTPUT.iter().all(|kind| kind.is_output()));
+        assert!(BLOCK_TYPES_OUTPUT.iter().all(BlockType::is_output));
     }
 }
 

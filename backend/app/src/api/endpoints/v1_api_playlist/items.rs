@@ -876,7 +876,7 @@ const QUERYABLE_CLUSTERS: &[&str] = &["live", "video", "series"];
 /// A media-server catalog holds movies and series only; there are no live channels.
 const MEDIA_SERVER_QUERYABLE_CLUSTERS: &[&str] = &["video", "series"];
 
-fn summarize_input<'a>(input: &'a ConfigInput) -> InputSummary<'a> {
+fn summarize_input(input: &ConfigInput) -> InputSummary<'_> {
     let clusters =
         if input.input_type.is_media_server() { MEDIA_SERVER_QUERYABLE_CLUSTERS } else { QUERYABLE_CLUSTERS };
     InputSummary { id: input.id, name: &input.name, input_type: input.input_type, clusters }

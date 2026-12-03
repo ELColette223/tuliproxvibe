@@ -354,6 +354,7 @@ impl AtomicWriteOps for VesperAtomicWriteOps {
         RealAtomicWriteOps.rename(tmp, final_path).await
     }
 
+    #[cfg_attr(not(unix), allow(clippy::unused_async_trait_impl))]
     async fn sync_parent(&self, parent: &Path) -> Result<(), AtomicWriteError> {
         #[cfg(unix)]
         {
@@ -2348,6 +2349,7 @@ mod tests {
             tokio::fs::rename(tmp, final_path).await.map_err(|e| AtomicWriteError::new(AtomicWriteStage::Rename, e))
         }
 
+        #[cfg_attr(not(unix), allow(clippy::unused_async_trait_impl))]
         async fn sync_parent(&self, parent: &Path) -> Result<(), AtomicWriteError> {
             if let Ok(bytes) = tokio::fs::read(parent.join(META_FILE_NAME)).await {
                 if let Ok(meta) = serde_json::from_slice::<VesperSyncMeta>(&bytes) {

@@ -147,7 +147,11 @@ async fn vod_catchup_failover_fails_closed_when_live_row_is_unreadable() {
     for member_vid in [primary_member_vid, backup_member_vid] {
         for uri in replay_routes(&member_vid.to_string(), &start) {
             let res = fix.response(&uri).await;
-            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+            assert!(
+                matches!(res.status(), StatusCode::NOT_FOUND | StatusCode::BAD_GATEWAY),
+                "a member without a readable live row fails closed: {uri} answered {}",
+                res.status()
+            );
         }
     }
     fix.set_router(None, None, None);

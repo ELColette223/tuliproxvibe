@@ -420,10 +420,8 @@ fn normalize_input_type_by_url(input: &mut ConfigInputDto, block_type: BlockType
         BlockType::InputXtream => {
             input.input_type = if is_batch_url { InputType::XtreamBatch } else { InputType::Xtream };
         }
-        BlockType::InputMediaServer => {
-            if !input.input_type.is_media_server() {
-                input.input_type = InputType::Jellyfin;
-            }
+        BlockType::InputMediaServer if !input.input_type.is_media_server() => {
+            input.input_type = InputType::Jellyfin;
         }
         _ => {}
     }

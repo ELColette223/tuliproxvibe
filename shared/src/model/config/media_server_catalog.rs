@@ -116,7 +116,7 @@ impl MediaServerLibrarySelector {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MediaServerInputConfigDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,18 +129,6 @@ pub struct MediaServerInputConfigDto {
     pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "is_blank_optional_string")]
     pub user_id: Option<String>,
-}
-
-impl Default for MediaServerInputConfigDto {
-    fn default() -> Self {
-        Self {
-            libraries: Vec::new(),
-            catalog: MediaServerCatalogConfigDto::default(),
-            token: None,
-            api_key: None,
-            user_id: None,
-        }
-    }
 }
 
 impl MediaServerInputConfigDto {

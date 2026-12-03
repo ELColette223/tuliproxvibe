@@ -639,10 +639,7 @@ mod tests {
     fn check_minimal<F: EmbyFamilyFlavor>() {
         with_ctx(true, |ctx| {
             let item = bare_item("only-id");
-            let capitalized = match F::KIND {
-                MediaServerKind::Emby => "Emby",
-                _ => "Jellyfin",
-            };
+            let capitalized = if F::KIND == MediaServerKind::Emby { "Emby" } else { "Jellyfin" };
             let movie = emby_item_to_movie::<F>(ctx, &item).expect("movie");
             assert_eq!(movie.title.as_ref(), format!("{capitalized} Movie"));
             assert!(movie.year.is_none() && movie.release_date.is_none() && movie.source_version_hint.is_none());

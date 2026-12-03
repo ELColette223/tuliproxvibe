@@ -1,4 +1,4 @@
-use super::{publish_with, response_body_text, AppState, ConfigTarget};
+use super::{super::response_body_text, publish_with, AppState, ConfigTarget};
 use crate::{
     api::endpoints::{m3u_api::m3u_api_register, xmltv_api::xmltv_api_register, xtream_api::xtream_api_register},
     model::{ConfigInput, ConfigInputFlags, ConfigInputOptions, SourcesConfig},
@@ -22,23 +22,16 @@ mod failover_fallback;
 mod regressions;
 
 #[derive(serde::Deserialize)]
+#[allow(dead_code)]
 pub(super) struct XmlGuide {
-    #[serde(default)]
-    channel: Vec<XmlChannel>,
     #[serde(default)]
     programme: Vec<XmlProgramme>,
 }
 #[derive(serde::Deserialize)]
-pub(super) struct XmlChannel {
-    #[serde(rename = "@id")]
-    id: String,
-}
-#[derive(serde::Deserialize)]
+#[allow(dead_code)]
 pub(super) struct XmlProgramme {
     #[serde(default)]
     title: String,
-    #[serde(rename = "@channel")]
-    channel: String,
     #[serde(rename = "@catchup-id")]
     replay: Option<String>,
 }

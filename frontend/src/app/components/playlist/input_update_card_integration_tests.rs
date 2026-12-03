@@ -312,13 +312,15 @@ fn update_view_export_browser_fixture() -> Result<(), Box<dyn std::error::Error>
     let now = 1_800_000_000_u64;
     let inputs = input_data.iter().map(|(id, _, input_type, _, _)| {
         let last_update = now - if *id == 1 { 59 * 60 } else { 3 * 3600 };
-        let clusters = if !input_type.is_xtream() { vec![] } else {
+        let clusters = if input_type.is_xtream() {
             [XtreamCluster::Live, XtreamCluster::Series, XtreamCluster::Video].iter().map(|cluster| {
                 let rejected = *id <= 2 && *cluster == XtreamCluster::Live;
                 serde_json::json!({"cluster":cluster,"status":if rejected { "failed" } else { "ok" },"timestamp":last_update,
                     "last_update":{"source":"provider","technical_state":"succeeded","policy":{"cache":"respect","quality":"enforce"},
                     "quality":{"threshold":95,"baseline_count":100,"candidate_count":if rejected {80} else {100},"achieved_quality":if rejected {80} else {100},"decision":if rejected {"rejected"} else {"accepted"}}}})
             }).collect()
+        } else {
+            vec![]
         };
         serde_json::json!({"input_id":id,"last_update":last_update,"last_input_update":{"state":if *id <= 2 {"Partial"} else {"Success"},"timestamp":last_update},"clusters":clusters})
     }).collect::<Vec<_>>();

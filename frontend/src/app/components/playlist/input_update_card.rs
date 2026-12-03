@@ -842,15 +842,12 @@ fn policy_options(
     selected_policy: InputRefreshPolicy,
     label: impl Fn(&str) -> String,
 ) -> Rc<Vec<DropDownOption>> {
-    match capabilities {
-        InputUpdateCapabilities::Disabled => {
-            return Rc::new(vec![DropDownOption::new(
-                policy_id(InputRefreshPolicy::NORMAL),
-                Html::from(label(policy_label_key(InputRefreshPolicy::NORMAL))),
-                true,
-            )]);
-        }
-        _ => {}
+    if matches!(capabilities, InputUpdateCapabilities::Disabled) {
+        return Rc::new(vec![DropDownOption::new(
+            policy_id(InputRefreshPolicy::NORMAL),
+            Html::from(label(policy_label_key(InputRefreshPolicy::NORMAL))),
+            true,
+        )]);
     }
     Rc::new(
         capabilities

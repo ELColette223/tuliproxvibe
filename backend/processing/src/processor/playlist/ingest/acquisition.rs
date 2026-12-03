@@ -189,6 +189,7 @@ fn failed_earlier_in_run(input: &ConfigInput, failure: Option<TuliproxError>) ->
     InputDownloadResult::empty(failure.into_iter().collect())
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn download_input<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost>(
     ctx: &PlaylistProcessingContext<E, M, P>,
     input: &Arc<ConfigInput>,

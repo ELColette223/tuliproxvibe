@@ -74,10 +74,10 @@ pub(in crate::api) fn build_virtual_hls_entry_path(
     user: &ProxyUserCredentials,
     virtual_id: u32,
 ) -> String {
-    if !target.has_output(TargetType::Xtream) {
-        format!("/{}/live/{}/{}/{}{HLS_EXT}", storage_const::M3U_STREAM_PATH, user.username, user.password, virtual_id)
-    } else {
+    if target.has_output(TargetType::Xtream) {
         format!("/live/{}/{}/{}{HLS_EXT}", user.username, user.password, virtual_id)
+    } else {
+        format!("/{}/live/{}/{}/{}{HLS_EXT}", storage_const::M3U_STREAM_PATH, user.username, user.password, virtual_id)
     }
 }
 

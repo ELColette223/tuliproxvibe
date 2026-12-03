@@ -94,7 +94,10 @@ impl Fixture {
                                 socket.write_all(body.as_bytes()).await.unwrap();
                                 return;
                             }
-                            if route.ends_with(".m3u8") {
+                            if std::path::Path::new(route)
+                                .extension()
+                                .is_some_and(|extension| extension.eq_ignore_ascii_case("m3u8"))
+                            {
                                 let headers = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", manifest.len());
                                 socket.write_all(headers.as_bytes()).await.unwrap();
                                 socket.write_all(manifest.as_bytes()).await.unwrap();

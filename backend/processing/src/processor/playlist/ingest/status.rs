@@ -80,10 +80,10 @@ impl PlaylistDownloadResult {
 
 impl From<PlaylistFetch> for PlaylistDownloadResult {
     fn from(fetch: PlaylistFetch) -> Self {
-        let provider_failure_evidence = if !fetch.errors.is_empty() {
-            ProviderFailureEvidence::TechnicalFailure
-        } else {
+        let provider_failure_evidence = if fetch.errors.is_empty() {
             ProviderFailureEvidence::None
+        } else {
+            ProviderFailureEvidence::TechnicalFailure
         };
         Self {
             downloaded_playlist: fetch.groups,

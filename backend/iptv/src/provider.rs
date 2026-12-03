@@ -50,7 +50,7 @@ impl PlaylistFetch {
     #[must_use]
     pub fn failed(error: TuliproxError) -> Self { Self { errors: vec![error], ..Self::default() } }
 
-    /// A provider that has nothing to do for this input ÔÇö a batch input whose members are
+    /// A provider that has nothing to do for this input - a batch input whose members are
     /// fetched individually, say. Distinct from a failure.
     #[must_use]
     pub fn nothing_to_do() -> Self { Self::default() }
@@ -92,7 +92,7 @@ impl PlaylistFetch {
     }
 
     /// Whether the fetch completed without technical errors. A fetch that produced no groups
-    /// and no errors counts as successful ÔÇö an empty catalog is a legitimate answer. Quality
+    /// and no errors counts as successful - an empty catalog is a legitimate answer. Quality
     /// rejections are completed, nonfatal decisions and therefore do not make this false.
     #[must_use]
     pub fn is_ok(&self) -> bool { self.errors.is_empty() }

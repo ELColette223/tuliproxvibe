@@ -152,12 +152,16 @@ impl HookId {
             Self::EventsOnEvent => Some(PluginHook::OnEvent),
             Self::MetricsCollect => Some(PluginHook::CollectMetrics),
             Self::NotificationsSend => Some(PluginHook::SendNotification),
-            Self::InputFetch | Self::MediaFetch => None,
             Self::OutputRender => Some(PluginHook::RenderOutput),
             Self::StreamInjectHeaders => Some(PluginHook::InjectHeaders),
             Self::TasksRun => Some(PluginHook::RunTask),
             // Called by the settings migration step, never by the pipeline.
-            Self::EpgResolveConflict | Self::RpcCall | Self::SettingsMigrate | Self::HttpHandle => None,
+            Self::InputFetch
+            | Self::MediaFetch
+            | Self::EpgResolveConflict
+            | Self::RpcCall
+            | Self::SettingsMigrate
+            | Self::HttpHandle => None,
         }
     }
 }

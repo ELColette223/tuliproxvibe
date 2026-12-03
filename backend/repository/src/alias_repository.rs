@@ -863,6 +863,8 @@ pub async fn csv_patch_batch_sort_by_exp_date(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use super::csv_write_input_to_path;
     #[cfg(target_os = "linux")]
     use super::read_acl_value;
     use super::{

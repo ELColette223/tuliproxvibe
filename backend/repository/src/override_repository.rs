@@ -688,6 +688,7 @@ fn serialize_working_file(working_file: &WorkingFile) -> Result<String, Override
     }
 }
 
+#[cfg_attr(not(unix), allow(clippy::unused_async))]
 async fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {

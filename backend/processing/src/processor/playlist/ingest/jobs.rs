@@ -430,9 +430,7 @@ pub(crate) async fn download_input_epg<E: EventSink + Clone + 'static, M: Metada
     if !error_list.is_empty() {
         return None;
     }
-    if input.epg.is_none() {
-        return None;
-    }
+    input.epg.as_ref()?;
     let storage_dir = { ctx.config.config.load().storage_dir.clone() };
     let (guide, errors) = crate::epg::get_xmltv(ctx, input, None, &storage_dir).await;
     error_list.extend(errors);
