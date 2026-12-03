@@ -106,12 +106,12 @@ async fn vod_category_stream_scan_decision_requires_filter_or_hidden_vod_source(
 fn live_hls_override_is_scoped_to_enabled_xtream_live_requests() {
     let enabled_xtream = provider_input_with_flag(InputType::Xtream, true);
     let disabled_xtream = provider_input_with_flag(InputType::Xtream, false);
-    let enabled_m3u = provider_input_with_flag(InputType::Xtream, true);
+    let enabled_media = provider_input_with_flag(InputType::Jellyfin, true);
     let cases = [
         (ApiStreamContext::Live, &enabled_xtream, Some(".m3u8"), Some(".ts")),
         (ApiStreamContext::LiveAlt, &enabled_xtream, Some(".m3u8"), Some(".ts")),
         (ApiStreamContext::Live, &disabled_xtream, Some(".m3u8"), Some(".m3u8")),
-        (ApiStreamContext::Live, &enabled_m3u, Some(".m3u8"), Some(".m3u8")),
+        (ApiStreamContext::Live, &enabled_media, Some(".m3u8"), Some(".m3u8")),
         (ApiStreamContext::Timeshift, &enabled_xtream, Some(".m3u8"), Some(".m3u8")),
         (ApiStreamContext::Movie, &enabled_xtream, Some(".m3u8"), Some(".m3u8")),
         (ApiStreamContext::Series, &enabled_xtream, Some(".m3u8"), Some(".m3u8")),

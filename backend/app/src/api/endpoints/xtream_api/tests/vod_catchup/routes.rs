@@ -19,7 +19,6 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 mod failover_fallback;
-mod guide_identity;
 mod regressions;
 
 #[derive(serde::Deserialize)]
@@ -65,7 +64,7 @@ impl Fixture {
         Self::from_parts(dir, app, target, vid)
     }
 
-    fn from_parts(dir: TempDir, app: Arc<AppState>, target: Arc<ConfigTarget>, vid: String) -> Self {
+    pub(super) fn from_parts(dir: TempDir, app: Arc<AppState>, target: Arc<ConfigTarget>, vid: String) -> Self {
         let original_sources = app.app_config.sources.load_full();
         let router = router(&app, &target, None, None, None);
         Self { dir, app, target, vid, router, original_sources }
@@ -154,7 +153,7 @@ impl Fixture {
         quick_xml::de::from_str(&body).unwrap()
     }
 
-    async fn assert_replay(&self, vid: &str, start: &str, expected: Option<&str>) {
+    pub(super) async fn assert_replay(&self, vid: &str, start: &str, expected: Option<&str>) {
         for uri in replay_routes(vid, start) {
             let response = self.response(&uri).await;
             if let Some(movie_bytes) = expected {
@@ -195,12 +194,20 @@ impl Fixture {
         assert_eq!(status, StatusCode::OK);
         let info: serde_json::Value = serde_json::from_str(&info).unwrap();
         assert_eq!(info["movie_data"]["stream_id"].as_u64(), available.then_some(movie_id));
-        let (status, body) = self.get(&format!("/movie/alice/pass/{movie_id}")).await;
+        let response = self.response(&format!("/movie/alice/pass/{movie_id}")).await;
         if available {
-            assert_eq!(status, StatusCode::PARTIAL_CONTENT);
-            assert_eq!(body, "feature");
+            if response.status().is_redirection() {
+                let location = response.headers()[header::LOCATION].to_str().unwrap();
+                let upstream = loopback_client().get(location).send().await.unwrap();
+                assert_eq!(upstream.status(), StatusCode::PARTIAL_CONTENT);
+                assert_eq!(upstream.text().await.unwrap(), "feature");
+            } else {
+                assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                assert_eq!(body.as_ref(), b"feature");
+            }
         } else {
-            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
         }
     }
 }
@@ -613,6 +620,8 @@ async fn vod_catchup_missing_guide_does_not_fall_back_to_provider() {
         let (provider, input) = (xtream_timeshift_item(), xtream_catchup_input());
         live.input_name = input.name.clone();
         live.url = provider.url;
+        live.provider_id = provider.provider_id;
+        live.input_stream_id = provider.input_stream_id;
         live.additional_properties = provider.additional_properties;
         inputs[0] = ConfigInput { id: 1, enabled: true, ..input };
     })

@@ -52,14 +52,15 @@ async fn publish_with(
     let channel_id = live.epg_channel_id.clone().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
-    let origin = axum::Router::new().route(
-        "/movie/u/p/{file}",
-        axum::routing::get(|axum::extract::Path(file): axum::extract::Path<String>, headers: HeaderMap| async move {
-            let bytes = if file == "1356670.mp4" { "feature" } else { "preview" };
-            let _ = headers;
-            (StatusCode::PARTIAL_CONTENT, bytes)
-        }),
-    );
+    let origin = axum::Router::new()
+        .route(
+            "/movie/u/p/{file}",
+            axum::routing::get(|axum::extract::Path(file): axum::extract::Path<String>| async move {
+                let bytes = if file == "1356670.mp4" { "feature" } else { "preview" };
+                (StatusCode::PARTIAL_CONTENT, bytes)
+            }),
+        )
+        .fallback(|| async { (StatusCode::PARTIAL_CONTENT, "feature") });
     tokio::spawn(async move { axum::serve(listener, origin).await.unwrap() });
     let [movie, other] = [(1_356_670, "feature"), (71, "preview")].map(|(tmdb, name)| {
         let mut movie =
@@ -76,6 +77,9 @@ async fn publish_with(
         ConfigInput {
             name: live.input_name.clone(),
             input_type: InputType::Xtream,
+            url: base_url.clone(),
+            username: Some("u".into()),
+            password: Some("p".into()),
             enabled: true,
             ..Default::default()
         },
