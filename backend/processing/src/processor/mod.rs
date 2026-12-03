@@ -1,12 +1,9 @@
 mod playlist;
-pub(crate) mod stalker;
-mod stalker_refresh;
 mod xtream;
 // mod affix;
 mod deduplicate;
 mod epg;
 pub mod failover_group;
-mod library;
 pub(in crate::processor) mod match_key;
 mod probe_handle_guard;
 mod providers;
@@ -16,17 +13,8 @@ mod stream_probe;
 mod xtream_series;
 mod xtream_vod;
 pub use self::{
-    epg::*,
-    playlist::*,
-    probe_handle_guard::*,
-    providers::*,
-    resolve_options::*,
-    stalker::{download_stalker_playlist, re_resolve_stalker_url, StalkerCluster, StalkerLinkFailure},
-    stalker_refresh::StalkerRefreshMode,
-    stream_probe::*,
-    xtream::*,
-    xtream_series::*,
-    xtream_vod::*,
+    epg::*, playlist::*, probe_handle_guard::*, providers::*, resolve_options::*, stream_probe::*, xtream::*,
+    xtream_series::*, xtream_vod::*,
 };
 use tokio_util::sync::CancellationToken;
 use tuliprox_core::model::ProviderHandle;

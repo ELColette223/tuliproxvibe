@@ -3,7 +3,6 @@ use crate::{
         BTreeStores, BTreeValues, ClusterFiltered, MemoryDrain, MemoryItems, MemoryItemsMut, SourceCowItems,
         SourceItems, SourceItemsMut,
     },
-    stalker_generation_repository::StalkerActiveManifest,
     xtream_get_file_path, BPlusTreeQuery,
 };
 use indexmap::IndexMap;
@@ -12,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use shared::{
     error::TuliproxError,
     model::{
-        stalker_item::StalkerPlaylistItem, M3uPlaylistItem, PlaylistEntry, PlaylistGroup, PlaylistItem,
-        PlaylistItemType, UUIDType, XtreamCluster, XtreamPlaylistItem,
+        PlaylistEntry, PlaylistGroup, PlaylistItem, PlaylistItemType, UUIDType, XtreamCluster, XtreamPlaylistItem,
     },
     utils::Internable,
 };
@@ -63,9 +61,6 @@ macro_rules! dispatch {
         match &mut $self.kind {
             PlaylistSourceKind::Empty(source) => source.$method($($arg),*),
             PlaylistSourceKind::XtreamDisk(source) => source.$method($($arg),*),
-            PlaylistSourceKind::StalkerDisk(source) => source.$method($($arg),*),
-            PlaylistSourceKind::M3uDisk(source) => source.$method($($arg),*),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.$method($($arg),*),
             PlaylistSourceKind::MediaServerDisk(source) => source.$method($($arg),*),
             PlaylistSourceKind::Memory(source) => source.$method($($arg),*),
             PlaylistSourceKind::Appended(source) => source.$method($($arg),*),
@@ -82,9 +77,6 @@ macro_rules! dispatch_await {
         match &mut $self.kind {
             PlaylistSourceKind::Empty(source) => source.$method($($arg),*).await,
             PlaylistSourceKind::XtreamDisk(source) => source.$method($($arg),*).await,
-            PlaylistSourceKind::StalkerDisk(source) => source.$method($($arg),*).await,
-            PlaylistSourceKind::M3uDisk(source) => source.$method($($arg),*).await,
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.$method($($arg),*).await,
             PlaylistSourceKind::MediaServerDisk(source) => source.$method($($arg),*).await,
             PlaylistSourceKind::Memory(source) => source.$method($($arg),*).await,
             PlaylistSourceKind::Appended(source) => source.$method($($arg),*).await,
@@ -100,17 +92,12 @@ pub struct PlaylistSource {
 enum PlaylistSourceKind {
     Empty(EmptyPlaylistSource),
     XtreamDisk(Box<XtreamDiskPlaylistSource>),
-    StalkerDisk(Box<StalkerDiskPlaylistSource>),
-    M3uDisk(Box<M3uDiskPlaylistSource>),
-    LocalLibraryDisk(Box<LocalLibraryDiskPlaylistSource>),
     MediaServerDisk(Box<MediaServerDiskPlaylistSource>),
     Memory(MemoryPlaylistSource),
     Appended(Box<AppendedPlaylistSource>),
 }
 
 type XtreamQueryHandle = (BPlusTreeQuery<u32, XtreamPlaylistItem>, Arc<FileReadGuard>);
-
-type StalkerQueryHandle = (BPlusTreeQuery<u32, StalkerPlaylistItem>, Arc<FileReadGuard>);
 
 fn log_and_skip_btree_error<T>(entry: std::io::Result<T>) -> Option<T> {
     match entry {
@@ -131,16 +118,6 @@ impl PlaylistSource {
 
     pub fn xtream_disk(source: XtreamDiskPlaylistSource) -> Self {
         Self::new(PlaylistSourceKind::XtreamDisk(Box::new(source)))
-    }
-
-    pub fn stalker_disk(source: StalkerDiskPlaylistSource) -> Self {
-        Self::new(PlaylistSourceKind::StalkerDisk(Box::new(source)))
-    }
-
-    pub fn m3u_disk(source: M3uDiskPlaylistSource) -> Self { Self::new(PlaylistSourceKind::M3uDisk(Box::new(source))) }
-
-    pub fn local_library_disk(source: LocalLibraryDiskPlaylistSource) -> Self {
-        Self::new(PlaylistSourceKind::LocalLibraryDisk(Box::new(source)))
     }
 
     pub fn media_server_disk(source: MediaServerDiskPlaylistSource) -> Self {
@@ -203,9 +180,6 @@ impl PlaylistSource {
         match &self.kind {
             PlaylistSourceKind::Empty(source) => source.is_memory(),
             PlaylistSourceKind::XtreamDisk(source) => source.is_memory(),
-            PlaylistSourceKind::StalkerDisk(source) => source.is_memory(),
-            PlaylistSourceKind::M3uDisk(source) => source.is_memory(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.is_memory(),
             PlaylistSourceKind::MediaServerDisk(source) => source.is_memory(),
             PlaylistSourceKind::Memory(source) => source.is_memory(),
             PlaylistSourceKind::Appended(source) => source.is_memory(),
@@ -217,9 +191,6 @@ impl PlaylistSource {
             return match &mut self.kind {
                 PlaylistSourceKind::Empty(source) => source.get_channel_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::XtreamDisk(source) => source.get_channel_count_excluding_clusters(skip_set),
-                PlaylistSourceKind::StalkerDisk(source) => source.get_channel_count_excluding_clusters(skip_set),
-                PlaylistSourceKind::M3uDisk(source) => source.get_channel_count_excluding_clusters(skip_set),
-                PlaylistSourceKind::LocalLibraryDisk(source) => source.get_channel_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::MediaServerDisk(source) => source.get_channel_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::Memory(source) => source.get_channel_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::Appended(source) => source.get_channel_count_excluding_clusters(skip_set),
@@ -229,9 +200,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.get_channel_count(),
             PlaylistSourceKind::XtreamDisk(source) => source.get_channel_count(),
-            PlaylistSourceKind::StalkerDisk(source) => source.get_channel_count(),
-            PlaylistSourceKind::M3uDisk(source) => source.get_channel_count(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.get_channel_count(),
             PlaylistSourceKind::MediaServerDisk(source) => source.get_channel_count(),
             PlaylistSourceKind::Memory(source) => source.get_channel_count(),
             PlaylistSourceKind::Appended(source) => source.get_channel_count(),
@@ -255,9 +223,6 @@ impl PlaylistSource {
             return match &mut self.kind {
                 PlaylistSourceKind::Empty(source) => source.get_group_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::XtreamDisk(source) => source.get_group_count_excluding_clusters(skip_set),
-                PlaylistSourceKind::StalkerDisk(source) => source.get_group_count_excluding_clusters(skip_set),
-                PlaylistSourceKind::M3uDisk(source) => source.get_group_count_excluding_clusters(skip_set),
-                PlaylistSourceKind::LocalLibraryDisk(source) => source.get_group_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::MediaServerDisk(source) => source.get_group_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::Memory(source) => source.get_group_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::Appended(source) => source.get_group_count_excluding_clusters(skip_set),
@@ -267,9 +232,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.get_group_count(),
             PlaylistSourceKind::XtreamDisk(source) => source.get_group_count(),
-            PlaylistSourceKind::StalkerDisk(source) => source.get_group_count(),
-            PlaylistSourceKind::M3uDisk(source) => source.get_group_count(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.get_group_count(),
             PlaylistSourceKind::MediaServerDisk(source) => source.get_group_count(),
             PlaylistSourceKind::Memory(source) => source.get_group_count(),
             PlaylistSourceKind::Appended(source) => source.get_group_count(),
@@ -284,9 +246,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.is_empty(),
             PlaylistSourceKind::XtreamDisk(source) => source.is_empty(),
-            PlaylistSourceKind::StalkerDisk(source) => source.is_empty(),
-            PlaylistSourceKind::M3uDisk(source) => source.is_empty(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.is_empty(),
             PlaylistSourceKind::MediaServerDisk(source) => source.is_empty(),
             PlaylistSourceKind::Memory(source) => source.is_empty(),
             PlaylistSourceKind::Appended(source) => source.is_empty(),
@@ -360,13 +319,6 @@ impl PlaylistSource {
                 PlaylistSourceKind::XtreamDisk(source) => {
                     source.get_missing_vod_info_count_excluding_clusters(skip_set)
                 }
-                PlaylistSourceKind::StalkerDisk(source) => {
-                    source.get_missing_vod_info_count_excluding_clusters(skip_set)
-                }
-                PlaylistSourceKind::M3uDisk(source) => source.get_missing_vod_info_count_excluding_clusters(skip_set),
-                PlaylistSourceKind::LocalLibraryDisk(source) => {
-                    source.get_missing_vod_info_count_excluding_clusters(skip_set)
-                }
                 PlaylistSourceKind::MediaServerDisk(source) => {
                     source.get_missing_vod_info_count_excluding_clusters(skip_set)
                 }
@@ -378,9 +330,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.get_missing_vod_info_count(),
             PlaylistSourceKind::XtreamDisk(source) => source.get_missing_vod_info_count(),
-            PlaylistSourceKind::StalkerDisk(source) => source.get_missing_vod_info_count(),
-            PlaylistSourceKind::M3uDisk(source) => source.get_missing_vod_info_count(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.get_missing_vod_info_count(),
             PlaylistSourceKind::MediaServerDisk(source) => source.get_missing_vod_info_count(),
             PlaylistSourceKind::Memory(source) => source.get_missing_vod_info_count(),
             PlaylistSourceKind::Appended(source) => source.get_missing_vod_info_count(),
@@ -392,15 +341,6 @@ impl PlaylistSource {
             return match &mut self.kind {
                 PlaylistSourceKind::Empty(source) => source.get_missing_series_info_count_excluding_clusters(skip_set),
                 PlaylistSourceKind::XtreamDisk(source) => {
-                    source.get_missing_series_info_count_excluding_clusters(skip_set)
-                }
-                PlaylistSourceKind::StalkerDisk(source) => {
-                    source.get_missing_series_info_count_excluding_clusters(skip_set)
-                }
-                PlaylistSourceKind::M3uDisk(source) => {
-                    source.get_missing_series_info_count_excluding_clusters(skip_set)
-                }
-                PlaylistSourceKind::LocalLibraryDisk(source) => {
                     source.get_missing_series_info_count_excluding_clusters(skip_set)
                 }
                 PlaylistSourceKind::MediaServerDisk(source) => {
@@ -416,9 +356,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.get_missing_series_info_count(),
             PlaylistSourceKind::XtreamDisk(source) => source.get_missing_series_info_count(),
-            PlaylistSourceKind::StalkerDisk(source) => source.get_missing_series_info_count(),
-            PlaylistSourceKind::M3uDisk(source) => source.get_missing_series_info_count(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.get_missing_series_info_count(),
             PlaylistSourceKind::MediaServerDisk(source) => source.get_missing_series_info_count(),
             PlaylistSourceKind::Memory(source) => source.get_missing_series_info_count(),
             PlaylistSourceKind::Appended(source) => source.get_missing_series_info_count(),
@@ -436,9 +373,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.deduplicate(duplicates),
             PlaylistSourceKind::XtreamDisk(source) => source.deduplicate(duplicates),
-            PlaylistSourceKind::StalkerDisk(source) => source.deduplicate(duplicates),
-            PlaylistSourceKind::M3uDisk(source) => source.deduplicate(duplicates),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.deduplicate(duplicates),
             PlaylistSourceKind::MediaServerDisk(source) => source.deduplicate(duplicates),
             PlaylistSourceKind::Memory(source) => source.deduplicate(duplicates),
             PlaylistSourceKind::Appended(source) => source.deduplicate(duplicates),
@@ -449,9 +383,6 @@ impl PlaylistSource {
         let groups = match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.take_groups(),
             PlaylistSourceKind::XtreamDisk(source) => source.take_groups(),
-            PlaylistSourceKind::StalkerDisk(source) => source.take_groups(),
-            PlaylistSourceKind::M3uDisk(source) => source.take_groups(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.take_groups(),
             PlaylistSourceKind::MediaServerDisk(source) => source.take_groups(),
             PlaylistSourceKind::Memory(source) => source.take_groups(),
             PlaylistSourceKind::Appended(source) => source.take_groups(),
@@ -468,9 +399,6 @@ impl PlaylistSource {
         let mut cloned = match &self.kind {
             PlaylistSourceKind::Empty(source) => source.clone_source(),
             PlaylistSourceKind::XtreamDisk(source) => source.clone_source(),
-            PlaylistSourceKind::StalkerDisk(source) => source.clone_source(),
-            PlaylistSourceKind::M3uDisk(source) => source.clone_source(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.clone_source(),
             PlaylistSourceKind::MediaServerDisk(source) => source.clone_source(),
             PlaylistSourceKind::Memory(source) => source.clone_source(),
             PlaylistSourceKind::Appended(source) => source.clone_source(),
@@ -483,9 +411,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.release_resources(cluster),
             PlaylistSourceKind::XtreamDisk(source) => source.release_resources(cluster),
-            PlaylistSourceKind::StalkerDisk(source) => source.release_resources(cluster),
-            PlaylistSourceKind::M3uDisk(source) => source.release_resources(cluster),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.release_resources(cluster),
             PlaylistSourceKind::MediaServerDisk(source) => source.release_resources(cluster),
             PlaylistSourceKind::Memory(source) => source.release_resources(cluster),
             PlaylistSourceKind::Appended(source) => source.release_resources(cluster),
@@ -498,9 +423,6 @@ impl PlaylistSource {
         match &mut self.kind {
             PlaylistSourceKind::Empty(source) => source.sort_by_provider_ordinal(),
             PlaylistSourceKind::XtreamDisk(source) => source.sort_by_provider_ordinal(),
-            PlaylistSourceKind::StalkerDisk(source) => source.sort_by_provider_ordinal(),
-            PlaylistSourceKind::M3uDisk(source) => source.sort_by_provider_ordinal(),
-            PlaylistSourceKind::LocalLibraryDisk(source) => source.sort_by_provider_ordinal(),
             PlaylistSourceKind::MediaServerDisk(source) => source.sort_by_provider_ordinal(),
             PlaylistSourceKind::Memory(source) => source.sort_by_provider_ordinal(),
             PlaylistSourceKind::Appended(source) => source.sort_by_provider_ordinal(),
@@ -841,309 +763,6 @@ impl PlaylistSourceOps for XtreamDiskPlaylistSource {
     }
 }
 
-pub struct StalkerDiskPlaylistSource {
-    app_config: Arc<AppConfig>,
-    storage_path: PathBuf,
-    /// Name of the owning input — seeds the canonical `PlaylistItem::from_stalker`
-    /// conversion so disk-loaded items carry the same identity as the download path.
-    input_name: Arc<str>,
-    manifest: StalkerActiveManifest,
-    live: Option<StalkerQueryHandle>,
-    vod: Option<StalkerQueryHandle>,
-    series_roots: Option<StalkerQueryHandle>,
-    series: Option<StalkerQueryHandle>,
-    live_count: usize,
-    vod_count: usize,
-    series_roots_count: usize,
-    series_count: usize,
-}
-
-impl StalkerDiskPlaylistSource {
-    pub async fn new(
-        app_config: &Arc<AppConfig>,
-        storage_path: &Path,
-        input_name: Arc<str>,
-        manifest: StalkerActiveManifest,
-    ) -> Result<Self, TuliproxError> {
-        let mut source = StalkerDiskPlaylistSource {
-            app_config: Arc::clone(app_config),
-            storage_path: storage_path.to_path_buf(),
-            input_name,
-            manifest,
-            live: None,
-            vod: None,
-            series_roots: None,
-            series: None,
-            live_count: 0,
-            vod_count: 0,
-            series_roots_count: 0,
-            series_count: 0,
-        };
-        source.reload().await?;
-        Ok(source)
-    }
-
-    async fn reload(&mut self) -> Result<(), TuliproxError> {
-        if self.live.is_none() {
-            if let Some(files) = self.manifest.live.as_ref() {
-                if let Some((mut query, guard)) =
-                    load_bplustree_query::<u32, StalkerPlaylistItem>(&self.app_config, &files.data).await?
-                {
-                    self.live_count = query
-                        .len()
-                        .map_err(|err| TuliproxError::Io(format!("failed to count Stalker live playlist: {err}")))?;
-                    self.live = Some((query, Arc::new(guard)));
-                }
-            }
-        }
-        if self.vod.is_none() {
-            if let Some(files) = self.manifest.vod.as_ref() {
-                if let Some((mut query, guard)) =
-                    load_bplustree_query::<u32, StalkerPlaylistItem>(&self.app_config, &files.data).await?
-                {
-                    self.vod_count = query
-                        .len()
-                        .map_err(|err| TuliproxError::Io(format!("failed to count Stalker VOD playlist: {err}")))?;
-                    self.vod = Some((query, Arc::new(guard)));
-                }
-            }
-        }
-        if self.series.is_none() {
-            if let Some(files) = self.manifest.series.as_ref() {
-                if let Some((mut query, guard)) =
-                    load_bplustree_query::<u32, StalkerPlaylistItem>(&self.app_config, &files.episodes).await?
-                {
-                    self.series_count = query
-                        .len()
-                        .map_err(|err| TuliproxError::Io(format!("failed to count Stalker series playlist: {err}")))?;
-                    self.series = Some((query, Arc::new(guard)));
-                }
-            }
-        }
-        if self.series_roots.is_none() {
-            if let Some(files) = self.manifest.series.as_ref() {
-                if let Some((mut query, guard)) =
-                    load_bplustree_query::<u32, StalkerPlaylistItem>(&self.app_config, &files.roots).await?
-                {
-                    self.series_roots_count = query.len().map_err(|err| {
-                        TuliproxError::Io(format!("failed to count Stalker series roots playlist: {err}"))
-                    })?;
-                    self.series_roots = Some((query, Arc::new(guard)));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl StalkerDiskPlaylistSource {
-    /// The four stores, traversed live -> vod -> series roots -> series.
-    fn stores(&mut self) -> BTreeStores<'_, u32, StalkerPlaylistItem, 4> {
-        BTreeStores::new([
-            BTreeValues::new(self.live.as_mut().map(|(query, _)| query.iter())),
-            BTreeValues::new(self.vod.as_mut().map(|(query, _)| query.iter())),
-            BTreeValues::new(self.series_roots.as_mut().map(|(query, _)| query.iter())),
-            BTreeValues::new(self.series.as_mut().map(|(query, _)| query.iter())),
-        ])
-    }
-}
-
-impl PlaylistSourceOps for StalkerDiskPlaylistSource {
-    fn is_memory(&self) -> bool { false }
-
-    fn get_channel_count(&mut self) -> usize {
-        self.live_count + self.vod_count + self.series_roots_count + self.series_count
-    }
-
-    fn get_group_count(&mut self) -> usize {
-        fn collect_groups<Q>(
-            cluster: XtreamCluster,
-            query: &mut Option<(BPlusTreeQuery<u32, StalkerPlaylistItem>, Q)>,
-            groups: &mut HashSet<(XtreamCluster, u32)>,
-        ) {
-            if let Some((query, _)) = query {
-                for (_, item) in query.iter().filter_map(log_and_skip_btree_error) {
-                    groups.insert((cluster, item.category_id));
-                }
-            }
-        }
-        let mut groups = HashSet::new();
-        collect_groups(XtreamCluster::Live, &mut self.live, &mut groups);
-        collect_groups(XtreamCluster::Video, &mut self.vod, &mut groups);
-        collect_groups(XtreamCluster::Series, &mut self.series_roots, &mut groups);
-        collect_groups(XtreamCluster::Series, &mut self.series, &mut groups);
-        groups.len()
-    }
-
-    fn get_channel_count_excluding_clusters(&mut self, skip_set: &HashSet<XtreamCluster>) -> usize {
-        let live_count = if skip_set.contains(&XtreamCluster::Live) { 0 } else { self.live_count };
-        let vod_count = if skip_set.contains(&XtreamCluster::Video) { 0 } else { self.vod_count };
-        let series_count =
-            if skip_set.contains(&XtreamCluster::Series) { 0 } else { self.series_roots_count + self.series_count };
-        live_count + vod_count + series_count
-    }
-
-    fn get_group_count_excluding_clusters(&mut self, skip_set: &HashSet<XtreamCluster>) -> usize {
-        fn collect_groups<Q>(
-            cluster: XtreamCluster,
-            query: &mut Option<(BPlusTreeQuery<u32, StalkerPlaylistItem>, Q)>,
-            groups: &mut HashSet<(XtreamCluster, u32)>,
-            skip_set: &HashSet<XtreamCluster>,
-        ) {
-            if skip_set.contains(&cluster) {
-                return;
-            }
-            if let Some((query, _)) = query {
-                for (_, item) in query.iter().filter_map(log_and_skip_btree_error) {
-                    groups.insert((cluster, item.category_id));
-                }
-            }
-        }
-
-        let mut groups = HashSet::new();
-        collect_groups(XtreamCluster::Live, &mut self.live, &mut groups, skip_set);
-        collect_groups(XtreamCluster::Video, &mut self.vod, &mut groups, skip_set);
-        collect_groups(XtreamCluster::Series, &mut self.series_roots, &mut groups, skip_set);
-        collect_groups(XtreamCluster::Series, &mut self.series, &mut groups, skip_set);
-        groups.len()
-    }
-
-    fn is_empty(&mut self) -> bool {
-        self.live_count == 0 && self.vod_count == 0 && self.series_roots_count == 0 && self.series_count == 0
-    }
-
-    fn into_items(&mut self) -> SourceItems<'_> {
-        let input_name = Arc::clone(&self.input_name);
-        SourceItems::Stalker { stores: self.stores(), input_name }
-    }
-
-    fn items(&mut self) -> SourceCowItems<'_> { SourceCowItems::Owned(self.into_items()) }
-
-    fn items_mut(&mut self) -> SourceItemsMut<'_> {
-        warn!(
-            "Disk-based playlist sources are read-only. Use clone_source() and convert to memory for mutable access."
-        );
-        SourceItemsMut::Empty
-    }
-
-    async fn update_playlist(&mut self, _plg: &PlaylistGroup) {
-        warn!("update_playlist should not be called for Stalker Disk playlist");
-    }
-
-    fn get_missing_vod_info_count(&mut self) -> usize {
-        // Stalker items arrive fully populated from the portal: VOD rows already carry
-        // `plot`, `cast`, `director`, `genre`, `rating`, `tmdb_id` etc. There is no
-        // follow-up metadata-resolution pass like there is for Xtream, so the
-        // "missing info" count is always zero. Callers that interpret this as
-        // "needs follow-up work" should special-case the Stalker source kind.
-        0
-    }
-
-    fn get_missing_series_info_count(&mut self) -> usize {
-        // Same reasoning as `get_missing_vod_info_count`: Stalker series details
-        // are fetched inline at processor time and stored on the item.
-        0
-    }
-
-    fn get_missing_vod_info_count_excluding_clusters(&mut self, _skip_set: &HashSet<XtreamCluster>) -> usize { 0 }
-
-    fn get_missing_series_info_count_excluding_clusters(&mut self, _skip_set: &HashSet<XtreamCluster>) -> usize { 0 }
-
-    fn deduplicate(&mut self, _duplicates: &mut HashSet<UUIDType>) {
-        warn!("Deduplication is not supported for disk based playlist updates");
-    }
-
-    fn take_groups(&mut self) -> Vec<PlaylistGroup> {
-        let input_name = Arc::clone(&self.input_name);
-        let mut groups_map: IndexMap<(XtreamCluster, u32), PlaylistGroup> = IndexMap::new();
-        // Every reader has the same concrete type, so the vec needs no erasure.
-        let iters: Vec<(XtreamCluster, BTreeValues<'_, u32, StalkerPlaylistItem>)> = vec![
-            (XtreamCluster::Live, BTreeValues::new(self.live.as_mut().map(|(query, _)| query.iter()))),
-            (XtreamCluster::Video, BTreeValues::new(self.vod.as_mut().map(|(query, _)| query.iter()))),
-            (XtreamCluster::Series, BTreeValues::new(self.series_roots.as_mut().map(|(query, _)| query.iter()))),
-            (XtreamCluster::Series, BTreeValues::new(self.series.as_mut().map(|(query, _)| query.iter()))),
-        ];
-
-        for (cluster, iter) in iters {
-            for item in iter {
-                let category_id = item.category_id;
-                let playlist_item = PlaylistItem::from_stalker(&item, &input_name);
-                groups_map
-                    .entry((cluster, category_id))
-                    .or_insert_with(|| PlaylistGroup {
-                        id: category_id,
-                        title: Arc::clone(&playlist_item.header.group),
-                        channels: vec![],
-                        xtream_cluster: cluster,
-                    })
-                    .channels
-                    .push(playlist_item);
-            }
-        }
-
-        for group in groups_map.values_mut() {
-            group.channels.sort_by_key(|item| normalized_source_ordinal(item.header.source_ordinal));
-        }
-
-        let mut groups: Vec<PlaylistGroup> = groups_map.into_values().collect();
-        groups.sort_by_key(|group| {
-            group.channels.first().map_or(u32::MAX, |c| normalized_source_ordinal(c.header.source_ordinal))
-        });
-        groups
-    }
-
-    fn clone_source(&self) -> Result<PlaylistSource, TuliproxError> {
-        let live = clone_stalker_query("live", self.live.as_ref())?;
-        let vod = clone_stalker_query("vod", self.vod.as_ref())?;
-        let series_roots = clone_stalker_query("series roots", self.series_roots.as_ref())?;
-        let series = clone_stalker_query("series", self.series.as_ref())?;
-
-        Ok(PlaylistSource::stalker_disk(Self {
-            app_config: Arc::clone(&self.app_config),
-            storage_path: self.storage_path.clone(),
-            input_name: Arc::clone(&self.input_name),
-            manifest: self.manifest.clone(),
-            live,
-            vod,
-            series_roots,
-            series,
-            live_count: self.live_count,
-            vod_count: self.vod_count,
-            series_roots_count: self.series_roots_count,
-            series_count: self.series_count,
-        }))
-    }
-
-    fn release_resources(&mut self, cluster: XtreamCluster) {
-        match cluster {
-            XtreamCluster::Live => self.live = None,
-            XtreamCluster::Video => self.vod = None,
-            XtreamCluster::Series => {
-                self.series_roots = None;
-                self.series = None;
-            }
-        }
-    }
-
-    async fn obtain_resources(&mut self) -> Result<(), TuliproxError> { self.reload().await }
-    fn sort_by_provider_ordinal(&mut self) {
-        warn!("Sorting by provider ordinal is not supported for disk based playlists");
-    }
-}
-
-fn clone_stalker_query(
-    label: &str,
-    source: Option<&StalkerQueryHandle>,
-) -> Result<Option<StalkerQueryHandle>, TuliproxError> {
-    source
-        .map(|(query, guard)| {
-            query.try_clone().map(|cloned_query| (cloned_query, Arc::clone(guard))).map_err(|err| {
-                TuliproxError::RepositoryPlaylist(format!("Failed to clone {label} stalker disk playlist query: {err}"))
-            })
-        })
-        .transpose()
-}
-
 macro_rules! impl_single_file_disk_source {
     ($name:ident, $key_type:ty, $entry_type:ty, $items_variant:ident) => {
       paste::paste! {
@@ -1312,9 +931,6 @@ macro_rules! impl_single_file_disk_source {
    };
 }
 
-impl_single_file_disk_source!(M3u, Arc<str>, M3uPlaylistItem, M3u);
-
-impl_single_file_disk_source!(LocalLibrary, UUIDType, XtreamPlaylistItem, SingleXtream);
 impl_single_file_disk_source!(MediaServer, UUIDType, XtreamPlaylistItem, SingleXtream);
 
 pub struct MemoryPlaylistSource {

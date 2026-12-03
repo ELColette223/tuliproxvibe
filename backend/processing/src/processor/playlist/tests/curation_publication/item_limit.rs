@@ -39,7 +39,10 @@ fn fail_late(server: &DiscoveryServer, failure: &str) {
                 compressed.extend(suffix);
             }
             let advertised = compressed.len() + usize::from(failure == "gzip-transport");
-            let mut response = format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {advertised}\r\nConnection: close\r\n\r\n").into_bytes();
+            let mut response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {advertised}\r\nConnection: close\r\n\r\n"
+            )
+            .into_bytes();
             response.extend(compressed);
             server.reply_raw(MOVIES_2, response);
         }
@@ -240,7 +243,6 @@ async fn curation_production_wiring_does_not_fall_back_to_the_generic_client() {
         epg: Vec::new(),
         processing: PipelineStats::default(),
         accepted_empty_clusters: ClusterFlags::empty(),
-        library_empty: tuliprox_repository::LibraryEmptyPublication::None,
         analytics_input: TargetAnalyticsInput::default(),
         overrides: Arc::new(crate::processor::playlist::overrides::TargetOverrideSet::empty(None)),
     };
@@ -266,7 +268,6 @@ async fn curation_failure_respects_empty_input_authorization() {
             epg: Vec::new(),
             processing: PipelineStats::default(),
             accepted_empty_clusters: if authorized { ClusterFlags::Vod } else { ClusterFlags::empty() },
-            library_empty: tuliprox_repository::LibraryEmptyPublication::None,
             analytics_input: TargetAnalyticsInput::default(),
             overrides: Arc::new(crate::processor::playlist::overrides::TargetOverrideSet::empty(None)),
         };

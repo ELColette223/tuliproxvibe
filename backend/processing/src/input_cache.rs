@@ -190,9 +190,6 @@ pub fn update_cluster_status(status: &mut InputStatus, cluster: &str, state: Clu
 }
 
 /// Replaces exactly one cluster's last snapshot while retaining its cache timestamp.
-///
-/// Stalker stores cache validity under `default`; its timestamp and state seed a
-/// per-cluster read projection without changing the cache key used by processing.
 pub fn replace_cluster_snapshot(
     status: &mut InputStatus,
     cluster: &str,
@@ -205,48 +202,12 @@ pub fn replace_cluster_snapshot(
         cluster_status.last_update = Some(snapshot);
         return true;
     }
-
-    let Some(default_status) = status.clusters.get("default") else {
-        return false;
-    };
-    status.clusters.insert(
-        cluster.to_string(),
-        ClusterStatus {
-            status: default_status.status,
-            timestamp: default_status.timestamp,
-            last_update: Some(snapshot),
-        },
-    );
-    true
-}
-
-/// Replaces a cluster read projection from the canonical `default` cache status.
-pub fn replace_cluster_snapshot_from_default_status(
-    status: &mut InputStatus,
-    cluster: &str,
-    snapshot: PersistedPlaylistUpdateClusterSnapshot,
-) -> bool {
-    let Some(default_status) = status.clusters.get("default") else {
-        return false;
-    };
-    let replacement = ClusterStatus {
-        status: default_status.status,
-        timestamp: default_status.timestamp,
-        last_update: Some(snapshot),
-    };
-    if status.clusters.get(cluster) == Some(&replacement) {
-        return false;
-    }
-    status.clusters.insert(cluster.to_string(), replacement);
-    true
+    false
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        load_input_status, replace_cluster_snapshot, replace_cluster_snapshot_from_default_status, save_input_status,
-        ClusterState, ClusterStatus, InputStatus,
-    };
+    use super::{load_input_status, replace_cluster_snapshot, save_input_status, ClusterState, InputStatus};
     use shared::model::{
         PersistedPlaylistUpdateClusterSnapshot, PersistedPlaylistUpdateTechnicalState, PlaylistUpdateDataSource,
         XtreamCluster,
@@ -321,29 +282,5 @@ mod tests {
         );
         let encoded = std::fs::read_to_string(temp.path().join(super::STATUS_FILE)).expect("persisted status");
         assert_eq!(encoded.matches("last_update").count(), 1);
-    }
-
-    #[test]
-    fn persisted_cluster_snapshot_uses_current_canonical_default_status_for_projection() {
-        let mut status = InputStatus::default();
-        status.clusters.insert(
-            "default".to_string(),
-            ClusterStatus { status: ClusterState::Failed, timestamp: 23, last_update: None },
-        );
-        status.clusters.insert(
-            XtreamCluster::Live.as_ref().to_string(),
-            ClusterStatus { status: ClusterState::Ok, timestamp: 17, last_update: None },
-        );
-        let snapshot = PersistedPlaylistUpdateClusterSnapshot {
-            source: Some(PlaylistUpdateDataSource::Provider),
-            ..PersistedPlaylistUpdateClusterSnapshot::default()
-        };
-
-        assert!(replace_cluster_snapshot_from_default_status(&mut status, XtreamCluster::Live.as_ref(), snapshot));
-
-        let projected = &status.clusters[XtreamCluster::Live.as_ref()];
-        assert_eq!(projected.status, ClusterState::Failed);
-        assert_eq!(projected.timestamp, 23);
-        assert_eq!(projected.last_update, Some(snapshot));
     }
 }

@@ -3,30 +3,14 @@ use shared::{
     error::TuliproxError,
     model::{
         ClusterFlags, EventMessage, EventSink, InputType, PlaylistGroup, PlaylistItem, PlaylistItemHeader,
-        PlaylistItemType, StagedInputType, UUIDType, XtreamCluster,
+        PlaylistItemType, UUIDType, XtreamCluster,
     },
     utils::Internable,
 };
 use std::sync::Arc;
-use tuliprox_core::model::ConfigInput;
 use tuliprox_curation::{
     CurationEvaluation, CurationMediaKind, CurationMembership, CurationSelectorKey, CurationSelectorSummary,
 };
-
-pub(in crate::processor::playlist::tests) fn apply_staged_overlay_groups(
-    provider: &ConfigInput,
-    clusters: ClusterFlags,
-    provider_groups: Vec<PlaylistGroup>,
-    staged_groups: Vec<PlaylistGroup>,
-) -> Vec<PlaylistGroup> {
-    super::super::apply_staged_overlay_groups(
-        provider,
-        StagedInputType::Xtream,
-        clusters,
-        provider_groups,
-        staged_groups,
-    )
-}
 
 #[derive(Clone, Default)]
 pub(in crate::processor::playlist::tests) struct PlaylistRunCollectSink(

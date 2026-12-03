@@ -26,7 +26,6 @@ pub(crate) struct PlaylistDownloadResult {
     pub force_updates: Vec<ClusterForceUpdate>,
     pub was_cached: bool,
     pub persisted: bool,
-    pub partial: bool,
     pub input_telemetry: Option<PlaylistUpdateInputTelemetry>,
     pending_status: Option<PendingInputStatusUpdate>,
     provider_failure_evidence: ProviderFailureEvidence,
@@ -36,16 +35,11 @@ struct PendingInputStatusUpdate {
     storage_path: PathBuf,
     status: input_cache::InputStatus,
     previous_clusters: HashMap<String, input_cache::ClusterStatus>,
-    cluster_status_source: ClusterStatusSource,
 }
 
 impl PendingInputStatusUpdate {
-    fn new(
-        storage_path: PathBuf,
-        status: input_cache::InputStatus,
-        cluster_status_source: ClusterStatusSource,
-    ) -> Self {
-        Self { storage_path, previous_clusters: status.clusters.clone(), status, cluster_status_source }
+    fn new(storage_path: PathBuf, status: input_cache::InputStatus) -> Self {
+        Self { storage_path, previous_clusters: status.clusters.clone(), status }
     }
 }
 
@@ -59,41 +53,12 @@ struct PersistedSnapshotContext {
     provider_cluster_count: usize,
 }
 
-/// Staged groups resolved against the provider groups they overlay.
-///
-/// Both directions are kept in sync, so one staged group can never overlay two provider categories
-/// and one provider category can never receive two staged groups.
-struct StagedOverlayAssignment {
-    staged_by_provider: Vec<Option<usize>>,
-    provider_by_staged: Vec<Option<usize>>,
-    has_stream_id_evidence: Vec<bool>,
-}
-
-/// One provider category a staged group shares streams with.
-struct StreamOverlap {
-    hits: usize,
-    staged_idx: usize,
-    provider_idx: usize,
-}
-
-/// Cluster-scoped category ids of a merged playlist.
-///
-/// Provider category ids are reserved up front because they are authoritative: an overlaid group
-/// keeps them, and a staged group that introduces a new category must not take them over.
-#[derive(Default)]
-struct GroupCategoryIds {
-    used: HashMap<XtreamCluster, HashSet<u32>>,
-    next_free: HashMap<XtreamCluster, u32>,
-}
-
 #[derive(Clone, Copy)]
 struct PlaylistUpdateExecutionRef<'a> {
     run_id: &'a PlaylistUpdateRunId,
     execution_order: PlaylistUpdateRunOrder,
 }
 
-// The same completion contract applies to a source job (including EPG errors)
-// and an indirect staged download, which has no separate source job.
 struct InputCompletionFacts {
     job_state: InputJobState,
     had_errors: bool,
@@ -136,16 +101,12 @@ pub struct PlaylistProcessingContext<E: EventSink, M: MetadataUpdateSink = NoopM
     pub provider_manager: Option<Arc<ActiveProviderManager>>,
     pub metadata_manager: Option<Arc<M>>,
     pub pre_processed_inputs: Option<Arc<HashSet<Arc<str>>>>,
-    pub stalker_refresh_mode: StalkerRefreshMode,
-    /// Resumable Stalker work that must remain `Pending` at input level.
-    pub partial_refresh: Arc<std::sync::atomic::AtomicBool>,
     /// Completed, nonfatal quality decisions that make only the overall run partial.
     pub had_quality_rejections: Arc<std::sync::atomic::AtomicBool>,
     pub(super) replace_target_contents: bool,
     pub(super) publication_deadline: Option<Arc<TargetReplacementDeadline>>,
     /// Optional request-local behavior for one manually selected input.
     pub input_refresh: Option<InputRefreshOverride>,
-    pub(crate) library_update_mode: LibraryUpdateMode,
     /// Inputs in maintenance: their persisted state is reused, their provider is not contacted.
     pub maintenance: Option<Arc<dyn tuliprox_core::model::MaintenanceGate>>,
     /// Plugin hooks awaited by the pipeline; [`NoPlugins`] compiles them out.
@@ -180,14 +141,11 @@ impl PlaylistProcessingContext<shared::model::NoopSink> {
             provider_manager: None,
             metadata_manager: None,
             pre_processed_inputs: None,
-            stalker_refresh_mode: StalkerRefreshMode::Complete,
-            partial_refresh: Arc::default(),
             had_quality_rejections: Arc::default(),
             replace_target_contents: false,
             imdb: ImdbRatingRuntime::default(),
             publication_deadline: None,
             input_refresh: None,
-            library_update_mode: LibraryUpdateMode::ExistingCatalog,
             maintenance: None,
             plugins: NoPlugins,
             override_status: None,
@@ -200,29 +158,27 @@ mod pipeline_transparency_tests;
 
 mod acquisition;
 mod jobs;
-mod overlay;
 mod status;
 mod telemetry;
 #[allow(unused_imports, reason = "Retains the existing module interface in production and test builds.")]
 pub(crate) use acquisition::{
     apply_playlist_loaded_hook, download_input, invalidate_input_cache_status, load_cached_input_playlist,
 };
-pub(super) use jobs::report_input_completion;
+#[cfg(any(test, feature = "test-support"))]
+use jobs::report_input_completion;
 #[allow(unused_imports, reason = "Retains the existing module interface in production and test builds.")]
 pub(crate) use jobs::{
     create_broadcast_callback, create_input_stat, download_input_epg, panicked_input_job, process_input_job,
     process_input_job_inner, process_source, process_sources, report_input_job_completion, InputDownloadResult,
     InputJobResult, InputJobState,
 };
-pub(crate) use overlay::{apply_staged_overlay_groups, should_apply_staged_overlay};
+use status::ProviderFailureEvidence;
 #[allow(unused_imports, reason = "Retains the existing module interface in production and test builds.")]
 pub(crate) use status::{
-    cluster_selected, collect_effective_skip_clusters, filter_skipped_clusters_from_source, is_input_enabled,
-    with_sequential_group,
+    collect_effective_skip_clusters, filter_skipped_clusters_from_source, is_input_enabled, with_sequential_group,
 };
-use status::{ClusterStatusSource, ProviderFailureEvidence};
-pub(crate) use telemetry::neutralize_overlaid_cluster_facts;
-pub(super) use telemetry::{cluster_is_configured, PIPELINE_TRANSPARENCY_CLUSTERS};
+#[cfg(test)]
+use telemetry::PIPELINE_TRANSPARENCY_CLUSTERS;
 #[cfg(test)]
 use telemetry::{confirm_published_cluster_counts, persisted_cluster_snapshot};
 

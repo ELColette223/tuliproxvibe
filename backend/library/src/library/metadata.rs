@@ -1,9 +1,5 @@
-use crate::library::{
-    tmdb::{TmdbCredits, TmdbNetwork, TmdbSeriesInfoEpisodeDetails},
-    ScannedMediaFile,
-};
+use crate::library::tmdb::{TmdbCredits, TmdbNetwork, TmdbSeriesInfoEpisodeDetails};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 // Source of metadata information
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,69 +272,6 @@ impl MediaMetadata {
     pub fn is_movie(&self) -> bool { matches!(self, MediaMetadata::Movie(_)) }
 
     pub fn is_series(&self) -> bool { matches!(self, MediaMetadata::Series(_)) }
-}
-
-// Metadata cache entry that links a file to its metadata
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MetadataCacheEntry {
-    pub uuid: String,
-    pub file_path: String,
-    pub file_size: u64,
-    pub file_modified: i64,
-    pub metadata: MediaMetadata,
-    #[serde(default)]
-    pub thumbnail_hash: Option<String>,
-    #[serde(default)]
-    pub thumbnail_mtime: Option<i64>,
-}
-
-impl MetadataCacheEntry {
-    // Creates a new cache entry with a generated UUID
-    pub fn new(file_path: String, file_size: u64, file_modified: i64, metadata: MediaMetadata) -> Self {
-        Self {
-            uuid: Self::generate_uuid(),
-            file_path,
-            file_size,
-            file_modified,
-            metadata,
-            thumbnail_hash: None,
-            thumbnail_mtime: None,
-        }
-    }
-
-    // Generates a simple UUID-like identifier
-    fn generate_uuid() -> String { Uuid::new_v4().to_string() }
-
-    // Checks if the file has been modified since this entry was created
-    pub fn is_file_modified(&self, file: &ScannedMediaFile, season_num: u32, episode_num: u32) -> bool {
-        match &self.metadata {
-            MediaMetadata::Movie(_) => {
-                self.file_size != file.size_bytes
-                    || self.file_modified != file.modified_timestamp
-                    || self.file_path != file.file_path
-            }
-
-            MediaMetadata::Series(series) => {
-                let Some(episodes) = series.episodes.as_ref() else {
-                    // no episodes -> update
-                    return true;
-                };
-
-                for episode in episodes {
-                    if episode.season == season_num
-                        && episode.episode == episode_num
-                        && episode.file_path == file.file_path
-                    {
-                        return episode.file_size != file.size_bytes
-                            || episode.file_modified != file.modified_timestamp;
-                    }
-                }
-
-                // episode not found -> update
-                true
-            }
-        }
-    }
 }
 
 #[cfg(test)]

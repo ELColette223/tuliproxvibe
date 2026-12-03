@@ -1,6 +1,6 @@
 use super::{
-    collect_target_task_result, stalker_checkpoint_message, target_mutated_resources, target_waiting_message,
-    wait_for_target_finalizer_slot, with_sequential_group, TargetJobResult, MAX_CONCURRENT_TARGET_FINALIZERS,
+    collect_target_task_result, target_mutated_resources, target_waiting_message, wait_for_target_finalizer_slot,
+    with_sequential_group, TargetJobResult, MAX_CONCURRENT_TARGET_FINALIZERS,
 };
 use shared::model::{ConfigTargetDto, PipelineStats};
 use std::{sync::Arc, time::Duration};
@@ -66,7 +66,6 @@ fn input_progress_message_contains_each_target_and_blocking_input() {
             assert!(messages.contains(&format!("Target '{target}' is waiting for input '{input}'")));
         }
     }
-    assert!(stalker_checkpoint_message("portal-a").contains("portal-a"));
 }
 
 #[tokio::test]

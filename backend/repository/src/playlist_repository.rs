@@ -29,23 +29,20 @@ pub use episode::{rewrite_provider_series_info_episode_virtual_id, ProviderEpiso
 use input::skipped_clusters;
 #[allow(unused_imports, reason = "Retains the existing module interface in production and test builds.")]
 pub use input::{
-    get_input_local_library_playlist_file_path, get_input_m3u_playlist_file_path,
-    get_input_media_server_playlist_file_path, load_input_playlist, load_input_playlist_as,
-    load_input_stalker_playlist, persist_input_playlist, persist_input_playlist_with_options,
+    get_input_media_server_playlist_file_path, load_input_playlist, persist_input_playlist,
+    persist_input_playlist_with_options,
 };
 #[cfg(test)]
 use persist::persist_playlist_with_mode;
 #[allow(unused_imports, reason = "Retains the existing module interface in production and test builds.")]
 pub use persist::{
-    load_input_media_server_playlist, persist_input_media_server_playlist, persist_ordinary_playlist_views,
-    persist_playlist, persist_playlist_views, persist_playlist_views_with_groups, persist_playlist_views_with_outputs,
+    persist_ordinary_playlist_views, persist_playlist, persist_playlist_views, persist_playlist_views_with_groups,
+    persist_playlist_views_with_outputs,
 };
 #[cfg(test)]
 use publication::TargetCacheReloadStage;
 #[allow(unused_imports, reason = "Retains the existing module interface in production and test builds.")]
-pub use publication::{
-    InputPlaylistPersistOptions, LibraryEmptyPublication, PlaylistPublicationPlan, TargetPlaylistPersistOptions,
-};
+pub use publication::{InputPlaylistPersistOptions, PlaylistPublicationPlan, TargetPlaylistPersistOptions};
 pub(crate) use replacement::OrdinaryPublication;
 pub use replacement::{StagePluginOutputs, StagedPluginOutput, TargetReplacementDeadline};
 pub use target::{get_target_id_mapping, load_m3u_target_storage, load_xtream_target_storage};

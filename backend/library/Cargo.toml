@@ -3,7 +3,7 @@ name = "tuliprox-library"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Local media library scanning, metadata resolution and enrichment"
+description = "Media metadata resolution, enrichment and title parsing"
 
 [lints]
 workspace = true
@@ -16,25 +16,20 @@ ignored = ["paste"]
 [dependencies]
 shared = { workspace = true }
 tuliprox-core = { workspace = true }
-blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 fancy-regex = "0.20.0"
 log.workspace = true
 paste.workspace = true
 path-clean.workspace = true
-quick-xml = { workspace = true, features = ["async-tokio", "serialize"] }
 regex.workspace = true
 reqwest = { workspace = true, features = ["default", "json", "stream", "rustls", "socks", "form", "query"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value", "preserve_order"] }
 strsim.workspace = true
-thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "fs", "process", "time", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "fs", "time", "macros"] }
 url.workspace = true
-uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 tempfile.workspace = true
-filetime.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros"] }

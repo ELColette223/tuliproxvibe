@@ -5,12 +5,11 @@
 //! while it persists: leaving them in `processing` made the storage layer reach
 //! up into the pipeline.
 //!
-//! The parsers that are not here - m3u, stalker, xmltv, hls - still name the
-//! pipeline, `iptv` or the API layer, and stay in `processing::parser` until
-//! those references are resolved.
+//! The parsers here - m3u_format, hls, ics and xtream - are pure provider
+//! wire-format handling. XMLTV and the remaining pipeline integration stay in
+//! `processing::parser` until those references are resolved.
 
 pub mod hls;
 pub mod ics;
-pub mod m3u;
 pub mod m3u_format;
 pub mod xtream;

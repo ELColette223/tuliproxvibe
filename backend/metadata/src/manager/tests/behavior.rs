@@ -516,20 +516,6 @@ fn recent_no_change_skip_requires_exact_reason_match() {
 }
 
 #[test]
-fn task_needs_provider_connection_skips_library_probe_stream() {
-    let task = UpdateTask::ProbeStream {
-        probe_scope: Arc::from("input_a"),
-        unique_id: "u1".to_string(),
-        url: "file:///movie.mkv".to_string(),
-        item_type: PlaylistItemType::LocalVideo,
-        reason: ResolveReason::MissingDetails.into(),
-        delay: 0,
-    };
-
-    assert!(!InputWorker::task_needs_provider_connection(&task, InputType::Library));
-}
-
-#[test]
 fn task_needs_provider_connection_skips_media_server_probe_stream() {
     let task = UpdateTask::ProbeStream {
         probe_scope: Arc::from("input_remote"),
@@ -540,14 +526,14 @@ fn task_needs_provider_connection_skips_media_server_probe_stream() {
         delay: 0,
     };
 
-    for input_type in [InputType::Emby, InputType::Jellyfin, InputType::Silo, InputType::Plex] {
+    for input_type in [InputType::Emby, InputType::Jellyfin] {
         assert!(!InputWorker::task_needs_provider_connection(&task, input_type));
     }
-    assert!(InputWorker::task_needs_provider_connection(&task, InputType::M3u));
+    assert!(InputWorker::task_needs_provider_connection(&task, InputType::Xtream));
 }
 
 #[test]
-fn task_needs_provider_connection_keeps_non_library_probe_stream() {
+fn task_needs_provider_connection_keeps_xtream_probe_stream() {
     let task = UpdateTask::ProbeStream {
         probe_scope: Arc::from("input_a"),
         unique_id: "u1".to_string(),
@@ -557,8 +543,8 @@ fn task_needs_provider_connection_keeps_non_library_probe_stream() {
         delay: 0,
     };
 
-    assert!(InputWorker::task_needs_provider_connection(&task, InputType::M3u));
     assert!(InputWorker::task_needs_provider_connection(&task, InputType::Xtream));
+    assert!(InputWorker::task_needs_provider_connection(&task, InputType::XtreamBatch));
 }
 
 #[test]
@@ -569,8 +555,7 @@ fn task_needs_provider_connection_keeps_live_probe() {
         delay: 0,
         interval: 60,
     };
-
-    assert!(InputWorker::task_needs_provider_connection(&task, InputType::Library));
+    assert!(InputWorker::task_needs_provider_connection(&task, InputType::Xtream));
 }
 
 #[test]
@@ -836,7 +821,7 @@ fn maintenance_is_a_transient_worker_error() {
 
 #[test]
 fn maintenance_check_precedes_probe_connection() {
-    let source = include_str!("../task_processing.rs");
+    let source = include_str!("../task_processing.rs").replace("\r\n", "\n");
     let start = source.find("pub(super) async fn process_task_static").expect("process_task_static");
     let body = &source[start..];
     // Methods are indented once, so their closing brace is `\n    }\n`.

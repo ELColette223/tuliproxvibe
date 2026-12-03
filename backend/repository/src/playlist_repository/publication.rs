@@ -2,7 +2,7 @@ use super::replacement::{OrdinaryPublication, TargetReplacementDeadline};
 use crate::xtream_repository::target_publish::{xtream_write_playlist_with_mode, TargetEmptyReplacementMode};
 use shared::{
     error::TuliproxError,
-    model::{ClusterFlags, InputPersistence, PlaylistGroup, XtreamCluster},
+    model::{ClusterFlags, PlaylistGroup, XtreamCluster},
 };
 use std::sync::Arc;
 use tuliprox_core::model::{apply_filter_to_playlist, AppConfig, ConfigTarget, TargetOutput};
@@ -34,51 +34,10 @@ pub(super) enum TargetCacheReloadStage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputPlaylistPersistOptions {
     pub accepted_empty_clusters: ClusterFlags,
-    /// Storage layout when it is not the input type's own, e.g. a `type: plugin`
-    /// input served by a media catalog provider stores a media-server catalog.
-    pub persistence: Option<InputPersistence>,
 }
 
 impl Default for InputPlaylistPersistOptions {
-    fn default() -> Self { Self { accepted_empty_clusters: ClusterFlags::empty(), persistence: None } }
-}
-
-/// Empty Library contribution proven by successful input jobs, before target transforms.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LibraryEmptyPublication {
-    #[default]
-    None,
-    /// Empty Library contribution without permission to clear the complete target/output.
-    Contribution,
-    /// All inputs are ready, non-Library inputs are populated, and no forced-empty cluster is involved.
-    /// Configured transformations may remove the remaining entries from a target or individual output.
-    FilterableContribution,
-    /// All required inputs are empty Library catalogs, or the proven complete inputs
-    /// have been reduced to an empty target/output by the configured transformations.
-    CompleteTarget,
-}
-
-impl LibraryEmptyPublication {
-    #[must_use]
-    pub const fn replaces_empty_target(self) -> bool { matches!(self, Self::CompleteTarget) }
-
-    /// Resolve the input-level authorization against the actual prepared target/output.
-    /// A plain contribution never authorizes a fully empty result from a foreign input.
-    #[must_use]
-    pub fn for_filtered_playlist(self, playlist: &[PlaylistGroup]) -> Self {
-        match self {
-            Self::FilterableContribution if !playlist_has_items(playlist) => Self::CompleteTarget,
-            Self::None | Self::Contribution | Self::FilterableContribution | Self::CompleteTarget => self,
-        }
-    }
-
-    pub(super) fn replacement_clusters(self) -> ClusterFlags {
-        match self {
-            Self::None => ClusterFlags::empty(),
-            Self::Contribution | Self::FilterableContribution => ClusterFlags::Vod | ClusterFlags::Series,
-            Self::CompleteTarget => ClusterFlags::all(),
-        }
-    }
+    fn default() -> Self { Self { accepted_empty_clusters: ClusterFlags::empty() } }
 }
 
 /// Output replacement authority derived only from a complete curation run.
@@ -174,7 +133,6 @@ pub struct TargetPlaylistPersistOptions {
     pub accepted_empty_clusters: ClusterFlags,
     pub replace_target_contents: bool,
     pub replacement_deadline: Option<Arc<TargetReplacementDeadline>>,
-    pub library_empty: LibraryEmptyPublication,
     pub publication_plan: PlaylistPublicationPlan,
 }
 
@@ -184,7 +142,6 @@ impl Default for TargetPlaylistPersistOptions {
             accepted_empty_clusters: ClusterFlags::empty(),
             replace_target_contents: false,
             replacement_deadline: None,
-            library_empty: LibraryEmptyPublication::None,
             publication_plan: PlaylistPublicationPlan::Ordinary,
         }
     }
@@ -198,10 +155,7 @@ pub(super) fn validate_target_playlist_persistence(
     if options.replace_target_contents {
         return Ok(());
     }
-    if !playlist_is_empty
-        || options.library_empty.replaces_empty_target()
-        || options.publication_plan.allows_any_empty_output()
-    {
+    if !playlist_is_empty || options.publication_plan.allows_any_empty_output() {
         return Ok(());
     }
     if options.accepted_empty_clusters.is_empty() {

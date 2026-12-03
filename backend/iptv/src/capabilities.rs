@@ -1,20 +1,7 @@
 //! What a provider has already told us about itself.
 //!
-//! Capability knowledge was scattered and then thrown away on every refresh. Whether a
-//! portal supports `get_all_channels` was inferred from the *shape of the error* it
-//! returned; which bootstrap recipe worked was discovered by walking a five-entry fallback
-//! chain from the top; which of three endpoint candidates answered was rediscovered per
-//! call. None of it survived the run, so the next refresh re-probed endpoints already
-//! known to 404 and re-walked a chain whose answer was already known.
-//!
-//! Re-probing is not free in the way a cache miss usually is. A handshake chain replayed
-//! from scratch against a portal with stale credentials looks, from the provider's side,
-//! a great deal like credential stuffing — which is the failure mode the Xtream side
-//! already carries a standing TODO about.
-//!
-//! A snapshot is a hint, never a contract: a provider that starts supporting an action is
-//! free to do so, which is what [`ProviderCapabilities::is_stale`] and the re-probe
-//! interval are for.
+//! Capability snapshots remember unsupported actions and successful endpoint selection.
+//! A snapshot is a hint, not a contract: callers can re-probe once it becomes stale.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -30,9 +17,7 @@ pub const CAPABILITY_TTL_SECS: u64 = 24 * 60 * 60;
 /// snapshot that has not changed does not rewrite the file with reshuffled contents.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderCapabilities {
-    /// Actions the provider answered in a way that means "I do not implement this".
-    /// Distinct from an action that merely failed — see
-    /// [`StalkerError::is_unsupported_catalog_action`](crate::stalker::error::StalkerError::is_unsupported_catalog_action).
+    /// Actions the provider explicitly does not implement, as opposed to calls that failed.
     #[serde(default)]
     pub unsupported_actions: BTreeSet<String>,
     /// The bootstrap recipe that last completed a handshake, so the fallback chain can

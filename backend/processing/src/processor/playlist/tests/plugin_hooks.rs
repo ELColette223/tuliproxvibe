@@ -654,7 +654,6 @@ async fn series_episode_pipeline_merges_filter_eval_report_into_caller_report() 
         fetched_playlist::FetchedPlaylist,
         processor::{
             playlist::{ingest::PlaylistProcessingContext, PlaylistUpdateRunOrder, ProcessingPipe},
-            stalker_refresh::StalkerRefreshMode,
             xtream_series::playlist_resolve_series,
         },
     };
@@ -749,13 +748,10 @@ async fn series_episode_pipeline_merges_filter_eval_report_into_caller_report() 
             provider_manager: None,
             metadata_manager: None,
             pre_processed_inputs: None,
-            stalker_refresh_mode: StalkerRefreshMode::Complete,
-            partial_refresh: Arc::default(),
             had_quality_rejections: Arc::default(),
             replace_target_contents: false,
             publication_deadline: None,
             input_refresh: None,
-            library_update_mode: crate::processor::playlist::LibraryUpdateMode::default(),
             maintenance: None,
             override_status: None,
             plugins: host,

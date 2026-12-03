@@ -2,10 +2,7 @@ use futures::TryFutureExt;
 use log::{error, warn};
 use shared::{
     error::{string_to_io_error, to_io_error, TuliproxError},
-    model::{
-        ConfigInputAliasDto, InputType, ProviderAccountIdentity, StalkerAuthMode, StalkerDeviceProfileDto,
-        StalkerEndpointPreference, StalkerInputConfigDto, StalkerMagPreset,
-    },
+    model::{ConfigInputAliasDto, InputType, ProviderAccountIdentity},
     utils::{
         get_credentials_from_url, get_credentials_from_url_str, parse_timestamp, sanitize_sensitive_info, Internable,
         PROVIDER_SCHEME_PREFIX,
@@ -39,10 +36,6 @@ const FIELD_USERNAME: &str = "username";
 const FIELD_PASSWORD: &str = "password";
 const FIELD_EXP_DATE: &str = "exp_date";
 const FIELD_ENABLED: &str = "enabled";
-const FIELD_STALKER_MAC_ADDRESS: &str = "mac_address";
-const FIELD_STALKER_AUTH_MODE: &str = "auth_mode";
-const FIELD_STALKER_MAG_PRESET: &str = "mag_preset";
-const FIELD_STALKER_ENDPOINT_PREFERENCE: &str = "endpoint_preference";
 const FIELD_UNKNOWN: &str = "?";
 const DEFAULT_COLUMNS: &[&str] =
     &[FIELD_URL, FIELD_MAX_CON, FIELD_PRIO, FIELD_NAME, FIELD_USERNAME, FIELD_PASSWORD, FIELD_EXP_DATE, FIELD_ENABLED];
@@ -84,19 +77,6 @@ pub fn compare_alias_exp_date_with_order(
 
 pub fn is_csv_file(url: &str) -> bool { url.to_lowercase().ends_with(CSV_EXTENSION) }
 
-fn build_m3u_url(base: &Url, username: Option<&str>, password: Option<&str>) -> Result<Url, url::ParseError> {
-    let base_origin = base.origin().ascii_serialization();
-    let mut url = base_origin.parse::<Url>()?.join("get.php")?;
-    {
-        let mut qp = url.query_pairs_mut();
-        qp.append_pair("username", username.unwrap_or(""));
-        qp.append_pair("password", password.unwrap_or(""));
-        qp.append_pair("type", "m3u_plus");
-    }
-
-    Ok(url)
-}
-
 fn csv_assign_mandatory_fields(alias: &mut ConfigInputAliasDto, input_type: InputType) {
     if !alias.url.is_empty() {
         let mut provider_scheme = false;
@@ -111,22 +91,11 @@ fn csv_assign_mandatory_fields(alias: &mut ConfigInputAliasDto, input_type: Inpu
                     // xtream url
                     if input_type == InputType::XtreamBatch {
                         alias.url = url.origin().ascii_serialization();
-                    } else if input_type == InputType::M3uBatch && alias.username.is_some() && alias.password.is_some()
-                    {
-                        match build_m3u_url(&url, alias.username.as_deref(), alias.password.as_deref()) {
-                            Ok(alias_url) => {
-                                alias.url = alias_url.to_string();
-                            }
-                            Err(err) => {
-                                error!("Could not build m3u url for alias {}: {err}", alias.name);
-                            }
-                        }
                     }
                 } else {
                     if input_type == InputType::XtreamBatch {
                         alias.url = url.origin().ascii_serialization();
                     }
-                    // m3u url
                     alias.username = username;
                     alias.password = password;
                 }
@@ -163,7 +132,6 @@ fn str_to_bool(val: &str) -> bool {
 
 fn csv_assign_config_input_column(
     config_input: &mut ConfigInputAliasDto,
-    input_type: InputType,
     header: &str,
     raw_value: &str,
 ) -> Result<(), io::Error> {
@@ -200,24 +168,6 @@ fn csv_assign_config_input_column(
             FIELD_ENABLED => {
                 config_input.enabled = str_to_bool(value);
             }
-            FIELD_STALKER_MAC_ADDRESS if input_type == InputType::StalkerBatch => {
-                let stalker = config_input.stalker.get_or_insert_with(StalkerInputConfigDto::default);
-                let device = stalker.device.get_or_insert_with(StalkerDeviceProfileDto::default);
-                device.mac_address = Some(value.to_string());
-            }
-            FIELD_STALKER_AUTH_MODE if input_type == InputType::StalkerBatch => {
-                let auth_mode = value.parse::<StalkerAuthMode>().map_err(to_io_error)?;
-                config_input.stalker.get_or_insert_with(StalkerInputConfigDto::default).auth_mode = auth_mode;
-            }
-            FIELD_STALKER_MAG_PRESET if input_type == InputType::StalkerBatch => {
-                let mag_preset = value.parse::<StalkerMagPreset>().map_err(to_io_error)?;
-                config_input.stalker.get_or_insert_with(StalkerInputConfigDto::default).mag_preset = mag_preset;
-            }
-            FIELD_STALKER_ENDPOINT_PREFERENCE if input_type == InputType::StalkerBatch => {
-                let endpoint_preference = value.parse::<StalkerEndpointPreference>().map_err(to_io_error)?;
-                config_input.stalker.get_or_insert_with(StalkerInputConfigDto::default).endpoint_preference =
-                    endpoint_preference;
-            }
             _ => {}
         }
     }
@@ -229,16 +179,8 @@ pub fn csv_read_inputs_from_reader(
     reader: impl BufRead,
 ) -> Result<Vec<ConfigInputAliasDto>, Error> {
     let input_type = match batch_input_type {
-        InputType::M3uBatch | InputType::M3u => InputType::M3uBatch,
         InputType::XtreamBatch | InputType::Xtream => InputType::XtreamBatch,
-        InputType::Stalker | InputType::StalkerBatch => InputType::StalkerBatch,
-        InputType::Library => InputType::Library,
-        InputType::Emby
-        | InputType::Jellyfin
-        | InputType::Silo
-        | InputType::Plex
-        | InputType::Staged
-        | InputType::Plugin => batch_input_type,
+        InputType::Emby | InputType::Jellyfin => batch_input_type,
     };
     let mut result = vec![];
     let mut default_columns = vec![];
@@ -263,10 +205,6 @@ pub fn csv_read_inputs_from_reader(
                         FIELD_PASSWORD => FIELD_PASSWORD,
                         FIELD_EXP_DATE => FIELD_EXP_DATE,
                         FIELD_ENABLED => FIELD_ENABLED,
-                        FIELD_STALKER_MAC_ADDRESS => FIELD_STALKER_MAC_ADDRESS,
-                        FIELD_STALKER_AUTH_MODE => FIELD_STALKER_AUTH_MODE,
-                        FIELD_STALKER_MAG_PRESET => FIELD_STALKER_MAG_PRESET,
-                        FIELD_STALKER_ENDPOINT_PREFERENCE => FIELD_STALKER_ENDPOINT_PREFERENCE,
                         _ => {
                             error!("Field {s} is unsupported for csv input");
                             FIELD_UNKNOWN
@@ -287,13 +225,12 @@ pub fn csv_read_inputs_from_reader(
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         };
 
         let columns: Vec<&str> = line.split(CSV_SEPARATOR).collect();
         let mut invalid = false;
         for (&header, &value) in default_columns.iter().zip(columns.iter()) {
-            if let Err(err) = csv_assign_config_input_column(&mut config_input, input_type, header, value) {
+            if let Err(err) = csv_assign_config_input_column(&mut config_input, header, value) {
                 error!("Could not parse input line: {} err: {err}", line_idx + 1);
                 invalid = true;
             }
@@ -352,7 +289,6 @@ async fn csv_write_input_to_path(file_path: &Path, aliases: &[ConfigInputAliasDt
 }
 
 fn csv_render_aliases(aliases: &[ConfigInputAliasDto]) -> String {
-    let write_stalker_fields = aliases.iter().any(|alias| alias.stalker.is_some());
     let mut content = String::new();
     content.push(HEADER_PREFIX);
     content.push_str(FIELD_NAME);
@@ -363,16 +299,6 @@ fn csv_render_aliases(aliases: &[ConfigInputAliasDto]) -> String {
     content.push(CSV_SEPARATOR);
     content.push_str(FIELD_URL);
     content.push(CSV_SEPARATOR);
-    if write_stalker_fields {
-        content.push_str(FIELD_STALKER_MAC_ADDRESS);
-        content.push(CSV_SEPARATOR);
-        content.push_str(FIELD_STALKER_AUTH_MODE);
-        content.push(CSV_SEPARATOR);
-        content.push_str(FIELD_STALKER_MAG_PRESET);
-        content.push(CSV_SEPARATOR);
-        content.push_str(FIELD_STALKER_ENDPOINT_PREFERENCE);
-        content.push(CSV_SEPARATOR);
-    }
     content.push_str(FIELD_ENABLED);
     content.push(CSV_SEPARATOR);
     content.push_str(FIELD_MAX_CON);
@@ -391,21 +317,6 @@ fn csv_render_aliases(aliases: &[ConfigInputAliasDto]) -> String {
         content.push(CSV_SEPARATOR);
         content.push_str(&alias.url);
         content.push(CSV_SEPARATOR);
-        if write_stalker_fields {
-            if let Some(stalker) = alias.stalker.as_ref() {
-                content
-                    .push_str(stalker.device.as_ref().and_then(|device| device.mac_address.as_deref()).unwrap_or(""));
-                content.push(CSV_SEPARATOR);
-                content.push_str(stalker.auth_mode.as_ref());
-                content.push(CSV_SEPARATOR);
-                content.push_str(stalker.mag_preset.as_ref());
-                content.push(CSV_SEPARATOR);
-                content.push_str(stalker.endpoint_preference.as_ref());
-            } else {
-                content.push_str(";;;");
-            }
-            content.push(CSV_SEPARATOR);
-        }
         content.push_str(if alias.enabled { "1" } else { "0" });
         content.push(CSV_SEPARATOR);
         content.push_str(&alias.max_connections.to_string());
@@ -660,26 +571,16 @@ pub async fn csv_patch_batch_append(
         .map_err(|err| TuliproxError::ConfigInput(format!("{err}")))
         .await?;
 
-    let url = if input_type == InputType::M3uBatch {
-        let base = Url::parse(base_url).map_err(|e| TuliproxError::Config(format!("{e}")))?;
-        build_m3u_url(&base, Some(username), Some(password))
-            .map_err(|e| TuliproxError::ConfigInput(format!("{e}")))?
-            .to_string()
-    } else {
-        base_url.to_string()
-    };
-
     let alias = ConfigInputAliasDto {
         id: 0,
         name: alias_name.intern(),
-        url,
+        url: base_url.to_string(),
         username: Some(username.to_string()),
         password: Some(password.to_string()),
         priority: 0,
         max_connections: 1,
         exp_date,
         enabled: true,
-        stalker: None,
     };
     aliases.push(alias);
 
@@ -913,40 +814,6 @@ pub async fn csv_patch_batch_update_credentials(
             alias.exp_date = Some(exp_date);
         }
 
-        if matches!(input_type, InputType::M3uBatch | InputType::M3u) {
-            if let Ok(mut url) = Url::parse(alias.url.as_str()) {
-                let mut pairs: Vec<(String, String)> =
-                    url.query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-                let mut has_user = false;
-                let mut has_pass = false;
-                for (k, v) in &mut pairs {
-                    if k.eq_ignore_ascii_case("username") {
-                        *v = new_username.to_string();
-                        has_user = true;
-                    } else if k.eq_ignore_ascii_case("password") {
-                        *v = new_password.to_string();
-                        has_pass = true;
-                    }
-                }
-                if has_user || has_pass {
-                    if !has_user {
-                        pairs.push(("username".to_string(), new_username.to_string()));
-                    }
-                    if !has_pass {
-                        pairs.push(("password".to_string(), new_password.to_string()));
-                    }
-                    url.query_pairs_mut().clear();
-                    {
-                        let mut qp = url.query_pairs_mut();
-                        for (k, v) in pairs {
-                            qp.append_pair(k.as_str(), v.as_str());
-                        }
-                    }
-                    alias.url = url.to_string();
-                }
-            }
-        }
-
         matched = true;
     }
 
@@ -1000,13 +867,11 @@ mod tests {
     use super::read_acl_value;
     use super::{
         csv_backup_file, csv_patch_batch_sort_by_exp_date, csv_patch_batch_update_account_states,
-        csv_read_inputs_from_path, csv_temp_path, csv_write_input_to_path, AliasExpDateSortOrder,
-        BatchAccountStateUpdate, CsvAccountPatchResult,
+        csv_read_inputs_from_path, csv_temp_path, AliasExpDateSortOrder, BatchAccountStateUpdate,
+        CsvAccountPatchResult,
     };
     use crate::csv_read_inputs_from_reader;
-    use shared::model::{
-        InputType, ProviderAccountIdentity, StalkerAuthMode, StalkerEndpointPreference, StalkerMagPreset,
-    };
+    use shared::model::{InputType, ProviderAccountIdentity};
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::{io::Cursor, path::PathBuf, sync::Arc};
@@ -1025,93 +890,6 @@ http://hd.providerline.com/get.php?username=user4&password=user4&type=m3u_plus;i
 input_1;de566567;de2345f43g5;http://provider_1.tv:80;1;2028-11-23 13:12:34
 input_2;de566567;de2345f43g5;http://provider_2.tv:8080;1;2028-12-23 13:12:34
 ";
-
-    #[test]
-    fn stalker_batch_keeps_portal_path() -> Result<(), std::io::Error> {
-        let input = "http://portal.example/c/;1;0;portal;;;1\n";
-        let aliases = csv_read_inputs_from_reader(InputType::StalkerBatch, Cursor::new(input))?;
-
-        assert_eq!(aliases[0].url, "http://portal.example/c/");
-        Ok(())
-    }
-
-    #[test]
-    fn stalker_batch_reads_optional_alias_fields_by_header() -> Result<(), std::io::Error> {
-        let input = "#endpoint_preference;url;mac_address;auth_mode;name;mag_preset\n\
-portal;http://portal.example/c/;00:1A:79:12:34:56;mac_plus_credentials;primary;mag254_strict\n\
-;http://backup.example/c/;;;backup;\n";
-        let aliases = csv_read_inputs_from_reader(InputType::StalkerBatch, Cursor::new(input))?;
-
-        let stalker = aliases
-            .first()
-            .ok_or_else(|| std::io::Error::other("missing primary Stalker alias"))?
-            .stalker
-            .as_ref()
-            .ok_or_else(|| std::io::Error::other("missing Stalker alias configuration"))?;
-        assert_eq!(stalker.auth_mode, StalkerAuthMode::MacPlusCredentials);
-        assert_eq!(stalker.mag_preset, StalkerMagPreset::Mag254Strict);
-        assert_eq!(stalker.endpoint_preference, StalkerEndpointPreference::Portal);
-        assert_eq!(stalker.device.as_ref().and_then(|device| device.mac_address.as_deref()), Some("00:1A:79:12:34:56"));
-        assert!(aliases.get(1).ok_or_else(|| std::io::Error::other("missing backup Stalker alias"))?.stalker.is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn stalker_batch_skips_alias_with_invalid_enum() -> Result<(), std::io::Error> {
-        let input = "#url;auth_mode\nhttp://portal.example/c/;invalid\n";
-        let aliases = csv_read_inputs_from_reader(InputType::StalkerBatch, Cursor::new(input))?;
-
-        assert_eq!(aliases, [] as [shared::model::ConfigInputAliasDto; 0]);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn stalker_batch_write_preserves_alias_fields() -> Result<(), std::io::Error> {
-        let input = "#name;url;mac_address;auth_mode;mag_preset;endpoint_preference\n\
-primary;http://portal.example/c/;00:1A:79:12:34:56;mac_only;mag254_strict;portal\n";
-        let aliases = csv_read_inputs_from_reader(InputType::StalkerBatch, Cursor::new(input))?;
-        let path = temp_csv_path("stalker-round-trip");
-
-        csv_write_input_to_path(&path, &aliases).await?;
-        let (_, written_aliases) = csv_read_inputs_from_path(InputType::StalkerBatch, &path).await?;
-        let _ = std::fs::remove_file(path);
-
-        let stalker = written_aliases
-            .first()
-            .ok_or_else(|| std::io::Error::other("missing persisted Stalker alias"))?
-            .stalker
-            .as_ref()
-            .ok_or_else(|| std::io::Error::other("missing persisted Stalker alias configuration"))?;
-        assert_eq!(stalker.auth_mode, StalkerAuthMode::MacOnly);
-        assert_eq!(stalker.mag_preset, StalkerMagPreset::Mag254Strict);
-        assert_eq!(stalker.endpoint_preference, StalkerEndpointPreference::Portal);
-        assert_eq!(stalker.device.as_ref().and_then(|device| device.mac_address.as_deref()), Some("00:1A:79:12:34:56"));
-        Ok(())
-    }
-
-    #[test]
-    fn test_read_inputs_xtream_as_m3u() {
-        let reader = file_reader(Cursor::new(XTREAM_BATCH));
-        let result = csv_read_inputs_from_reader(InputType::M3uBatch, reader);
-        assert!(result.is_ok());
-        let aliases = result.unwrap();
-        assert_ne!(aliases, [] as [shared::model::ConfigInputAliasDto; 0]);
-        for config in aliases {
-            assert!(config.url.contains("username"));
-        }
-    }
-
-    #[test]
-    fn test_read_inputs_m3u_as_m3u() {
-        let reader = file_reader(Cursor::new(M3U_BATCH));
-        let result = csv_read_inputs_from_reader(InputType::M3uBatch, reader);
-        assert!(result.is_ok());
-        let aliases = result.unwrap();
-        assert_ne!(aliases, [] as [shared::model::ConfigInputAliasDto; 0]);
-        for config in aliases {
-            assert!(config.url.contains("username"));
-        }
-    }
 
     #[test]
     fn test_read_inputs_xtream_as_xtream() {
@@ -1135,17 +913,6 @@ primary;http://portal.example/c/;00:1A:79:12:34:56;mac_only;mag254_strict;portal
         for config in aliases {
             assert!(!config.url.contains("username"));
         }
-    }
-
-    #[test]
-    fn test_read_inputs_xtream_as_stalker_batch() {
-        let reader = file_reader(Cursor::new(XTREAM_BATCH));
-        let aliases = csv_read_inputs_from_reader(InputType::StalkerBatch, reader).expect("stalker batch aliases");
-        assert_eq!(aliases.len(), 2);
-        // Aliases must NOT materialize a stalker block of their own — they
-        // inherit the parent input's stalker configuration in `as_input`.
-        assert!(aliases.iter().all(|alias| alias.stalker.is_none()));
-        assert!(aliases.iter().all(|alias| !alias.url.contains("username")));
     }
 
     fn temp_csv_path(test_name: &str) -> PathBuf {

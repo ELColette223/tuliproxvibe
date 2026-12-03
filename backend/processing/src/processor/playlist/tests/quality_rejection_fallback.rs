@@ -240,9 +240,6 @@ fn processing_context_with_events<E: EventSink>(storage_dir: &Path, events: E) -
         metadata_manager: None,
         pre_processed_inputs: None,
         input_refresh: None,
-        library_update_mode: LibraryUpdateMode::ExistingCatalog,
-        stalker_refresh_mode: StalkerRefreshMode::Complete,
-        partial_refresh: Arc::new(AtomicBool::new(false)),
         had_quality_rejections: Arc::new(AtomicBool::new(false)),
         replace_target_contents: false,
         publication_deadline: None,
@@ -586,7 +583,6 @@ fn input_with_aliases(root_url: &str, aliases: &[(&str, &str)]) -> Arc<ConfigInp
                 max_connections: 1,
                 exp_date: None,
                 enabled: true,
-                stalker: None,
             })
             .collect(),
     );
@@ -704,6 +700,28 @@ async fn a_login_error_other_than_a_refusal_does_not_switch_to_an_alias() {
 }
 
 #[tokio::test]
+async fn an_input_that_failed_in_this_run_is_not_fetched_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let server = login_status_server(reqwest::StatusCode::UNAUTHORIZED);
+    let ctx = processing_context_with_events(temp.path(), CollectSink::default());
+    let input = test_input(&server.base_url, ConfigInputUpdateQualityDto::default(), 0, &[]);
+
+    let mut first = download_input(&ctx, &input).await;
+    assert!(!first.errors.is_empty(), "a refused provider login should fail");
+    assert!(first.source.is_empty());
+
+    let mut second = download_input(&ctx, &input).await;
+    assert!(second.source.is_empty());
+    assert_eq!(
+        second.errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        first.errors.iter().take(1).map(ToString::to_string).collect::<Vec<_>>(),
+        "a later source sees the first failure"
+    );
+    assert!(!ctx.is_input_downloaded(&input.name).await);
+    assert_requested_actions(server.finish(), &["login", "get_account_info"]);
+}
+
+#[tokio::test]
 async fn mixed_in_memory_update_keeps_rejected_vod_ready_and_marks_the_run_partial() {
     let temp = tempfile::tempdir().expect("temporary storage");
     let server = TestXtreamServer::start([2, 1, 2]);
@@ -778,66 +796,6 @@ async fn mixed_in_memory_update_keeps_rejected_vod_ready_and_marks_the_run_parti
             "get_series",
         ],
     );
-}
-
-#[tokio::test]
-async fn coderabbit_stalker_global_failures_mark_only_requested_non_skipped_clusters() {
-    use crate::processor::stalker::{download_stalker_playlist, StalkerCluster};
-
-    #[derive(Clone, Copy, Debug)]
-    enum FailurePoint {
-        Portal,
-        Client,
-        Storage,
-        Handshake,
-    }
-
-    for failure in [FailurePoint::Portal, FailurePoint::Client, FailurePoint::Storage, FailurePoint::Handshake] {
-        for requested in [None, Some(vec![StalkerCluster::Live, StalkerCluster::Series])] {
-            let temp = tempfile::tempdir().unwrap();
-            let ctx = processing_context(temp.path());
-            let server = TestXtreamServer::start_with_responses(HashMap::from([("handshake".into(), "{}".into())]));
-            let mut input =
-                (*test_input(&server.base_url, ConfigInputUpdateQualityDto::default(), 0, &[XtreamCluster::Live]))
-                    .clone();
-            input.input_type = InputType::Stalker;
-            input.stalker = Some(tuliprox_core::model::StalkerInputConfig::default());
-            match failure {
-                FailurePoint::Portal => input.url.clear(),
-                FailurePoint::Client => input.url = "://invalid-url".into(),
-                FailurePoint::Storage => {
-                    let path = input_storage_path(&ctx, &input).await;
-                    tokio::fs::write(path.join("stalker"), b"not a directory").await.unwrap();
-                }
-                FailurePoint::Handshake => {}
-            }
-            let fetch = download_stalker_playlist(
-                &ctx.config,
-                &ctx.client,
-                &input,
-                requested.as_deref(),
-                StalkerRefreshMode::Complete,
-                true,
-                UpdateQualityPolicy::Enforce,
-            )
-            .await;
-            let expected = if requested.is_some() {
-                vec![XtreamCluster::Series]
-            } else {
-                vec![XtreamCluster::Video, XtreamCluster::Series]
-            };
-            assert_eq!(fetch.failed_clusters, expected, "{failure:?}");
-            assert_eq!(fetch.errors.len(), 1, "{failure:?}");
-            assert!(!fetch.is_ok());
-            assert!(fetch.quality_acceptances.is_empty() && fetch.quality_rejections.is_empty());
-            assert_eq!(fetch.force_updates.len(), 0);
-            let requests = server.finish();
-            match failure {
-                FailurePoint::Handshake => assert_ne!(requests.len(), 0),
-                FailurePoint::Portal | FailurePoint::Client | FailurePoint::Storage => assert_eq!(requests.len(), 0),
-            }
-        }
-    }
 }
 
 #[tokio::test]
@@ -1185,7 +1143,7 @@ async fn pipeline_transparency_shows_failure_survives_xtream_fetch_and_reload() 
             test_input(&server.base_url, ConfigInputUpdateQualityDto { live: 100, vod: 100, series: 0 }, 0, &[]);
         seed_baseline(&ctx, &input).await;
         set_refresh_policy(&mut ctx, &input, InputRefreshPolicy::FORCE);
-        let mut result = download_input(&ctx, &input, false).await;
+        let mut result = download_input(&ctx, &input).await;
         assert_eq!(result.update_state(), PlaylistUpdateState::Failure);
         assert!(!result.errors.is_empty());
         let telemetry = result.input_telemetry.as_ref().unwrap();
@@ -1230,7 +1188,7 @@ async fn pipeline_transparency_normal_policy_reuses_a_valid_cluster_cache() {
     seed_valid_cluster_cache(&ctx, &input).await;
     set_refresh_policy(&mut ctx, &input, InputRefreshPolicy::NORMAL);
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty());
@@ -1255,7 +1213,7 @@ async fn assert_provider_acquisition_survives_in_run_reuse(policy: InputRefreshP
     seed_baseline(&ctx, &input).await;
     set_refresh_policy(&mut ctx, &input, policy);
 
-    let mut first = download_input(&ctx, &input, false).await;
+    let mut first = download_input(&ctx, &input).await;
 
     assert!(first.errors.is_empty(), "first provider acquisition failed: {:?}", first.errors);
     assert!(first.storage_error.is_none());
@@ -1277,7 +1235,7 @@ async fn assert_provider_acquisition_survives_in_run_reuse(policy: InputRefreshP
 
     // A second source/target in the same run reuses the persisted input. It is not a
     // second acquisition and therefore must not emit replacement cache telemetry.
-    let mut reused = download_input(&ctx, &input, false).await;
+    let mut reused = download_input(&ctx, &input).await;
 
     assert!(reused.errors.is_empty(), "in-run reuse failed: {:?}", reused.errors);
     assert!(reused.storage_error.is_none());
@@ -1323,7 +1281,7 @@ async fn in_run_reuse_for_parallel_sources_emits_exactly_one_provider_acquisitio
     set_refresh_policy(&mut ctx, &input, InputRefreshPolicy::FORCE);
 
     let (mut first_source, mut second_source) =
-        tokio::join!(download_input(&ctx, &input, false), download_input(&ctx, &input, false));
+        tokio::join!(download_input(&ctx, &input), download_input(&ctx, &input));
 
     assert!(first_source.errors.is_empty(), "first source failed: {:?}", first_source.errors);
     assert!(second_source.errors.is_empty(), "second source failed: {:?}", second_source.errors);
@@ -1362,7 +1320,7 @@ async fn refresh_policy_bypasses_valid_cache_and_keeps_quality_enforced() {
     seed_valid_cluster_cache(&ctx, &input).await;
     set_refresh_policy(&mut ctx, &input, InputRefreshPolicy::REFRESH);
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty());
@@ -1427,7 +1385,6 @@ async fn force_policy_bypasses_valid_cache_and_quality_and_accepts_an_empty_clus
     assert_eq!(
         PlaylistRunSignals {
             has_error: !result.errors.is_empty(),
-            has_pending_stalker_refresh: ctx.partial_refresh.load(Ordering::Acquire),
             has_quality_rejections: ctx.had_quality_rejections.load(Ordering::Acquire),
         }
         .state(),
@@ -1490,7 +1447,6 @@ async fn force_empty_vod_is_published_to_xtream_target_and_memory_cache() {
     install_source(&ctx, &input, &target);
     set_refresh_policy(&mut ctx, &input, InputRefreshPolicy::FORCE);
     let app_config = Arc::clone(&ctx.config);
-    let pending_refresh = Arc::clone(&ctx.partial_refresh);
     let quality_rejections = Arc::clone(&ctx.had_quality_rejections);
 
     let (_, target_stats, errors) = process_source(0, Arc::new(ctx)).await;
@@ -1500,12 +1456,8 @@ async fn force_empty_vod_is_published_to_xtream_target_and_memory_cache() {
     assert_eq!(target_stats.len(), 1);
     assert!(target_stats[0].success);
     assert_eq!(
-        PlaylistRunSignals {
-            has_error: false,
-            has_pending_stalker_refresh: pending_refresh.load(Ordering::Acquire),
-            has_quality_rejections: quality_rejections.load(Ordering::Acquire),
-        }
-        .state(),
+        PlaylistRunSignals { has_error: false, has_quality_rejections: quality_rejections.load(Ordering::Acquire) }
+            .state(),
         PlaylistUpdateState::Success
     );
     assert_target_counts(&app_config, &target, [2, 0, 1]).await;
@@ -1536,7 +1488,6 @@ async fn force_fully_empty_result_clears_the_xtream_target() {
     install_source(&ctx, &input, &target);
     set_refresh_policy(&mut ctx, &input, InputRefreshPolicy::FORCE);
     let app_config = Arc::clone(&ctx.config);
-    let pending_refresh = Arc::clone(&ctx.partial_refresh);
     let quality_rejections = Arc::clone(&ctx.had_quality_rejections);
 
     let (_, target_stats, errors) = process_source(0, Arc::new(ctx)).await;
@@ -1546,12 +1497,8 @@ async fn force_fully_empty_result_clears_the_xtream_target() {
     assert_eq!(target_stats.len(), 1);
     assert!(target_stats[0].success);
     assert_eq!(
-        PlaylistRunSignals {
-            has_error: false,
-            has_pending_stalker_refresh: pending_refresh.load(Ordering::Acquire),
-            has_quality_rejections: quality_rejections.load(Ordering::Acquire),
-        }
-        .state(),
+        PlaylistRunSignals { has_error: false, has_quality_rejections: quality_rejections.load(Ordering::Acquire) }
+            .state(),
         PlaylistUpdateState::Success
     );
     assert_target_counts(&app_config, &target, [0, 0, 0]).await;
@@ -1640,7 +1587,7 @@ async fn force_policy_retains_a_cluster_after_a_technical_parse_failure() {
     seed_baseline(&ctx, &input).await;
     set_refresh_policy(&mut ctx, &input, InputRefreshPolicy::FORCE);
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(!result.errors.is_empty(), "malformed VOD response must remain a technical error");
@@ -1704,7 +1651,7 @@ async fn in_memory_series_quality_compares_catalog_rows_with_an_enriched_baselin
         Some(1)
     );
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty(), "Series update failed: {:?}", result.errors);
@@ -1752,7 +1699,7 @@ async fn in_memory_quality_rejection_counts_duplicate_provider_ids_once_and_reta
     );
     seed_live_baseline(&ctx, &input, first_provider_id).await;
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty(), "duplicate rejection must not become an error: {:?}", result.errors);
@@ -1813,7 +1760,7 @@ async fn in_memory_quality_accepts_unique_population_and_persists_the_last_dupli
     );
     seed_live_baseline(&ctx, &input, first_provider_id).await;
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty(), "deduplicated acceptance failed: {:?}", result.errors);
@@ -1843,53 +1790,6 @@ async fn in_memory_quality_accepts_unique_population_and_persists_the_last_dupli
         Some(100)
     );
     assert_requested_actions(requests, &["login", "get_live_categories", "get_live_streams"]);
-}
-
-#[tokio::test]
-async fn m3u_update_quality_enforces_the_existing_cluster_threshold() {
-    let temp = tempfile::tempdir().expect("temporary storage");
-    let playlist_path = temp.path().join("input.m3u");
-    tokio::fs::write(
-        &playlist_path,
-        "#EXTM3U\n#EXTINF:-1,Old One\nhttp://old.example/1\n#EXTINF:-1,Old Two\nhttp://old.example/2\n",
-    )
-    .await
-    .expect("initial M3U fixture");
-    let options = ConfigInputOptionsDto {
-        update_quality: ConfigInputUpdateQualityDto { live: 100, vod: 0, series: 0 },
-        ..ConfigInputOptionsDto::default()
-    };
-    let input = Arc::new(ConfigInput {
-        id: 2,
-        name: "m3u-quality-guard".intern(),
-        input_type: InputType::M3u,
-        url: playlist_path.to_string_lossy().into_owned(),
-        enabled: true,
-        options: Some(ConfigInputOptions::from(&options)),
-        ..ConfigInput::default()
-    });
-    let initial_ctx = processing_context(temp.path());
-
-    let mut initial = download_input(&initial_ctx, &input, false).await;
-
-    assert!(initial.errors.is_empty(), "initial M3U download failed: {:?}", initial.errors);
-    assert_eq!(initial.quality_rejections.len(), 0);
-    assert_eq!(initial.source.get_channel_count(), 2);
-
-    tokio::fs::write(&playlist_path, "#EXTM3U\n#EXTINF:-1,New\nhttp://new.example/1\n")
-        .await
-        .expect("replacement M3U fixture");
-    let refreshed_ctx = processing_context(temp.path());
-    let mut refreshed = download_input(&refreshed_ctx, &input, false).await;
-
-    assert!(refreshed.errors.is_empty(), "replacement M3U download failed: {:?}", refreshed.errors);
-    assert!(refreshed.storage_error.is_none());
-    assert_eq!(refreshed.quality_rejections.len(), 1);
-    assert_eq!(refreshed.quality_rejections[0].cluster, XtreamCluster::Live);
-    assert_eq!(refreshed.source.get_channel_count(), 2);
-    let mut reloaded =
-        load_input_playlist(&refreshed_ctx.config, &input, None).await.expect("replacement M3U should be persisted");
-    assert_eq!(reloaded.get_channel_count(), 2);
 }
 
 #[tokio::test]
@@ -1925,12 +1825,11 @@ async fn quality_rejection_for_only_requested_vod_loads_complete_persisted_input
     );
     input_cache::save_input_status(&storage_path, &status);
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty(), "quality rejection must not become an error: {:?}", result.errors);
     assert!(result.storage_error.is_none());
-    assert!(!result.partial);
     assert_eq!(result.job_state(), InputJobState::Ready);
     assert_eq!(result.quality_rejections.len(), 1);
     assert_eq!(
@@ -1973,7 +1872,7 @@ async fn all_requested_clusters_rejected_load_the_complete_unchanged_baseline() 
     let input = test_input(&server.base_url, ConfigInputUpdateQualityDto { live: 100, vod: 100, series: 100 }, 0, &[]);
     seed_baseline(&ctx, &input).await;
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty(), "quality rejections must not become errors: {:?}", result.errors);
@@ -2021,7 +1920,7 @@ async fn quality_rejection_for_empty_bootstrap_does_not_invent_a_baseline() {
         &[XtreamCluster::Live, XtreamCluster::Series],
     );
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
     let requests = server.finish();
 
     assert!(result.errors.is_empty(), "unexpected bootstrap errors: {:?}", result.errors);
@@ -2044,11 +1943,9 @@ async fn quality_rejection_for_empty_bootstrap_does_not_invent_a_baseline() {
     assert_requested_actions(requests, &["login", "get_vod_categories", "get_vod_streams"]);
 }
 
-mod m3u_update_quality;
 mod manual_update_integration;
 mod persisted_input_status;
 mod replacement_outputs;
-mod staged_completion;
 mod target_staging;
 
 struct FixedGate(&'static str);
@@ -2069,7 +1966,7 @@ async fn maintenance_input_uses_persisted_playlist_without_download() {
     seed_baseline(&ctx, &input).await;
     ctx.maintenance = Some(Arc::new(FixedGate("quality-provider")));
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
 
     assert!(result.errors.is_empty(), "maintenance must not fail the input: {:?}", result.errors);
     let baseline_channels: usize = baseline_groups().iter().map(|group| group.channels.len()).sum();
@@ -2085,7 +1982,7 @@ async fn maintenance_input_without_cache_contributes_nothing() {
     let input = test_input(&server.base_url, quality_95(), 0, &[]);
     ctx.maintenance = Some(Arc::new(FixedGate("quality-provider")));
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
 
     assert!(result.errors.is_empty(), "a missing cache is not an error in maintenance: {:?}", result.errors);
     assert_eq!(result.source.get_channel_count(), 0);
@@ -2101,7 +1998,7 @@ async fn input_not_in_maintenance_still_downloads() {
     seed_baseline(&ctx, &input).await;
     ctx.maintenance = Some(Arc::new(FixedGate("some-other-input")));
 
-    let mut result = download_input(&ctx, &input, false).await;
+    let mut result = download_input(&ctx, &input).await;
 
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert_eq!(result.source.get_channel_count(), 6);
@@ -2143,7 +2040,7 @@ async fn maintenance_input_skips_epg_download_and_keeps_existing_file() {
 
 #[test]
 fn resolve_stage_checks_maintenance_before_any_provider_work() {
-    let source = include_str!("../target.rs");
+    let source = include_str!("../target.rs").replace("\r\n", "\n");
     let start = source.find("pub(crate) async fn playlist_resolve<").expect("playlist_resolve");
     let body = &source[start..];
     let body = &body[..body.find("\n}\n").expect("function end")];
@@ -2151,8 +2048,6 @@ fn resolve_stage_checks_maintenance_before_any_provider_work() {
     let series = body.find("playlist_resolve_series(").expect("series resolve call");
     assert!(gate < series, "the gate must run before resolve and probe");
 }
-
-mod cluster_status_evidence;
 
 #[tokio::test]
 async fn replace_target_contents_respects_normal_cache_and_only_changes_selected_targets() {

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn pipeline_transparency_telemetry_reports_non_cluster_cache_without_synthetic_clusters() {
     let telemetry = input_telemetry_for_fetch(
-        &input(InputType::Plex),
+        &input(InputType::Emby),
         InputRefreshPolicy::NORMAL,
         PlaylistUpdateDataSource::Cache,
         &[],

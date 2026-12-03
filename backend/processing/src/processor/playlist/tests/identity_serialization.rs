@@ -1,22 +1,21 @@
 use super::{
-    apply_staged_overlay_groups, exec_rename, execute_pipe, map_channel, playlist_update_run_result,
-    report_input_job_completion, test_group, InputJobState, PlaylistRunCollectSink,
+    exec_rename, execute_pipe, map_channel, playlist_update_run_result, report_input_job_completion, InputJobState,
+    PlaylistRunCollectSink,
 };
 use crate::fetched_playlist::FetchedPlaylist;
 use shared::{
     error::TuliproxError,
     foundation::{get_filter, MapperScript},
     model::{
-        ClusterFlags, ConfigRenameDto, ConfigTargetDto, EventMessage, FieldSetAccessor, InputType, ItemField,
-        M3uPlaylistItem, NoPlugins, PlaylistEntry, PlaylistGroup, PlaylistItem, PlaylistItemHeader, PlaylistItemType,
+        ConfigRenameDto, ConfigTargetDto, EventMessage, FieldSetAccessor, InputType, ItemField, M3uPlaylistItem,
+        NoPlugins, PlaylistEntry, PlaylistGroup, PlaylistItem, PlaylistItemHeader, PlaylistItemType,
         PlaylistUpdateRunId, PlaylistUpdateRunOrder, PlaylistUpdateState, XtreamCluster, XtreamPlaylistItem,
     },
     utils::Internable,
 };
 use std::collections::HashSet;
 use tuliprox_core::model::{
-    CompiledMapping, CompiledMappingRule, ConfigInput, ConfigInputFlags, ConfigInputOptions, ConfigRename,
-    ConfigTarget, MappingProgram,
+    CompiledMapping, CompiledMappingRule, ConfigInput, ConfigRename, ConfigTarget, MappingProgram,
 };
 use tuliprox_repository::MemoryPlaylistSource;
 
@@ -330,102 +329,6 @@ fn messagepack_playlist_items_preserve_upstream_user_agent() -> Result<(), Box<d
     assert_eq!(m3u.upstream_user_agent.as_deref(), Some("Provider-UA"));
     assert_eq!(xtream.upstream_user_agent.as_deref(), Some("Provider-UA"));
     Ok(())
-}
-
-#[test]
-fn staged_xtream_overlay_recomputes_uuid_on_group_load() {
-    let provider = ConfigInput {
-        name: "provider".intern(),
-        input_type: InputType::Xtream,
-        url: "http://provider.example".to_string(),
-        username: Some("real-user".to_string()),
-        password: Some("real-pass".to_string()),
-        options: Some(ConfigInputOptions {
-            flags: ConfigInputFlags::XtreamLiveStreamUsePrefix.into(),
-            ..ConfigInputOptions::defaults().clone()
-        }),
-        ..Default::default()
-    };
-    let mut staged_live = test_group(XtreamCluster::Live, "staged-live", "staged");
-    staged_live.channels[0].header.id = "11203".intern();
-    staged_live.channels[0].header.freeze_input_stream_id();
-    staged_live.channels[0].header.url = "http://iptvhost.example/live/fake-user/fake-pass/11203.ts".intern();
-    staged_live.channels[0].header.gen_uuid();
-    let old_uuid = *staged_live.channels[0].header.get_uuid();
-
-    let mut groups = apply_staged_overlay_groups(&provider, ClusterFlags::Live, Vec::new(), vec![staged_live]);
-
-    assert_eq!(groups[0].channels[0].header.input_name.as_ref(), "provider");
-    let reconstructed_url = "http://provider.example/live/real-user/real-pass/11203.ts";
-    assert_eq!(groups[0].channels[0].header.url.as_ref(), reconstructed_url);
-    assert_eq!(groups[0].channels[0].header.get_input_stream_id().as_deref(), Some("11203"));
-
-    groups[0].on_load();
-
-    let expected_uuid = shared::utils::generate_runtime_playlist_uuid(
-        "provider",
-        "11203",
-        shared::model::PlaylistItemType::Live,
-        reconstructed_url,
-    );
-    assert_ne!(groups[0].channels[0].header.get_uuid(), &old_uuid);
-    assert_eq!(groups[0].channels[0].header.get_uuid(), &expected_uuid);
-    assert_eq!(groups[0].channels[0].header.get_input_stream_id().as_deref(), Some("11203"));
-}
-
-#[tokio::test]
-async fn execute_pipe_with_mapper_rewriting_url_preserves_input_url() {
-    let input = ConfigInput { input_type: InputType::M3u, ..ConfigInput::default() };
-    let item = PlaylistItem {
-        header: PlaylistItemHeader {
-            id: "origin-alpha".intern(),
-            url: "http://provider.example/live/stream.m3u8".intern(),
-            ..Default::default()
-        },
-    };
-    let source = MemoryPlaylistSource::new(vec![PlaylistGroup {
-        id: 1,
-        title: "Group".intern(),
-        channels: vec![item],
-        xtream_cluster: XtreamCluster::Live,
-    }])
-    .into_source();
-    let mut fetched = FetchedPlaylist { input: &input, source, epg: None };
-    let mut duplicates = HashSet::new();
-
-    let mapping = CompiledMapping {
-        rules: vec![CompiledMappingRule {
-            name: None,
-            filter: get_filter(r#"name ~ ".*""#, None).expect("filter should parse"),
-            program: MappingProgram::Dsl(
-                MapperScript::parse(r#"@url = "http://mapped.example/live/rewritten.m3u8""#, None)
-                    .expect("mapper should parse"),
-            ),
-        }],
-        ..Default::default()
-    };
-    let mut target = ConfigTarget::from(&ConfigTargetDto::default());
-    target.mapping = std::sync::Arc::new(arc_swap::ArcSwapOption::from(Some(std::sync::Arc::new(
-        tuliprox_core::model::CompiledTargetMappings::new(vec![std::sync::Arc::new(mapping)]),
-    ))));
-
-    let pipe = vec![tuliprox_core::model::TransformStage::Map];
-    let (mut processed, _outcome) =
-        execute_pipe(&target, &pipe, &mut fetched, &mut duplicates, false, None, &NoPlugins, None)
-            .await
-            .expect("target processing should succeed");
-    let groups = processed.source.take_groups();
-    let channel = &groups[0].channels[0];
-
-    assert_eq!(channel.header.url.as_ref(), "http://mapped.example/live/rewritten.m3u8");
-    assert_eq!(channel.header.input_url.as_ref(), "http://provider.example/live/stream.m3u8");
-
-    let xtream = XtreamPlaylistItem::from(channel);
-    let m3u = M3uPlaylistItem::from(channel);
-    assert_eq!(xtream.input_url.as_ref(), "http://provider.example/live/stream.m3u8");
-    assert_eq!(m3u.input_url.as_ref(), "http://provider.example/live/stream.m3u8");
-    assert_eq!(xtream.override_source_url().as_ref(), "http://provider.example/live/stream.m3u8");
-    assert_eq!(m3u.override_source_url().as_ref(), "http://provider.example/live/stream.m3u8");
 }
 
 #[tokio::test]

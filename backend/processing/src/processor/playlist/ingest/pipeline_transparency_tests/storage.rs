@@ -163,11 +163,7 @@ fn persisted_cluster_snapshot_keeps_policy_source_and_disabled_guard_independent
 #[tokio::test]
 async fn persisted_cluster_snapshot_final_status_boundary_replaces_provider_with_cache_without_history() {
     let temp = tempfile::tempdir().expect("temporary status directory");
-    let mut pending = PendingInputStatusUpdate::new(
-        temp.path().to_path_buf(),
-        input_cache::InputStatus::default(),
-        ClusterStatusSource::PerCluster,
-    );
+    let mut pending = PendingInputStatusUpdate::new(temp.path().to_path_buf(), input_cache::InputStatus::default());
     pending.status.clusters.insert(
         XtreamCluster::Live.as_ref().to_string(),
         input_cache::ClusterStatus { status: input_cache::ClusterState::Ok, timestamp: 17, last_update: None },
@@ -217,11 +213,7 @@ async fn persisted_cluster_snapshot_final_status_boundary_replaces_provider_with
     };
     let mut cache_result = PlaylistDownloadResult::new(Vec::new(), Vec::new(), true, false)
         .with_input_telemetry(cache_telemetry)
-        .with_pending_status(PendingInputStatusUpdate::new(
-            temp.path().to_path_buf(),
-            provider_status,
-            ClusterStatusSource::PerCluster,
-        ));
+        .with_pending_status(PendingInputStatusUpdate::new(temp.path().to_path_buf(), provider_status));
 
     persist_finalized_cluster_snapshots(&mut cache_result, Some(InputRefreshPolicy::NORMAL), None).await;
 
@@ -254,8 +246,7 @@ async fn persisted_cluster_snapshot_merges_only_uncontested_changes() {
         ..Default::default()
     };
     input_cache::save_input_status(temp.path(), &original);
-    let mut pending =
-        PendingInputStatusUpdate::new(temp.path().to_path_buf(), original, ClusterStatusSource::PerCluster);
+    let mut pending = PendingInputStatusUpdate::new(temp.path().to_path_buf(), original);
     pending.status.clusters.insert(XtreamCluster::Live.as_ref().into(), cluster(2));
     pending.status.clusters.insert(XtreamCluster::Video.as_ref().into(), cluster(2));
     pending.status.clusters.remove(XtreamCluster::Series.as_ref());
@@ -279,34 +270,6 @@ async fn persisted_cluster_snapshot_merges_only_uncontested_changes() {
     assert!(!status.clusters.contains_key(XtreamCluster::Series.as_ref()));
     assert_eq!(status.last_input_update.unwrap().timestamp, 3);
     assert_eq!(status.epg_sources[0].fetched_at, Some(3));
-}
-
-#[test]
-fn persisted_cluster_snapshot_discards_unproven_staged_overlay_facts() {
-    let mut telemetry = PlaylistUpdateInputTelemetry {
-        refresh_policy: InputRefreshPolicy::FORCE,
-        source: None,
-        clusters: vec![PlaylistUpdateClusterTelemetry {
-            cluster: XtreamCluster::Video,
-            requested: true,
-            source: Some(PlaylistUpdateDataSource::Provider),
-            baseline_count: Some(100),
-            candidate_count: Some(95),
-            active_count: Some(95),
-            threshold: Some(90),
-            quality: Some(95),
-            decision: Some(PlaylistUpdateClusterDecision::Accepted),
-            technical_state: None,
-        }],
-    };
-    neutralize_overlaid_cluster_facts(&mut telemetry, ClusterFlags::Vod);
-
-    let snapshot = persisted_cluster_snapshot(
-        cluster(&telemetry, XtreamCluster::Video),
-        completed_snapshot_context(telemetry.refresh_policy, Some(InputRefreshPolicy::FORCE), 0),
-    );
-
-    assert_eq!(snapshot, PersistedPlaylistUpdateClusterSnapshot::default());
 }
 
 #[test]

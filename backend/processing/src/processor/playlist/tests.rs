@@ -5,11 +5,10 @@ use shared::{
     foundation::{get_filter, MapperScript},
     model::{
         ClusterFlags, ConfigInputDto, ConfigTargetDto, ConfigTargetOptions, M3uTargetOutputDto, MappingStage,
-        PersistedPlaylistUpdateClusterSnapshot, PersistedPlaylistUpdateQualityDecision,
-        PersistedPlaylistUpdateTechnicalState, PlaylistItem, PlaylistItemHeader, PlaylistItemType,
-        PlaylistUpdateClusterDecision, PlaylistUpdateDataSource, PlaylistUpdateRunOrder, TargetOutputDto,
-        TraktApiConfigDto, TraktCatalogSelection, TraktConfigDto, TraktContentType, TraktListConfigDto, UUIDType,
-        XtreamCluster, XtreamPlaylistItem, XtreamTargetOutputDto,
+        PersistedPlaylistUpdateClusterSnapshot, PersistedPlaylistUpdateTechnicalState, PlaylistItem,
+        PlaylistItemHeader, PlaylistItemType, PlaylistUpdateClusterDecision, PlaylistUpdateDataSource,
+        PlaylistUpdateRunOrder, TargetOutputDto, TraktApiConfigDto, TraktCatalogSelection, TraktConfigDto,
+        TraktContentType, TraktListConfigDto, UUIDType, XtreamCluster, XtreamPlaylistItem, XtreamTargetOutputDto,
     },
     utils::Internable,
 };
@@ -21,8 +20,6 @@ mod curation_publication;
 mod mapping_stage;
 
 mod curation_effect_gate;
-
-mod sampling_trigger;
 
 mod watch_contexts;
 
@@ -191,13 +188,11 @@ mod probe_details;
 
 mod scheduling;
 
-mod staged_overlay;
-
 mod support;
 
 mod overrides;
 
 use self::support::{
-    apply_staged_overlay_groups, catalog_membership, catalog_test_item, complete_catalog_evaluation,
-    playlist_update_run_result, test_group, PlaylistRunCollectSink,
+    catalog_membership, catalog_test_item, complete_catalog_evaluation, playlist_update_run_result, test_group,
+    PlaylistRunCollectSink,
 };

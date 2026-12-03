@@ -280,9 +280,7 @@ impl InputWorker {
         match task {
             UpdateTask::ProbeLive { .. } => true,
             // Local library and media-server probing must not depend on IPTV provider capacity.
-            UpdateTask::ProbeStream { .. } => {
-                !(matches!(input_type, InputType::Library) || input_type.is_media_server())
-            }
+            UpdateTask::ProbeStream { .. } => !input_type.is_media_server(),
             // Resolve tasks handle their own probe connection acquisition internally.
             // This avoids holding a provider connection for the entire duration of
             // info fetch + TMDB resolve + probe, reducing "provider exhausted" errors.

@@ -234,70 +234,6 @@ async fn playlist_update_status_run_precedence_is_isolated_by_stable_input_id() 
 }
 
 #[tokio::test]
-async fn m3u_update_quality_playlist_update_status_staged_completion_is_independent_of_parent_failure() {
-    for (parent_fails, staged_fails) in [(false, false), (true, false), (false, true)] {
-        let temp = tempfile::tempdir().unwrap();
-        let events = CollectSink::default();
-        let ctx = processing_context_with_events(temp.path(), events.clone());
-        let parent_path = temp.path().join("parent.m3u");
-        let staged_path = temp.path().join("overlay.m3u");
-        for (path, fails) in [(&parent_path, parent_fails), (&staged_path, staged_fails)] {
-            if !fails {
-                std::fs::write(path, "#EXTM3U\n#EXTINF:-1,Fixture\nhttp://stream.example/fixture\n").unwrap();
-            }
-        }
-        let parent = Arc::new(ConfigInput {
-            id: 7,
-            name: "parent".intern(),
-            input_type: InputType::M3u,
-            url: parent_path.to_string_lossy().into_owned(),
-            enabled: true,
-            ..ConfigInput::default()
-        });
-        let mut staged = ConfigInput {
-            id: 8,
-            name: "staged".intern(),
-            input_type: InputType::Staged,
-            url: staged_path.to_string_lossy().into_owned(),
-            enabled: true,
-            staged: Some(tuliprox_core::model::ConfigInputStaged {
-                for_input: Some(parent.name.clone()),
-                clusters: ClusterFlags::Live,
-            }),
-            ..ConfigInput::default()
-        };
-        staged.resolve_staged_download_type();
-        let staged = Arc::new(staged);
-        ctx.config.sources.store(Arc::new(SourcesConfig {
-            inputs: vec![parent.clone(), staged.clone()],
-            ..SourcesConfig::default()
-        }));
-        let result = download_input(&ctx, &parent, false).await;
-        assert_eq!(!result.errors.is_empty(), parent_fails || staged_fails);
-        let path = input_storage_path(&ctx, &staged).await;
-        let persisted = input_cache::load_input_status(&path);
-        assert_eq!(
-            persisted.last_input_update.unwrap().state,
-            if staged_fails { PlaylistUpdateState::Failure } else { PlaylistUpdateState::Success }
-        );
-        assert_eq!(persisted.clusters.len(), 4);
-        assert!(persisted.clusters["default"].last_update.is_none(), "document cache and cluster facts stay separate");
-        for cluster in XTREAM_CLUSTER {
-            assert!(persisted.clusters[cluster.as_ref()].last_update.is_some());
-        }
-        let completions = staged_completion::input_completions(&events, staged.id);
-        assert_eq!(completions.len(), 1, "real staged download must report its own completion");
-        assert_eq!(completions[0].state, persisted.last_input_update.map(|result| result.state));
-        assert_eq!(completions[0].run_id, Some(ctx.run_id.clone()));
-        assert_eq!(completions[0].execution_order, Some(ctx.execution_order));
-        let telemetry = completions[0].input_telemetry.as_ref().unwrap();
-        assert_eq!(telemetry.source, None);
-        assert!(telemetry.clusters.iter().all(|cluster| cluster.source == Some(PlaylistUpdateDataSource::Provider)));
-        assert_eq!(staged_completion::input_completions(&events, parent.id).len(), 0);
-    }
-}
-
-#[tokio::test]
 async fn playlist_update_status_delayed_source_results_keep_strongest_completion_until_next_run() {
     for weaker in [PlaylistUpdateState::Success, PlaylistUpdateState::Partial] {
         for failure_first in [false, true] {
@@ -395,108 +331,6 @@ async fn playlist_update_status_delayed_source_results_keep_strongest_completion
 }
 
 #[tokio::test]
-async fn playlist_update_status_parent_download_persists_staged_own_per_cluster_success_and_failure() {
-    for fails in [false, true] {
-        let temp = tempfile::tempdir().unwrap();
-        let mut responses = fixture_responses([1, 0, 0]);
-        if fails {
-            responses.insert("get_live_streams".into(), "not JSON".into());
-        }
-        let server = TestXtreamServer::start_with_responses(responses);
-        let events = CollectSink::default();
-        let ctx = processing_context_with_events(temp.path(), events.clone());
-        let parent_file = temp.path().join("parent.m3u");
-        std::fs::write(&parent_file, "#EXTM3U\n#EXTINF:-1,Parent\nhttp://stream.example/parent\n").unwrap();
-        let parent = Arc::new(ConfigInput {
-            id: 7,
-            name: "parent".intern(),
-            input_type: InputType::M3u,
-            url: parent_file.to_string_lossy().into_owned(),
-            enabled: true,
-            ..ConfigInput::default()
-        });
-        let mut staged =
-            (*test_input(&server.base_url, ConfigInputUpdateQualityDto { live: 95, vod: 0, series: 0 }, 0, &[]))
-                .clone();
-        staged.id = 8;
-        staged.name = "own-staged".intern();
-        staged.input_type = InputType::Staged;
-        staged.staged_type = shared::model::StagedInputType::Xtream;
-        staged.staged = Some(tuliprox_core::model::ConfigInputStaged {
-            for_input: Some(parent.name.clone()),
-            clusters: ClusterFlags::Live,
-        });
-        staged.options = Some(ConfigInputOptions::from(&ConfigInputOptionsDto {
-            skip_vod: true,
-            skip_series: true,
-            update_quality: ConfigInputUpdateQualityDto { live: 95, vod: 0, series: 0 },
-            ..ConfigInputOptionsDto::default()
-        }));
-        staged.resolve_staged_download_type(); // Same resolver used when SourcesConfig is built.
-        let staged = Arc::new(staged);
-        ctx.config.sources.store(Arc::new(SourcesConfig {
-            inputs: vec![parent.clone(), staged.clone()],
-            ..SourcesConfig::default()
-        }));
-        let staged_path = input_storage_path(&ctx, &staged).await;
-        // Referencing or directly skipping a staged input is not an acquisition.
-        let skipped = download_input(&ctx, &staged, false).await;
-        assert!(skipped.input_telemetry.is_none());
-        assert!(input_cache::load_input_status(&staged_path).last_input_update.is_none());
-        assert_eq!(staged_completion::input_completions(&events, staged.id).len(), 0);
-
-        let result = download_input(&ctx, &parent, false).await;
-        let status = input_cache::load_input_status(&staged_path);
-        assert!(!status.clusters.contains_key("default"));
-        assert_eq!(status.clusters.len(), 1);
-        let completion = status.last_input_update.expect("actual indirect staged acquisition has its own completion");
-        assert_eq!(completion.state, if fails { PlaylistUpdateState::Failure } else { PlaylistUpdateState::Success });
-        assert!(completion.timestamp > 0);
-        let completions = staged_completion::input_completions(&events, staged.id);
-        assert_eq!(completions.len(), 1);
-        assert_eq!(completions[0].state, Some(completion.state));
-        assert_eq!(completions[0].run_id, Some(ctx.run_id.clone()));
-        assert_eq!(completions[0].execution_order, Some(ctx.execution_order));
-        let snapshot = status.clusters["live"].last_update.unwrap();
-        assert_eq!(snapshot.source, Some(PlaylistUpdateDataSource::Provider));
-        assert_eq!(snapshot.policy, None);
-        if fails {
-            assert_eq!(snapshot.quality_guard_threshold, Some(95));
-            assert_eq!(snapshot.quality, None);
-        } else {
-            assert_eq!(snapshot.quality_guard_threshold, None, "the evaluation already owns its threshold");
-            let quality = snapshot.quality.unwrap();
-            assert_eq!(quality.threshold, 95);
-            assert_eq!(quality.decision, PersistedPlaylistUpdateQualityDecision::Accepted);
-            assert_eq!(quality.achieved_quality, None, "bootstrap has no invented Quality");
-        }
-        assert_eq!(result.errors.is_empty(), !fails);
-        let parent_path = input_storage_path(&ctx, &parent).await;
-        assert_ne!(parent_path, staged_path);
-        assert!(
-            input_cache::load_input_status(&parent_path).last_input_update.is_none(),
-            "staged result does not invent a parent job completion"
-        );
-        if !fails {
-            let bytes = std::fs::read(staged_path.join(input_cache::STATUS_FILE)).unwrap();
-            let reuse = download_input(&ctx, &parent, false).await;
-            assert!(reuse.input_telemetry.is_none());
-            let mut staged_reuse = download_input(&ctx, &staged, true).await;
-            assert!(staged_reuse.input_telemetry.is_none());
-            super::super::input_status::complete_staged_input(&ctx, &staged, &mut staged_reuse).await;
-            assert_eq!(std::fs::read(staged_path.join(input_cache::STATUS_FILE)).unwrap(), bytes);
-            assert_eq!(staged_completion::input_completions(&events, staged.id), completions);
-        }
-        let requests = server.finish();
-        assert_eq!(
-            requests.iter().filter(|action| action.as_str() == "get_live_streams").count(),
-            1,
-            "no extra staged acquisition on parent reuse"
-        );
-    }
-}
-
-#[tokio::test]
 async fn playlist_update_status_completion_replaces_one_result_without_touching_cache_or_cluster_snapshots() {
     let temp = tempfile::tempdir().unwrap();
     let ctx = processing_context(temp.path());
@@ -559,22 +393,8 @@ async fn playlist_update_status_in_run_reuse_preserves_original_partial_result_a
 async fn playlist_update_status_completion_covers_every_input_type_without_artificial_clusters() {
     let temp = tempfile::tempdir().unwrap();
     let ctx = processing_context(temp.path());
-    for (id, input_type) in [
-        InputType::Xtream,
-        InputType::XtreamBatch,
-        InputType::Stalker,
-        InputType::StalkerBatch,
-        InputType::M3u,
-        InputType::M3uBatch,
-        InputType::Library,
-        InputType::Plex,
-        InputType::Emby,
-        InputType::Jellyfin,
-        InputType::Silo,
-        InputType::Staged,
-    ]
-    .into_iter()
-    .enumerate()
+    for (id, input_type) in
+        [InputType::Xtream, InputType::XtreamBatch, InputType::Emby, InputType::Jellyfin].into_iter().enumerate()
     {
         let input = ConfigInput {
             id: u16::try_from(id).unwrap(),

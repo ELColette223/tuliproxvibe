@@ -25,10 +25,7 @@
 use crate::bplustree::BPlusTreeDiskIterator;
 use log::error;
 use serde::Deserialize;
-use shared::model::{
-    stalker_item::StalkerPlaylistItem, M3uPlaylistItem, PlaylistGroup, PlaylistItem, UUIDType, XtreamCluster,
-    XtreamPlaylistItem,
-};
+use shared::model::{PlaylistGroup, PlaylistItem, UUIDType, XtreamCluster, XtreamPlaylistItem};
 use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
 // ---------------------------------------------------------------------------
@@ -75,7 +72,7 @@ where
 /// `N` B+Tree stores of the same shape, traversed back to back.
 ///
 /// Replaces the `live.chain(vod).chain(series)` shape: `N == 1` for the
-/// single-file sources, `3` for Xtream, `4` for Stalker.
+/// single-file sources, `3` for Xtream.
 pub struct BTreeStores<'a, K, V, const N: usize> {
     stores: [BTreeValues<'a, K, V>; N],
     at: usize,
@@ -193,10 +190,9 @@ impl<'a> Iterator for MemoryItems<'a> {
 /// Every playlist item of one source, as an owned [`PlaylistItem`].
 ///
 /// One variant per `PlaylistSourceKind`, collapsed where the payload and the
-/// conversion coincide: the library and media-server stores are both
-/// `XtreamPlaylistItem` keyed by [`UUIDType`], so they share `SingleXtream`.
-// The B+Tree disk iterators carry sizeable cursor state, so holding three or
-// four inline makes this enum ~1.9KB. Boxing the large variants -- clippy's
+/// conversion coincide: the media-server store uses
+/// `XtreamPlaylistItem` keyed by [`UUIDType`].
+// The B+Tree disk iterators carry sizeable cursor state, so holding three inline makes this enum ~1.9KB. Boxing the large variants -- clippy's
 // suggestion -- would reintroduce exactly the per-traversal heap allocation this
 // type exists to remove. The cost here is stack space for one value per
 // traversal, not per item: the enum is constructed once, then driven through
@@ -205,8 +201,6 @@ impl<'a> Iterator for MemoryItems<'a> {
 pub enum SourceItems<'a> {
     Empty,
     Xtream(BTreeStores<'a, u32, XtreamPlaylistItem, 3>),
-    Stalker { stores: BTreeStores<'a, u32, StalkerPlaylistItem, 4>, input_name: Arc<str> },
-    M3u(BTreeStores<'a, Arc<str>, M3uPlaylistItem, 1>),
     SingleXtream(BTreeStores<'a, UUIDType, XtreamPlaylistItem, 1>),
     Memory(MemoryDrain<'a>),
     Appended(Box<std::iter::Chain<ClusterFiltered<SourceItems<'a>>, ClusterFiltered<SourceItems<'a>>>>),
@@ -221,10 +215,6 @@ impl Iterator for SourceItems<'_> {
             Self::Empty => None,
             Self::Xtream(stores) => stores.next().map(|item| PlaylistItem::from(&item)),
             Self::SingleXtream(stores) => stores.next().map(|item| PlaylistItem::from(&item)),
-            Self::M3u(stores) => stores.next().map(|item| PlaylistItem::from(&item)),
-            Self::Stalker { stores, input_name } => {
-                stores.next().map(|item| PlaylistItem::from_stalker(&item, input_name))
-            }
             Self::Memory(drain) => drain.next(),
             Self::Appended(items) => items.next(),
         }

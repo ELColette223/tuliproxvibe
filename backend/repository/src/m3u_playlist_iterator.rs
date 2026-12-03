@@ -992,9 +992,9 @@ mod tests {
 
     #[tokio::test]
     async fn m3u_text_output_never_leaks_media_server_logo_urls() {
-        const MEDIA_SERVER_LOGO: &str = "media-server://image/plex/plex/server/14692?image_path=%2Fthumb";
+        const MEDIA_SERVER_LOGO: &str = "media-server://image/jellyfin/media-server/server/14692?image_kind=Primary";
         for resource_rewrite in [false, true] {
-            let mut item = m3u_item("media-server://plex/server/14692");
+            let mut item = m3u_item("media-server://jellyfin/server/14692");
             item.logo = MEDIA_SERVER_LOGO.intern();
             let rewrite = Arc::new(ResourceRewrite {
                 base_url: "https://proxy.example".to_string(),

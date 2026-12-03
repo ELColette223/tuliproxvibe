@@ -1,12 +1,7 @@
 //! What must never reach a log line, a stored error, or a debug dump.
 //!
-//! Provider URLs carry credentials in three places at once — userinfo (`user:pass@host`),
-//! query parameters (`token=`, `mac=`, `password=`), and Stalker's base64 `cmd` — and this
-//! crate had three unrelated answers to that: `safe_stalker_url` for error URLs, an inline
-//! key list inside the debug-dump writer, and `sanitize_sensitive_info` from `shared` on
-//! the Xtream side. The sibling `tuliprox-media-server` crate already has one module for
-//! the same job; this is its counterpart, so the key list is defined once and every path
-//! that renders a provider string goes through it.
+//! Provider strings can contain credentials in userinfo, query parameters, JSON or cookies.
+//! These helpers keep the credential key list centralized for diagnostics.
 
 use shared::utils::sanitize_sensitive_info;
 

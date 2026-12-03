@@ -30,11 +30,7 @@ pub async fn publication_fixture_status(
         assert_eq!(tuliprox_repository::count_input_xtream_cluster(config, input, *cluster).await.unwrap(), Some(100));
     }
     let path = input_cache::resolve_input_storage_path(&config.config.load().storage_dir, &input.name).await;
-    let mut pending_status = PendingInputStatusUpdate::new(
-        path.clone(),
-        input_cache::load_input_status(&path),
-        ClusterStatusSource::PerCluster,
-    );
+    let mut pending_status = PendingInputStatusUpdate::new(path.clone(), input_cache::load_input_status(&path));
     let events = Capture::default();
     let run_id = "publication-fixture-R2".into();
     let order = 42.into();
@@ -106,9 +102,8 @@ pub async fn cache_fixture_status(
     let previous = input_cache::load_input_status(&path);
     let mut loaded = tuliprox_repository::load_input_playlist(config, input, None).await.expect("real cache read");
     assert!(!loaded.is_empty());
-    let mut result = status::cached_playlist_download_result(input, InputRefreshPolicy::NORMAL).with_pending_status(
-        PendingInputStatusUpdate::new(path.clone(), previous.clone(), ClusterStatusSource::PerCluster),
-    );
+    let mut result = status::cached_playlist_download_result(input, InputRefreshPolicy::NORMAL)
+        .with_pending_status(PendingInputStatusUpdate::new(path.clone(), previous.clone()));
     telemetry::finalize_input_telemetry(&mut result, None);
     telemetry::persist_finalized_cluster_snapshots(&mut result, None, None).await;
     let events = Capture::default();

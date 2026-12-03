@@ -3,9 +3,9 @@ use log::{debug, info, warn};
 use shared::{
     error::TuliproxError,
     model::{
-        EpisodeStreamProperties, EventMessage, EventSink, InputType, LiveStreamProperties, M3uPlaylistItem,
-        PlaylistItemType, StreamProbeFailure, StreamProbeFailureReason, StreamProperties, UUIDType,
-        VideoStreamDetailProperties, VideoStreamProperties, XtreamCluster, XtreamPlaylistItem,
+        EpisodeStreamProperties, EventMessage, EventSink, InputType, LiveStreamProperties, PlaylistItemType,
+        StreamProbeFailure, StreamProbeFailureReason, StreamProperties, VideoStreamDetailProperties,
+        VideoStreamProperties, XtreamCluster, XtreamPlaylistItem,
     },
     utils::sanitize_sensitive_info,
 };
@@ -17,21 +17,11 @@ use tuliprox_core::{
         ffmpeg::{is_supported_probe_url, FfmpegExecutor, ProbeFailureKind, ProbeStreamStats, ProbeUrlOutcome},
     },
 };
-use tuliprox_repository::{
-    get_input_local_library_playlist_file_path, get_input_m3u_playlist_file_path, get_input_storage_path,
-    xtream_get_file_path, BPlusTreeUpdate,
-};
+use tuliprox_repository::{get_input_storage_path, xtream_get_file_path, BPlusTreeUpdate};
 use tuliprox_session::ActiveProviderManager;
-
-enum ProbeStorageKind {
-    M3u,
-    Library,
-    Xtream,
-}
 
 struct PreparedGenericProbe {
     db_path: PathBuf,
-    storage_kind: ProbeStorageKind,
     raw_video: Option<Arc<str>>,
     raw_audio: Option<Arc<str>>,
     stats: ProbeStreamStats,
@@ -70,8 +60,8 @@ fn uses_seekable_remote_probe(item_type: PlaylistItemType, is_remote_probe: bool
     is_remote_probe && !item_type.is_live()
 }
 
-/// Updates metadata (Probing) for a stream URL (M3U, Xtream, Library) and persists it.
-/// - `unique_id`: For M3U this is the `provider_id` (String). For Library this is the `UUID` string.
+/// Probes an Xtream stream URL and persists the observed metadata.
+/// - `unique_id`: numeric Xtream provider ID.
 ///   For Xtream this is the numeric provider id as string.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub async fn update_generic_stream_metadata<E: EventSink>(
@@ -196,13 +186,7 @@ async fn prepare_generic_stream_metadata<E: EventSink>(
         .await
         .map_err(|e| TuliproxError::Io(format!("Storage path error: {e}")))?;
 
-    let (db_path, storage_kind) = match input.input_type {
-        InputType::M3u | InputType::M3uBatch => {
-            (get_input_m3u_playlist_file_path(&storage_path, &input.name), ProbeStorageKind::M3u)
-        }
-        InputType::Library => {
-            (get_input_local_library_playlist_file_path(&storage_path, &input.name), ProbeStorageKind::Library)
-        }
+    let db_path = match input.input_type {
         InputType::Xtream | InputType::XtreamBatch => {
             let cluster = if item_type.is_live() {
                 XtreamCluster::Live
@@ -214,17 +198,9 @@ async fn prepare_generic_stream_metadata<E: EventSink>(
                 // Generic probing currently supports live/video/series payload shapes.
                 return Ok(PreparedGenericProbeOutcome::Noop);
             };
-            (xtream_get_file_path(&storage_path, cluster), ProbeStorageKind::Xtream)
+            xtream_get_file_path(&storage_path, cluster)
         }
-        InputType::Emby
-        | InputType::Jellyfin
-        | InputType::Silo
-        | InputType::Plex
-        | InputType::Stalker
-        | InputType::StalkerBatch
-        // A plugin input has no provider connection to probe through, same as capabilities() says.
-        | InputType::Staged
-        | InputType::Plugin => return Ok(PreparedGenericProbeOutcome::Noop),
+        InputType::Emby | InputType::Jellyfin => return Ok(PreparedGenericProbeOutcome::Noop),
     };
 
     if !db_path.exists() {
@@ -333,13 +309,7 @@ async fn prepare_generic_stream_metadata<E: EventSink>(
         }
     };
 
-    Ok(PreparedGenericProbeOutcome::Prepared(PreparedGenericProbe {
-        db_path,
-        storage_kind,
-        raw_video,
-        raw_audio,
-        stats,
-    }))
+    Ok(PreparedGenericProbeOutcome::Prepared(PreparedGenericProbe { db_path, raw_video, raw_audio, stats }))
 }
 
 async fn persist_prepared_generic_stream_metadata(
@@ -356,81 +326,31 @@ async fn persist_prepared_generic_stream_metadata(
     let raw_audio = prepared.raw_audio;
     let stats = prepared.stats;
     let updated = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-        let mut updated = false;
-        match prepared.storage_kind {
-            ProbeStorageKind::M3u => {
-                let key: Arc<str> = Arc::from(unique_id_for_update.as_str());
-                let mut tree_update = BPlusTreeUpdate::<Arc<str>, M3uPlaylistItem>::try_new(&db_path_for_update)
-                    .map_err(|e| format!("Failed to open M3U tree update: {e}"))?;
+        let Ok(provider_id) = unique_id_for_update.parse::<u32>() else {
+            warn!("Skipping xtream generic probe update with non-numeric id: {unique_id_for_update}");
+            return Ok(false);
+        };
 
-                if let Some(mut item) = tree_update.query(&key).map_err(|e| format!("Tree query error: {e}"))? {
-                    update_properties(
-                        &mut item.additional_properties,
-                        item_type,
-                        &item.name,
-                        item.virtual_id.get(),
-                        raw_video,
-                        raw_audio,
-                        stats,
-                    );
-                    tree_update.update(&key, item).map_err(|e| format!("Tree update error: {e}"))?;
-                    info!("Successfully updated M3U metadata for: {unique_id_for_update}");
-                    updated = true;
-                } else {
-                    warn!("Item not found in M3U DB: {unique_id_for_update}");
-                }
-            }
-            ProbeStorageKind::Library => {
-                let mut tree_update = BPlusTreeUpdate::<UUIDType, XtreamPlaylistItem>::try_new(&db_path_for_update)
-                    .map_err(|e| format!("Failed to open Library tree update: {e}"))?;
-                let uuid = UUIDType::from_valid_uuid(&unique_id_for_update);
+        let mut tree_update = BPlusTreeUpdate::<u32, XtreamPlaylistItem>::try_new(&db_path_for_update)
+            .map_err(|e| format!("Failed to open Xtream tree update: {e}"))?;
 
-                if let Some(mut item) = tree_update.query(&uuid).map_err(|e| format!("Tree query error: {e}"))? {
-                    update_properties(
-                        &mut item.additional_properties,
-                        item_type,
-                        &item.name,
-                        item.virtual_id.get(),
-                        raw_video,
-                        raw_audio,
-                        stats,
-                    );
-                    tree_update.update(&uuid, item).map_err(|e| format!("Tree update error: {e}"))?;
-                    info!("Successfully updated Library metadata for: {unique_id_for_update}");
-                    updated = true;
-                } else {
-                    warn!("Item not found in Library DB: {unique_id_for_update}");
-                }
-            }
-            ProbeStorageKind::Xtream => {
-                let Ok(provider_id) = unique_id_for_update.parse::<u32>() else {
-                    warn!("Skipping xtream generic probe update with non-numeric id: {unique_id_for_update}");
-                    return Ok(false);
-                };
-
-                let mut tree_update = BPlusTreeUpdate::<u32, XtreamPlaylistItem>::try_new(&db_path_for_update)
-                    .map_err(|e| format!("Failed to open Xtream tree update: {e}"))?;
-
-                if let Some(mut item) = tree_update.query(&provider_id).map_err(|e| format!("Tree query error: {e}"))? {
-                    update_properties(
-                        &mut item.additional_properties,
-                        item_type,
-                        &item.name,
-                        item.virtual_id.get(),
-                        raw_video,
-                        raw_audio,
-                        stats,
-                    );
-                    tree_update.update(&provider_id, item).map_err(|e| format!("Tree update error: {e}"))?;
-                    info!("Successfully updated Xtream metadata for: {unique_id_for_update}");
-                    updated = true;
-                } else {
-                    warn!("Item not found in Xtream DB: {unique_id_for_update}");
-                }
-            }
+        if let Some(mut item) = tree_update.query(&provider_id).map_err(|e| format!("Tree query error: {e}"))? {
+            update_properties(
+                &mut item.additional_properties,
+                item_type,
+                &item.name,
+                item.virtual_id.get(),
+                raw_video,
+                raw_audio,
+                stats,
+            );
+            tree_update.update(&provider_id, item).map_err(|e| format!("Tree update error: {e}"))?;
+            info!("Successfully updated Xtream metadata for: {unique_id_for_update}");
+            Ok(true)
+        } else {
+            warn!("Item not found in Xtream DB: {unique_id_for_update}");
+            Ok(false)
         }
-
-        Ok(updated)
     })
     .await
     .map_err(|e| shared::error::TuliproxError::Config(format!("Failed to join generic probe DB update task: {e}")))?
@@ -541,22 +461,9 @@ mod tests {
     use tuliprox_core::utils::ffmpeg::ProbeStreamStats;
 
     #[test]
-    fn library_probe_does_not_require_provider_connection() {
-        assert!(!requires_provider_connection_for_generic_probe(InputType::Library));
-    }
-
-    #[test]
     fn media_server_probe_does_not_require_provider_connection() {
         assert!(!requires_provider_connection_for_generic_probe(InputType::Emby));
         assert!(!requires_provider_connection_for_generic_probe(InputType::Jellyfin));
-        assert!(!requires_provider_connection_for_generic_probe(InputType::Silo));
-        assert!(!requires_provider_connection_for_generic_probe(InputType::Plex));
-    }
-
-    #[test]
-    fn m3u_probe_requires_provider_connection() {
-        assert!(requires_provider_connection_for_generic_probe(InputType::M3u));
-        assert!(requires_provider_connection_for_generic_probe(InputType::M3uBatch));
     }
 
     #[test]
