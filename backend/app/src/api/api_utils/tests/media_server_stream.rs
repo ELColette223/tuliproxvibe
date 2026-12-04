@@ -105,7 +105,7 @@ async fn media_server_stream_follows_307_redirect() {
     let addr = listener.local_addr().expect("test server address");
     let task = tokio::spawn(async move {
         let mut requests = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..3 {
             let Ok((mut socket, _)) = listener.accept().await else { break };
             let mut request = Vec::new();
             while !request.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -177,8 +177,7 @@ async fn media_server_stream_follows_307_redirect() {
     assert_eq!(body, MEDIA_BODY);
 
     let requests = task.await.expect("test server finishes");
-    assert_eq!(requests.len(), 4);
-    assert!(requests[1].starts_with("get /users/me"));
-    assert!(requests[2].starts_with("get /videos/item-1/stream"));
-    assert!(requests[3].starts_with("get /redirected-stream"));
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].starts_with("get /videos/item-1/stream"));
+    assert!(requests[2].starts_with("get /redirected-stream"));
 }
