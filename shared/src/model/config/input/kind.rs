@@ -119,9 +119,13 @@ mod tests {
     }
 
     #[test]
-    fn absent_input_type_defaults_to_xtream() {
-        let input: crate::model::ConfigInputDto = serde_saphyr::from_str("name: account").unwrap();
-        assert_eq!(input.input_type, InputType::Xtream);
+    fn omitted_input_type_is_rejected_instead_of_being_reinterpreted_as_xtream() {
+        assert!(serde_saphyr::from_str::<crate::model::ConfigInputDto>("name: legacy-playlist\nurl: http://example.invalid/list.m3u")
+            .is_err());
+        assert!(serde_json::from_value::<crate::model::ConfigInputDto>(
+            serde_json::json!({"name":"legacy-playlist", "url":"http://example.invalid/list.m3u"})
+        )
+        .is_err());
     }
 
     #[test]

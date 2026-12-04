@@ -147,7 +147,8 @@ you constantly have to maintain.
   and artwork without exposing upstream credentials.
 
 Removed input types are **rejected, not converted**: M3U/M3U8 playlist inputs and M3U Batch, Stalker/Ministra and
-Stalker Batch, local library, staged catalogs, Plex, Silo, and plugin-provided inputs (including YouTube). To migrate,
+Stalker Batch, local library, staged catalogs, Plex, Silo, and plugin-provided inputs (including YouTube). `inputs[].type`
+is required, so an old implicit-M3U entry also fails rather than becoming Xtream. To migrate,
 replace those definitions with supported connections or remove their routing references; renaming an input type is
 not enough. See [Inputs and targets](docs/src/configuration/source.md#migrating-from-a-removed-input-type).
 

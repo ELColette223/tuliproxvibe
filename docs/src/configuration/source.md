@@ -169,7 +169,7 @@ Aliases inherit the binding.
 ## 2. Inputs (Data Sources) (`inputs`)
 
 Only four input types are supported: `xtream`, `xtream_batch`, `jellyfin`, and `emby`. These are the allowed values of
-`inputs[].type`; new configurations should set the type explicitly. An omitted type defaults to `xtream`.
+`inputs[].type`; the field is required so legacy implicit-M3U configurations fail instead of being reinterpreted as Xtream.
 
 <a id="25-staged-sources-staged"></a>
 

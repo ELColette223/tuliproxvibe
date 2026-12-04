@@ -71,7 +71,7 @@ pub struct ConfigInputDto {
     pub id: u16,
     #[serde(with = "arc_str_serde")]
     pub name: Arc<str>,
-    #[serde(default, rename = "type")]
+    #[serde(rename = "type")]
     pub input_type: InputType,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub headers: HashMap<String, String>,
