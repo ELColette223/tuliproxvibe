@@ -1002,11 +1002,8 @@ impl GroupPlaybackEnvBuilder {
         let mut config_inputs = Vec::new();
         for input_name in &self.inputs {
             let origin = &origins[input_name];
-            let input_url = self
-                .origin_base_urls
-                .get(input_name)
-                .cloned()
-                .unwrap_or_else(|| format!("http://{}", origin.addr));
+            let input_url =
+                self.origin_base_urls.get(input_name).cloned().unwrap_or_else(|| format!("http://{}", origin.addr));
             let provider = ConfigProvider {
                 name: Arc::from(input_name.as_str()),
                 urls: vec![Arc::from(input_url.as_str())],
