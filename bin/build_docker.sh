@@ -31,11 +31,11 @@ esac
 
 PHASE="${2:-all}"
 case "$PHASE" in
-    build|publish|all) ;;
+    build|export|publish|all) ;;
     *) echo "🧨 Error: Phase '$PHASE' not supported"; exit 1 ;;
 esac
 
-if [ "$PHASE" != "build" ] && { [ -z "${REPO_OWNER:-}" ] || [ -z "${GITHUB_IO_TOKEN:-}" ]; }; then
+if [[ "$PHASE" == "publish" || "$PHASE" == "all" ]] && { [ -z "${REPO_OWNER:-}" ] || [ -z "${GITHUB_IO_TOKEN:-}" ]; }; then
     echo "🧨 Error: REPO_OWNER and GITHUB_IO_TOKEN env vars are required for publishing"
     exit 1
 fi
@@ -164,6 +164,24 @@ if [ "$PHASE" != "publish" ]; then
 fi
 
 if [ "$PHASE" == "build" ]; then
+    exit 0
+fi
+
+if [ "$PHASE" == "export" ]; then
+    if [ "$BRANCH" != "preview" ]; then
+        echo "🧨 Error: export is only supported for preview builds"
+        exit 1
+    fi
+    mkdir -p "${ARTIFACT_DIR}"
+    cd "${DOCKER_DIR}"
+    docker buildx build -f Dockerfile.manual \
+        -t "tuliprox-preview:${TAG_SUFFIX}" \
+        --target alpine-final \
+        --platform linux/amd64 \
+        --cache-from "type=gha,scope=tuliprox-${TAG_SUFFIX}" \
+        --cache-to "type=gha,mode=max,scope=tuliprox-${TAG_SUFFIX}" \
+        --output "type=docker,dest=${ARTIFACT_DIR}/tuliprox-preview-${TAG_SUFFIX}.tar" \
+        .
     exit 0
 fi
 

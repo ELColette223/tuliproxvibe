@@ -214,7 +214,7 @@ jobs:
         run: |
           chmod +x ./bin/build_docker.sh
           if [[ -n "$PREVIEW_TAG" ]]; then
-            ./bin/build_docker.sh preview build
+            ./bin/build_docker.sh preview export
           else
             ./bin/build_docker.sh "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}" build
           fi
@@ -298,16 +298,19 @@ jobs:
           fi
 
       - name: Publish Docker images
+        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == '' }}
         env:
           GITHUB_IO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_OWNER: ${{ github.repository_owner }}
-          PREVIEW_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.image_tag || '' }}
-        run: |
-          if [[ -n "$PREVIEW_TAG" ]]; then
-            ./bin/build_docker.sh preview publish
-          else
-            ./bin/build_docker.sh "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}" publish
-          fi
+        run: ./bin/build_docker.sh "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}" publish
+
+      - name: Upload preview Docker image
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.image_tag != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tuliprox-preview-${{ github.event.inputs.image_tag }}
+          path: artifacts/tuliprox-preview-${{ github.event.inputs.image_tag }}.tar
+          if-no-files-found: error
 
       - name: Upload release bundle artifacts
         if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == '' }}
