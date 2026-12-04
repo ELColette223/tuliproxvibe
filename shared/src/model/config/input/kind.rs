@@ -124,10 +124,9 @@ mod tests {
             serde_saphyr::from_str("name: account\nurl: http://example.invalid/provider").unwrap();
         assert_eq!(yaml.input_type, InputType::Xtream);
 
-        let json: crate::model::ConfigInputDto = serde_json::from_value(
-            serde_json::json!({"name":"account", "url":"http://example.invalid/provider"}),
-        )
-        .unwrap();
+        let json: crate::model::ConfigInputDto =
+            serde_json::from_value(serde_json::json!({"name":"account", "url":"http://example.invalid/provider"}))
+                .unwrap();
         assert_eq!(json.input_type, InputType::Xtream);
     }
 
