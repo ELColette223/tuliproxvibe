@@ -16,9 +16,16 @@ fi
 
 BRANCH="$1"
 case "$BRANCH" in
-    master)  TAG_SUFFIX="latest" ;;
-    develop) TAG_SUFFIX="dev"    ;;
+    master)       TAG_SUFFIX="latest" ;;
+    develop)      TAG_SUFFIX="dev" ;;
     experimental) TAG_SUFFIX="experimental" ;;
+    preview)
+        if [ -z "${PREVIEW_TAG:-}" ]; then
+            echo "🧨 Error: PREVIEW_TAG is required for preview builds"
+            exit 1
+        fi
+        TAG_SUFFIX="$PREVIEW_TAG"
+        ;;
     *) echo "🧨 Error: Branch '$BRANCH' not supported"; exit 1 ;;
 esac
 
@@ -182,8 +189,11 @@ for IMAGE_NAME in "${!MULTI_PLATFORM_IMAGES[@]}"; do
     BUILD_TARGET="${MULTI_PLATFORM_IMAGES[$IMAGE_NAME]}"
     TAG_BRANCH="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:${TAG_SUFFIX}"
     if [ "$BRANCH" = "experimental" ]; then
-        # Experimental images must not overwrite official release version tags
+        # Experimental images must not overwrite official release version tags.
         TAG_VERSION="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:experimental-${VERSION}"
+    elif [ "$BRANCH" = "preview" ]; then
+        # Preview images are immutable PR/SHA tags and never receive a release version tag.
+        TAG_VERSION="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:${TAG_SUFFIX}"
     else
         TAG_VERSION="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:${VERSION}"
     fi

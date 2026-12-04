@@ -203,6 +203,31 @@ docker build --rm -f docker/Dockerfile -t tuliprox \
   --build-arg RUST_TARGET=armv7-unknown-linux-musleabihf .
 ```
 
+### GitHub-built Pull Request preview image
+
+`Docker Build and Push` can be manually dispatched with a Git ref and an `image_tag` to build a preview without a local
+Rust/Docker build. A preview skips the version bump, Git tag, release upload, and branch publishing. It publishes the
+chosen ref to GHCR under the supplied immutable tag for both `tuliprox` and `tuliprox-alpine`.
+
+For example, a preview of pull request 3 at commit `26336b5d` uses:
+
+```text
+ref: refactor/debloat-inputs
+image_tag: pr-3-26336b5d
+```
+
+After the workflow succeeds, pull the `linux/amd64` image in Docker Desktop and run it with a local configuration:
+
+```bash
+docker pull ghcr.io/elcolette223/tuliprox:pr-3-26336b5d
+docker run --name tuliprox-pr3 --rm -p 8901:8901 \
+  -v /absolute/path/config:/app/config \
+  -v /absolute/path/data:/app/data \
+  ghcr.io/elcolette223/tuliprox:pr-3-26336b5d
+```
+
+Open `http://localhost:8901`. Replace the owner/tag with the values printed by the workflow if the fork differs.
+
 ### Running the Custom Image (`docker-compose.yml`)
 
 Use the local fork image tag from the standard build, or change `image:` to match the tag you built. Upstream image
