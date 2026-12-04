@@ -46,7 +46,7 @@ mod tests {
                 .unwrap();
         assert_eq!(target.managed_channels[0].stage, ManagedChannelStage::AfterFilter);
         let input: crate::model::ConfigInputDto =
-            serde_json::from_value(serde_json::json!({"name":"provider","managed_channels":["plugin:bridge"]}))
+            serde_json::from_value(serde_json::json!({"name":"provider","type":"xtream","managed_channels":["plugin:bridge"]}))
                 .unwrap();
         let restored: crate::model::ConfigInputDto =
             serde_json::from_str(&serde_json::to_string(&input).unwrap()).unwrap();
