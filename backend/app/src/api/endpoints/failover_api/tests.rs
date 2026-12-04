@@ -73,6 +73,7 @@ fn with_sources(state: Arc<AppState>) -> Arc<AppState> {
         inputs: vec![input("p1", 2), input("p2", 3)],
         sources: vec![ConfigSourceDto {
             inputs: vec!["p1".to_string().into(), "p2".to_string().into()],
+            mixers: Vec::new(),
             targets: vec![target_dto(TARGET, true), target_dto("Plain", false)],
         }],
         ..Default::default()

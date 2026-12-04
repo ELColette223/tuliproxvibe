@@ -44,6 +44,9 @@ pub struct ConfigTargetDto {
     pub mapping: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favourites: Option<Vec<ConfigFavouritesDto>>,
+    /// Optional source-local Mixer selected for this target. A missing value preserves the source's normal inputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixer: Option<String>,
     #[serde(default, skip_serializing_if = "is_default_processing_order")]
     pub processing_order: ProcessingOrder,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,6 +78,7 @@ impl Default for ConfigTargetDto {
             rename: None,
             mapping: None,
             favourites: None,
+            mixer: None,
             processing_order: ProcessingOrder::default(),
             watch: None,
             use_memory_cache: false,

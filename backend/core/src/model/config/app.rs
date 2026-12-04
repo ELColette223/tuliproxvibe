@@ -684,7 +684,7 @@ mod tests {
         AppConfig {
             config: Arc::new(ArcSwap::from_pointee(Config::default())),
             sources: Arc::new(ArcSwap::from_pointee(SourcesConfig {
-                sources: vec![ConfigSource { inputs: Vec::new(), targets: vec![target] }],
+                sources: vec![ConfigSource { inputs: Vec::new(), mixers: Vec::new(), targets: vec![target] }],
                 ..SourcesConfig::default()
             })),
             hdhomerun: Arc::new(ArcSwapOption::default()),

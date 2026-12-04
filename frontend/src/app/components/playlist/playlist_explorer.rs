@@ -92,6 +92,7 @@ mod tests {
         SourcesConfigDto {
             sources: vec![ConfigSourceDto {
                 inputs: vec!["input-a".to_string().into()],
+                mixers: Vec::new(),
                 targets: vec![ConfigTargetDto { id: 7, name: "Main TV".to_string(), options, ..Default::default() }],
             }],
             ..Default::default()

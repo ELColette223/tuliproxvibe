@@ -2,7 +2,8 @@ use crate::{
     error::TuliproxError,
     foundation::prepare_templates,
     model::{
-        config::target::ConfigTargetDto, ConfigInputDto, ConfigProviderDto, HdHomeRunDeviceOverview, PatternTemplate,
+        config::target::ConfigTargetDto, ConfigInputDto, ConfigProviderDto, HdHomeRunDeviceOverview, MixerDto,
+        PatternTemplate,
     },
     utils::{arc_str_vec_serde, is_sanitize_sensitive_info_enabled, Internable},
 };
@@ -52,6 +53,8 @@ fn duplicate_credentials_warning(
 pub struct ConfigSourceDto {
     #[serde(with = "arc_str_vec_serde")]
     pub inputs: Vec<Arc<str>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixers: Vec<MixerDto>,
     pub targets: Vec<ConfigTargetDto>,
 }
 
@@ -397,10 +400,12 @@ sources: []
             sources: vec![
                 ConfigSourceDto {
                     inputs: vec!["input-a".intern()],
+                    mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { name: "default".to_string(), ..Default::default() }],
                 },
                 ConfigSourceDto {
                     inputs: vec!["input-b".intern()],
+                    mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { name: "default".to_string(), ..Default::default() }],
                 },
             ],
@@ -416,6 +421,7 @@ sources: []
             inputs: vec![ConfigInputDto { name: "shared-name".intern(), ..Default::default() }],
             sources: vec![ConfigSourceDto {
                 inputs: vec!["shared-name".intern()],
+                mixers: Vec::new(),
                 targets: vec![ConfigTargetDto { name: "shared-name".to_string(), ..Default::default() }],
             }],
             ..Default::default()
@@ -451,6 +457,7 @@ sources: []
             }],
             sources: vec![ConfigSourceDto {
                 inputs: vec!["input_1".intern()],
+                mixers: Vec::new(),
                 targets: vec![ConfigTargetDto {
                     name: "target_1".to_string(),
                     filter: "!FILTER_NAME!".into(),

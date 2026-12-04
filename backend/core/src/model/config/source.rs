@@ -5,8 +5,9 @@ use shared::{
     error::TuliproxError,
     model::{
         provider_saturation::build_group_lookup, ConfigProviderDto, ConfigSourceDto, DnsPrefer, DnsScheme,
-        OnConnectErrorPolicy, OnResolveErrorPolicy, PatternTemplate, PlaylistUpdateInputDto, PlaylistUpdateScopeDto,
-        PlaylistUpdateSourceDto, PlaylistUpdateTargetDto, ProviderUrlSelectionPolicy, SourcesConfigDto,
+        MixerDto, OnConnectErrorPolicy, OnResolveErrorPolicy, PatternTemplate, PlaylistUpdateInputDto,
+        PlaylistUpdateScopeDto, PlaylistUpdateSourceDto, PlaylistUpdateTargetDto, ProviderUrlSelectionPolicy,
+        SourcesConfigDto,
     },
 };
 use std::{
@@ -377,8 +378,23 @@ impl ConfigProvider {
 }
 
 #[derive(Debug, Clone)]
+pub struct ConfigMixer {
+    pub name: Arc<str>,
+    pub enabled: bool,
+    pub live: Vec<shared::model::MixerLiveChannelDto>,
+    pub categories: Vec<shared::model::MixerCategoryDto>,
+}
+
+impl From<&MixerDto> for ConfigMixer {
+    fn from(dto: &MixerDto) -> Self {
+        Self { name: Arc::from(dto.name.as_str()), enabled: dto.enabled, live: dto.live.clone(), categories: dto.categories.clone() }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ConfigSource {
     pub inputs: Vec<Arc<str>>,
+    pub mixers: Vec<ConfigMixer>,
     pub targets: Vec<Arc<ConfigTarget>>,
 }
 
@@ -403,6 +419,7 @@ impl From<&ConfigSourceDto> for ConfigSource {
     fn from(dto: &ConfigSourceDto) -> Self {
         Self {
             inputs: dto.inputs.clone(),
+            mixers: dto.mixers.iter().map(ConfigMixer::from).collect(),
             targets: dto.targets.iter().map(|c| Arc::new(ConfigTarget::from(c))).collect(),
         }
     }
@@ -692,9 +709,14 @@ mod tests {
         let mut dto = sources_dto();
         let target = |id: u16, name: &str| ConfigTargetDto { id, name: name.to_string(), ..ConfigTargetDto::default() };
         dto.sources = vec![
-            ConfigSourceDto { inputs: vec!["first-input".into()], targets: vec![target(1, "Main TV")] },
             ConfigSourceDto {
                 inputs: vec!["first-input".into()],
+                mixers: Vec::new(),
+                targets: vec![target(1, "Main TV")],
+            },
+            ConfigSourceDto {
+                inputs: vec!["first-input".into()],
+                mixers: Vec::new(),
                 targets: vec![target(2, "Kids"), target(3, "Sport")],
             },
         ];
@@ -871,6 +893,7 @@ mod tests {
         let target = |id: u16, name: &str| ConfigTargetDto { id, name: name.to_string(), ..ConfigTargetDto::default() };
         dto.sources = vec![ConfigSourceDto {
             inputs: vec!["first-input".into()],
+            mixers: Vec::new(),
             targets: vec![target(1, "target-a"), target(2, "target-b"), target(3, "2"), target(42, "target-d")],
         }];
         let sources = SourcesConfig::try_from(&dto).expect("sources load");

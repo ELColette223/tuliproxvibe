@@ -1295,7 +1295,7 @@ mod tests {
         let target_b = target(42, "same-target-name", ProcessingOrder::Frm);
         let sources = SourcesConfigDto {
             inputs: vec![input_a.clone(), input_b.clone()],
-            sources: vec![ConfigSourceDto { inputs: Vec::new(), targets: vec![target_a, target_b] }],
+            sources: vec![ConfigSourceDto { inputs: Vec::new(), mixers: Vec::new(), targets: vec![target_a, target_b] }],
             ..SourcesConfigDto::default()
         };
         let cards = vec![
@@ -1398,6 +1398,7 @@ mod tests {
             inputs: vec![input.clone()],
             sources: vec![ConfigSourceDto {
                 inputs: Vec::new(),
+                mixers: Vec::new(),
                 targets: vec![configured_target, target_without_rules],
             }],
             ..SourcesConfigDto::default()
@@ -1533,7 +1534,7 @@ mod tests {
         configured_target.mapping = Some(vec!["mapping".to_string()]);
         let sources = SourcesConfigDto {
             inputs: vec![xtream.clone()],
-            sources: vec![ConfigSourceDto { inputs: Vec::new(), targets: vec![configured_target] }],
+            sources: vec![ConfigSourceDto { inputs: Vec::new(), mixers: Vec::new(), targets: vec![configured_target] }],
             ..SourcesConfigDto::default()
         };
         let cards = vec![card(&xtream, &[(41, "output")], Some(500))];
