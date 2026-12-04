@@ -458,6 +458,7 @@ pub struct ConfigTarget {
     pub mapping_ids: Option<Vec<String>>,
     pub mapping: Arc<ArcSwapOption<CompiledTargetMappings>>,
     pub favourites: Option<Vec<ConfigFavourites>>,
+    pub mixer: Option<String>,
     pub processing_order: ProcessingOrder,
     pub execution_plan: TargetExecutionPlan,
     pub watch: Option<Vec<ConfigWatch>>,
@@ -638,6 +639,7 @@ impl From<&ConfigTargetDto> for ConfigTarget {
             mapping_ids: dto.mapping.clone(),
             mapping: Arc::new(ArcSwapOption::new(None)),
             favourites: dto.favourites.as_ref().map(|f| f.iter().map(Into::into).collect()),
+            mixer: dto.mixer.clone(),
             processing_order: dto.processing_order,
             execution_plan: TargetExecutionPlan::from_dto(dto),
             // An empty `Some` is deliberate and load-bearing: it means the
@@ -667,6 +669,15 @@ impl From<&ConfigTargetDto> for ConfigTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_runtime_keeps_its_mixer_reference() {
+        let dto = ConfigTargetDto { mixer: Some("Sports Mix".to_string()), ..ConfigTargetDto::default() };
+
+        let target = ConfigTarget::from(&dto);
+
+        assert_eq!(target.mixer.as_deref(), Some("Sports Mix"));
+    }
 
     #[test]
     fn watch_contexts_compile_to_flags() {

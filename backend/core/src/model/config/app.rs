@@ -755,6 +755,7 @@ mod tests {
             mapping_ids: Some(vec![mapping_id.to_string()]),
             mapping: Arc::new(ArcSwapOption::default()),
             favourites: None,
+            mixer: None,
             processing_order: ProcessingOrder::Frm,
             execution_plan: crate::model::TargetExecutionPlan::default(),
             watch: None,
