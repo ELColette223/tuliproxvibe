@@ -217,6 +217,45 @@ mod tests {
     };
 
     #[test]
+    fn mixer_source_yaml_round_trips_without_replacing_target_output() {
+        let yaml = r#"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: https://provider.example
+    username: user
+    password: pass
+sources:
+  - inputs: [provider-a]
+    mixers:
+      - name: Sports Mix
+        enabled: true
+        live:
+          - name: Sports
+            candidates:
+              - input: provider-a
+                stream_id: "100"
+        categories:
+          - name: Sports
+            channels: [Sports]
+    targets:
+      - name: target
+        mixer: Sports Mix
+        output:
+          - type: xtream
+"#;
+        let parsed: SourcesConfigDto = serde_saphyr::from_str(yaml).expect("mixer source should parse");
+        let candidate = &parsed.sources[0].mixers[0].live[0].candidates[0];
+        assert_eq!(candidate.input.as_ref(), "provider-a");
+        assert_eq!(candidate.stream_id.as_ref(), "100");
+        assert_eq!(parsed.sources[0].targets[0].mixer.as_deref(), Some("Sports Mix"));
+        let serialized = serde_saphyr::to_string(&parsed).expect("mixer source should serialize");
+        assert!(serialized.contains("type: xtream"));
+        let reparsed: SourcesConfigDto = serde_saphyr::from_str(&serialized).expect("serialized source should parse");
+        assert_eq!(reparsed, parsed);
+    }
+
+    #[test]
     fn legacy_source_yaml_without_update_quality_round_trips_with_disabled_defaults() {
         let yaml = r"
 inputs:
