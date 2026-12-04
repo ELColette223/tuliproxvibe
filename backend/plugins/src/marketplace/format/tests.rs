@@ -132,11 +132,11 @@ fn releases_sort_newest_first_with_compatible_ones_before_incompatible() {
     assert!(rows[3].incompatible_reason.is_some());
 }
 
-/// Tuliprox 3.3.192 and older read the repository copy of the official catalog by default; it must stay valid.
+/// Older clients read the repository copy; removing the bundled plugins must not invalidate the catalog.
 #[test]
-fn the_repository_catalog_parses_without_problems() {
+fn the_repository_catalog_is_valid_without_bundled_plugins() {
     let (parsed, warnings) =
         parse(include_bytes!("../../../../../plugins/marketplace.json"), false).expect("the repository catalog parses");
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_ne!(parsed.plugins.len(), 0, "the repository catalog lists plugins");
+    assert!(parsed.plugins.is_empty(), "retired plugins must not be advertised");
 }

@@ -1,4 +1,4 @@
-use super::providers::{LibraryProvider, MediaServerProvider, StalkerProvider, XmltvEpgProvider};
+use super::providers::MediaServerProvider;
 use crate::{
     fetched_playlist::FetchedPlaylist,
     imdb::ImdbRatingRuntime,
@@ -15,7 +15,6 @@ use crate::{
         sort::sort_playlist,
         xtream_series::playlist_resolve_series,
         xtream_vod::playlist_resolve_vod,
-        StalkerRefreshMode,
     },
 };
 use futures::{FutureExt, StreamExt};
@@ -84,11 +83,7 @@ mod analytics;
 mod fetch_outcome;
 mod ingest;
 mod input_status;
-mod m3u_quality;
-mod manual_update;
-use manual_update::LibraryUpdateMode;
 pub(crate) mod overrides;
-mod plugin_epg;
 mod plugin_output;
 mod target;
 mod transform;
@@ -185,7 +180,6 @@ pub struct ProcessingRun<
     pre_processed_inputs: Option<HashSet<Arc<str>>>,
     acquired_permit: Option<tuliprox_core::model::UpdateGuardPermit>,
     input_refresh: Option<InputRefreshOverride>,
-    library_update_mode: LibraryUpdateMode,
     maintenance: Option<Arc<dyn tuliprox_core::model::MaintenanceGate>>,
     plugins: P,
     override_status: Option<Arc<tuliprox_repository::OverrideStatusStore>>,
@@ -222,7 +216,6 @@ impl<E: EventSink + Clone + 'static> ProcessingRun<E, NoBootstrap, NoopMetadataS
             pre_processed_inputs: None,
             acquired_permit: None,
             input_refresh: None,
-            library_update_mode: LibraryUpdateMode::ExistingCatalog,
             maintenance: None,
             plugins: NoPlugins,
             override_status: None,
@@ -256,7 +249,6 @@ impl<E: EventSink + Clone + 'static, B: UpdateBootstrap, M: MetadataUpdateSink, 
             pre_processed_inputs: self.pre_processed_inputs,
             acquired_permit: self.acquired_permit,
             input_refresh: self.input_refresh,
-            library_update_mode: self.library_update_mode,
             maintenance: self.maintenance,
             plugins: self.plugins,
             override_status: self.override_status,
@@ -320,7 +312,6 @@ impl<E: EventSink + Clone + 'static, B: UpdateBootstrap, M: MetadataUpdateSink, 
             pre_processed_inputs: self.pre_processed_inputs,
             acquired_permit: self.acquired_permit,
             input_refresh: self.input_refresh,
-            library_update_mode: self.library_update_mode,
             maintenance: self.maintenance,
             plugins: self.plugins,
             override_status: self.override_status,
@@ -349,7 +340,6 @@ impl<E: EventSink + Clone + 'static, B: UpdateBootstrap, M: MetadataUpdateSink, 
             pre_processed_inputs: self.pre_processed_inputs,
             acquired_permit: self.acquired_permit,
             input_refresh: self.input_refresh,
-            library_update_mode: self.library_update_mode,
             maintenance: self.maintenance,
             plugins,
             override_status: self.override_status,
@@ -381,10 +371,6 @@ impl<E: EventSink + Clone + 'static, B: UpdateBootstrap, M: MetadataUpdateSink, 
             match request.action {
                 InputUpdateAction::Provider(policy) => {
                     self.input_refresh = Some(InputRefreshOverride { input_id: request.input_id, policy });
-                }
-                InputUpdateAction::Rescan => {
-                    self.library_update_mode = LibraryUpdateMode::Rescan { input_id: request.input_id };
-                    self.input_refresh = None;
                 }
             }
         }
@@ -442,7 +428,6 @@ pub async fn exec_processing<
         pre_processed_inputs,
         acquired_permit,
         input_refresh,
-        library_update_mode,
         maintenance,
         plugins,
         override_status,
@@ -545,19 +530,10 @@ pub async fn exec_processing<
         provider_manager,
         metadata_manager,
         pre_processed_inputs: pre_processed_inputs.map(Arc::new),
-        stalker_refresh_mode: if app_config.config.load().process_parallel {
-            StalkerRefreshMode::Parallel
-        } else if update_guard.is_some() {
-            StalkerRefreshMode::ServerSlice
-        } else {
-            StalkerRefreshMode::Complete
-        },
-        partial_refresh: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         had_quality_rejections: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         replace_target_contents,
         publication_deadline: Some(publication_deadline.clone()),
         input_refresh,
-        library_update_mode,
         maintenance,
         plugins,
         override_status,
@@ -565,8 +541,7 @@ pub async fn exec_processing<
     };
 
     let start_time = Instant::now();
-    let operation =
-        std::panic::AssertUnwindSafe(manual_update::process_manual_update(&ctx, update_guard.as_ref())).catch_unwind();
+    let operation = std::panic::AssertUnwindSafe(process_sources(&ctx)).catch_unwind();
     let process_result = publication_deadline.run(operation).await;
     if replace_target_contents && process_result.is_ok() {
         target::report_target_replacement_details(&ctx, None);
@@ -624,7 +599,6 @@ pub async fn exec_processing<
     let error = get_errors_notify_message!(errors, 255);
     let outcome = PlaylistRunSignals {
         has_error: error.is_some(),
-        has_pending_stalker_refresh: ctx.partial_refresh.load(std::sync::atomic::Ordering::Acquire),
         has_quality_rejections: ctx.had_quality_rejections.load(std::sync::atomic::Ordering::Acquire),
     }
     .state();
@@ -645,8 +619,6 @@ pub async fn exec_processing<
         error,
     }));
 
-    queue_container_extension_sampling(&ctx).await;
-
     let elapsed = start_time.elapsed().as_secs();
     let update_finished_message = format!("🌷 Update process finished! Took {elapsed} secs.");
 
@@ -662,31 +634,6 @@ pub async fn exec_processing<
     //trim_allocator_after_update();
 
     info!("{update_finished_message}");
-}
-
-/// Hands every input that opted into container-extension sampling to the background worker.
-///
-/// Only an input this run acquired and left usable has a catalog to sample, so a failed input and an
-/// input the run never touched are skipped; an input in maintenance is refused by the run itself.
-async fn queue_container_extension_sampling<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost>(
-    ctx: &PlaylistProcessingContext<E, M, P>,
-) {
-    let Some(manager) = ctx.metadata_manager.as_ref() else {
-        return;
-    };
-    let sources = ctx.config.sources.load();
-    let candidates: Vec<Arc<str>> = sources
-        .inputs
-        .iter()
-        .filter(|input| input.input_type.is_stalker() && input.container_extension_sampling().is_some())
-        .map(|input| Arc::clone(&input.name))
-        .collect();
-    drop(sources);
-    for input_name in candidates {
-        if ctx.is_input_sampling_eligible(&input_name).await {
-            Arc::clone(manager).queue_container_extension_sampling(input_name);
-        }
-    }
 }
 
 fn published_targets_by_source(config: &AppConfig, published: &[String]) -> Vec<SourceStats> {
@@ -710,7 +657,6 @@ fn published_targets_by_source(config: &AppConfig, published: &[String]) -> Vec<
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct PlaylistRunSignals {
     pub(crate) has_error: bool,
-    pub(crate) has_pending_stalker_refresh: bool,
     pub(crate) has_quality_rejections: bool,
 }
 
@@ -718,7 +664,7 @@ impl PlaylistRunSignals {
     pub(crate) const fn state(self) -> PlaylistUpdateState {
         if self.has_error {
             PlaylistUpdateState::Failure
-        } else if self.has_pending_stalker_refresh || self.has_quality_rejections {
+        } else if self.has_quality_rejections {
             PlaylistUpdateState::Partial
         } else {
             PlaylistUpdateState::Success

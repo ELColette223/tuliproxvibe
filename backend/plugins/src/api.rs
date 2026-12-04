@@ -354,7 +354,14 @@ fn summary(record: &PluginRecord, config: Option<&PluginsConfig>, settings_revie
         enabled: config.and_then(|config| config.entry(&record.id)).is_some_and(|entry| entry.enabled),
         priority: record.priority,
         hooks: manifest
-            .map(|manifest| manifest.hooks.iter().map(|hook| hook.as_str().to_string()).collect())
+            .map(|manifest| {
+                manifest
+                    .hooks
+                    .iter()
+                    .filter(|hook| !hook.is_legacy_input())
+                    .map(|hook| hook.as_str().to_string())
+                    .collect()
+            })
             .unwrap_or_default(),
         capabilities: manifest
             .map(|manifest| {

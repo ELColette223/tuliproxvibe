@@ -56,7 +56,7 @@ async fn manual_update_scope_rejects_reused_target_ids_before_queueing() {
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let snapshot: PlaylistUpdateViewSnapshotDto = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(snapshot.scope.inputs[0].input_type, InputType::M3uBatch);
+    assert_eq!(snapshot.scope.inputs[0].input_type, InputType::XtreamBatch);
     assert_eq!(snapshot.scope.sources[0].targets[0].name, "selected");
 
     let request = |body| {
@@ -90,20 +90,9 @@ async fn manual_update_scope_rejects_reused_target_ids_before_queueing() {
 #[test]
 fn manual_update_capabilities_reject_unsupported_actions_and_keep_all_required_inputs() {
     use shared::model::{InputUpdateAction, InputUpdateRequest};
-    for (input_type, allowed) in [
-        (InputType::Xtream, 3),
-        (InputType::Stalker, 3),
-        (InputType::M3u, 3),
-        (InputType::Plex, 2),
-        (InputType::Library, 1),
-        (InputType::Jellyfin, 2),
-        (InputType::Silo, 2),
-        (InputType::Emby, 2),
-        (InputType::M3uBatch, 3),
-        (InputType::XtreamBatch, 3),
-        (InputType::StalkerBatch, 3),
-        (InputType::Staged, 0),
-    ] {
+    for (input_type, allowed) in
+        [(InputType::Xtream, 3), (InputType::Jellyfin, 2), (InputType::Emby, 2), (InputType::XtreamBatch, 3)]
+    {
         for enabled in [false, true] {
             let input = Arc::new(ConfigInput {
                 id: 2,
@@ -115,7 +104,7 @@ fn manual_update_capabilities_reject_unsupported_actions_and_keep_all_required_i
             let companion = Arc::new(ConfigInput {
                 id: 3,
                 name: "companion".intern(),
-                input_type: InputType::M3u,
+                input_type: InputType::Xtream,
                 enabled: true,
                 ..ConfigInput::default()
             });
@@ -131,7 +120,6 @@ fn manual_update_capabilities_reject_unsupported_actions_and_keep_all_required_i
                 InputUpdateAction::Provider(InputRefreshPolicy::NORMAL),
                 InputUpdateAction::Provider(InputRefreshPolicy::REFRESH),
                 InputUpdateAction::Provider(InputRefreshPolicy::FORCE),
-                InputUpdateAction::Rescan,
             ]
             .into_iter()
             .enumerate()
@@ -142,7 +130,7 @@ fn manual_update_capabilities_reject_unsupported_actions_and_keep_all_required_i
                     ..PlaylistUpdateRequestDto::default()
                 };
                 let result = super::super::resolve_manual_playlist_update_targets(&sources, &request);
-                let expected = enabled && if input_type == InputType::Library { index == 3 } else { index < allowed };
+                let expected = enabled && index < allowed;
                 assert_eq!(result.is_ok(), expected, "{input_type} {action:?}");
                 if let Ok(targets) = result {
                     assert_eq!(targets.targets, vec![20]);
@@ -151,111 +139,6 @@ fn manual_update_capabilities_reject_unsupported_actions_and_keep_all_required_i
             }
         }
     }
-}
-
-#[tokio::test]
-async fn manual_update_library_rescan_uses_same_queue_and_requires_library_permission() {
-    use shared::model::{InputUpdateAction, InputUpdateRequest, LibraryConfigDto, WebAuthConfigDto, WebUiConfigDto};
-    let input = Arc::new(ConfigInput {
-        id: 2,
-        name: "library".intern(),
-        input_type: InputType::Library,
-        enabled: true,
-        ..ConfigInput::default()
-    });
-    let app_config = Arc::new(test_app_config(
-        input.clone(),
-        ConfigSource { inputs: vec![input.name.clone()], targets: vec![playlist_update_target(20, "target")] },
-    ));
-    let mut config = (**app_config.config.load()).clone();
-    config.library =
-        Some(crate::model::LibraryConfig::from(&LibraryConfigDto { enabled: true, ..LibraryConfigDto::default() }));
-    config.web_ui = Some(crate::model::WebUiConfig::from(&WebUiConfigDto {
-        auth: Some(WebAuthConfigDto::default()),
-        ..WebUiConfigDto::default()
-    }));
-    app_config.config.store(Arc::new(config));
-    let mut sources = (**app_config.sources.load()).clone();
-    sources.inputs.push(Arc::new(ConfigInput {
-        id: 3,
-        name: "other-input".intern(),
-        input_type: InputType::M3u,
-        enabled: true,
-        ..ConfigInput::default()
-    }));
-    sources.sources.push(ConfigSource {
-        inputs: vec!["other-input".intern()],
-        targets: vec![playlist_update_target(21, "unrelated-target")],
-    });
-    app_config.sources.store(Arc::new(sources));
-    let (sender, mut receiver) = mpsc::channel(1);
-    let app_state = test_app_state_with_manual_update_sender(app_config, sender);
-    let action = InputUpdateRequest { input_id: 2, action: InputUpdateAction::Rescan };
-    let request = PlaylistUpdateRequestDto {
-        target_ids: Some(vec![20]),
-        input_action: Some(action),
-        ..PlaylistUpdateRequestDto::default()
-    };
-    let mut claims: shared::model::Claims =
-        serde_json::from_value(serde_json::json!({"username":"test", "iss":"test", "iat":0, "exp":0})).unwrap();
-    let rejected = super::super::playlist_update(
-        State(app_state.clone()),
-        Some(axum::Extension(crate::api::auth_middleware::VerifiedClaims(claims.clone()))),
-        HeaderMap::new(),
-        Json(PlaylistUpdateRequestPayload::Current(request.clone())),
-    )
-    .await
-    .into_response();
-    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
-    assert!(receiver.try_recv().is_err());
-    let unauthenticated = super::super::playlist_update(
-        State(app_state.clone()),
-        None,
-        HeaderMap::new(),
-        Json(PlaylistUpdateRequestPayload::Current(request.clone())),
-    )
-    .await
-    .into_response();
-    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
-    assert!(receiver.try_recv().is_err());
-    claims.permissions.set(shared::model::permission::Permission::LibraryWrite);
-    // The legacy-name compatibility must never relax the new Rescan wire form.
-    let invalid_requests = [
-        PlaylistUpdateRequestDto { target_ids: None, ..request.clone() },
-        PlaylistUpdateRequestDto { targets: vec!["target".to_string()], target_ids: None, ..request.clone() },
-        PlaylistUpdateRequestDto { target_ids: Some(Vec::new()), ..request.clone() },
-        PlaylistUpdateRequestDto { target_ids: Some(vec![99]), ..request.clone() },
-        PlaylistUpdateRequestDto { target_ids: Some(vec![21]), ..request.clone() },
-        PlaylistUpdateRequestDto { targets: vec!["target".to_string()], ..request.clone() },
-        PlaylistUpdateRequestDto {
-            input_refresh: Some(InputRefreshOverride { input_id: 2, policy: InputRefreshPolicy::NORMAL }),
-            ..request.clone()
-        },
-    ];
-    for invalid in invalid_requests {
-        let rejected = super::super::playlist_update(
-            State(app_state.clone()),
-            Some(axum::Extension(crate::api::auth_middleware::VerifiedClaims(claims.clone()))),
-            HeaderMap::new(),
-            Json(PlaylistUpdateRequestPayload::Current(invalid)),
-        )
-        .await
-        .into_response();
-        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
-        assert!(receiver.try_recv().is_err());
-    }
-    let accepted = super::super::playlist_update(
-        State(app_state),
-        Some(axum::Extension(crate::api::auth_middleware::VerifiedClaims(claims))),
-        HeaderMap::new(),
-        Json(PlaylistUpdateRequestPayload::Current(request)),
-    )
-    .await
-    .into_response();
-    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
-    let queued = receiver.recv().await.unwrap();
-    assert_eq!(queued.input_action, Some(action));
-    assert_eq!(queued.targets.targets, vec![20]);
 }
 
 #[tokio::test]
@@ -280,7 +163,6 @@ async fn manual_update_run_target_ids_and_refresh_override_keep_the_accepted_que
 
     let response = super::super::playlist_update(
         State(app_state),
-        None,
         HeaderMap::new(),
         Json(PlaylistUpdateRequestPayload::Current(PlaylistUpdateRequestDto {
             targets: Vec::new(),
@@ -364,7 +246,6 @@ async fn manual_update_target_ids_reject_unknown_empty_and_ambiguous_selections(
     for request in invalid_requests {
         let response = super::super::playlist_update(
             State(Arc::clone(&app_state)),
-            None,
             HeaderMap::new(),
             Json(PlaylistUpdateRequestPayload::Current(request)),
         )
@@ -413,10 +294,9 @@ async fn manual_update_target_ids_preserve_named_legacy_and_empty_bulk_requests(
     ];
 
     for (index, request) in requests.into_iter().enumerate() {
-        let response =
-            super::super::playlist_update(State(Arc::clone(&app_state)), None, HeaderMap::new(), Json(request))
-                .await
-                .into_response();
+        let response = super::super::playlist_update(State(Arc::clone(&app_state)), HeaderMap::new(), Json(request))
+            .await
+            .into_response();
 
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         let queued = receiver.recv().await.expect("accepted legacy request");
@@ -439,7 +319,7 @@ async fn manual_update_m3u_force_is_queued_by_stable_ids_and_preserves_conflict(
     let input = Arc::new(ConfigInput {
         id: 17,
         name: "m3u-force".intern(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         enabled: true,
         ..ConfigInput::default()
     });
@@ -459,13 +339,12 @@ async fn manual_update_m3u_force_is_queued_by_stable_ids_and_preserves_conflict(
         input_action: Some(action),
         ..PlaylistUpdateRequestDto::default()
     });
-    let accepted =
-        super::super::playlist_update(State(app_state.clone()), None, HeaderMap::new(), Json(request.clone()))
-            .await
-            .into_response();
+    let accepted = super::super::playlist_update(State(app_state.clone()), HeaderMap::new(), Json(request.clone()))
+        .await
+        .into_response();
     assert_eq!(accepted.status(), StatusCode::ACCEPTED);
     let conflict =
-        super::super::playlist_update(State(app_state), None, HeaderMap::new(), Json(request)).await.into_response();
+        super::super::playlist_update(State(app_state), HeaderMap::new(), Json(request)).await.into_response();
     assert_eq!(conflict.status(), StatusCode::CONFLICT);
     let queued = receiver.try_recv().unwrap();
     assert_eq!(queued.input_action, Some(action));
@@ -502,16 +381,15 @@ async fn manual_update_legacy_input_refresh_preserves_named_and_all_scope_policy
             }))
             .unwrap();
             let response =
-                super::super::playlist_update(State(app_state.clone()), None, HeaderMap::new(), Json(request.clone()))
+                super::super::playlist_update(State(app_state.clone()), HeaderMap::new(), Json(request.clone()))
                     .await
                     .into_response();
             assert_eq!(response.status(), StatusCode::ACCEPTED);
             let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
             let accepted: OperationRunAccepted = serde_json::from_slice(&body).unwrap();
-            let conflict =
-                super::super::playlist_update(State(app_state.clone()), None, HeaderMap::new(), Json(request))
-                    .await
-                    .into_response();
+            let conflict = super::super::playlist_update(State(app_state.clone()), HeaderMap::new(), Json(request))
+                .await
+                .into_response();
             assert_eq!(conflict.status(), StatusCode::CONFLICT);
             let queued = receiver.try_recv().unwrap();
             assert_eq!(accepted.run_id.as_ref(), Some(&queued.run_id));
@@ -551,14 +429,14 @@ async fn m3u_update_quality_playlist_update_status_reads_newest_timestamp_from_c
     sources.inputs.push(Arc::new(ConfigInput {
         id: 8,
         name: "never-updated".intern(),
-        input_type: InputType::Stalker,
+        input_type: InputType::Emby,
         enabled: true,
         ..ConfigInput::default()
     }));
     sources.inputs.push(Arc::new(ConfigInput {
         id: 9,
         name: "m3u-with-legacy-cluster".intern(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         enabled: true,
         ..ConfigInput::default()
     }));
@@ -756,7 +634,7 @@ async fn replace_target_contents_requires_write_scope_and_eligible_explicit_targ
     let input = Arc::new(ConfigInput {
         id: 4,
         name: "provider".intern(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         enabled: true,
         ..Default::default()
     });
@@ -765,7 +643,7 @@ async fn replace_target_contents_requires_write_scope_and_eligible_explicit_targ
         ConfigSource { inputs: vec![input.name.clone()], targets: vec![eligible, m3u, mixed, strm, disabled] },
     ));
     let mut sources = (*config.sources.load_full()).clone();
-    for (id, input_type) in [(7, InputType::M3uBatch), (8, InputType::XtreamBatch), (9, InputType::StalkerBatch)] {
+    for (id, input_type) in [(7, InputType::XtreamBatch), (8, InputType::XtreamBatch), (9, InputType::XtreamBatch)] {
         let name = format!("batch-{id}").intern();
         sources.sources[0].inputs.push(name.clone());
         sources.inputs.push(Arc::new(ConfigInput { id, name, input_type, enabled: true, ..Default::default() }));

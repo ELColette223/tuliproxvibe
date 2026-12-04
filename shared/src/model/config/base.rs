@@ -10,9 +10,9 @@ use crate::{
         is_false, is_none_or_empty_metadata_update, is_true, is_zero_u32,
     },
     model::{
-        ConfigApiDto, FailoverGroupsConfig, HdHomeRunConfigDto, IpCheckConfigDto, LibraryConfigDto, LogConfigDto,
-        McpConfigDto, MessagingConfigDto, MetadataUpdateConfigDto, PluginsConfigDto, ProxyConfigDto,
-        ReverseProxyConfigDto, ScheduleConfigDto, VideoConfigDto, WebUiConfigDto,
+        ConfigApiDto, FailoverGroupsConfig, HdHomeRunConfigDto, IpCheckConfigDto, LogConfigDto, McpConfigDto,
+        MessagingConfigDto, MetadataUpdateConfigDto, PluginsConfigDto, ProxyConfigDto, ReverseProxyConfigDto,
+        ScheduleConfigDto, VideoConfigDto, WebUiConfigDto,
     },
     utils::is_blank_optional_string,
 };
@@ -108,8 +108,6 @@ pub struct ConfigDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ipcheck: Option<IpCheckConfigDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub library: Option<LibraryConfigDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failover_groups: Option<FailoverGroupsConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<McpConfigDto>,
@@ -153,7 +151,6 @@ impl Default for ConfigDto {
             hdhomerun: None,
             proxy: None,
             ipcheck: None,
-            library: None,
             failover_groups: None,
             mcp: None,
             plugins: None,
@@ -234,8 +231,6 @@ impl<'de> serde::Deserialize<'de> for ConfigDto {
             #[serde(default)]
             ipcheck: Option<IpCheckConfigDto>,
             #[serde(default)]
-            library: Option<LibraryConfigDto>,
-            #[serde(default)]
             failover_groups: Option<FailoverGroupsConfig>,
             #[serde(default)]
             mcp: Option<McpConfigDto>,
@@ -279,7 +274,6 @@ impl<'de> serde::Deserialize<'de> for ConfigDto {
             hdhomerun: raw.hdhomerun,
             proxy: raw.proxy,
             ipcheck: raw.ipcheck,
-            library: raw.library,
             failover_groups: raw.failover_groups,
             mcp: raw.mcp,
             plugins: raw.plugins,

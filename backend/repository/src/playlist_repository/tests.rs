@@ -305,7 +305,7 @@ fn make_media_server_episode(
         name: format!("Episode {episode}").intern(),
         title: format!("Episode {episode}").intern(),
         parent_code: series_uuid.intern(),
-        url: format!("media-server://plex/server/{item_id}?part_key=%2Flibrary%2Fparts%2Fredacted").intern(),
+        url: format!("media-server://emby/server/{item_id}").intern(),
         item_type: PlaylistItemType::Series,
         xtream_cluster: XtreamCluster::Series,
         virtual_id: VirtualId::new(virtual_id),
@@ -318,8 +318,7 @@ fn make_media_server_episode(
             series_release_date: Some("2024-01-01".intern()),
             plot: Some("Episode summary".intern()),
             tmdb: Some(67890),
-            movie_image: "media-server://image/plex/server/episode?image_path=%2Flibrary%2Fmetadata%2Fredacted%2Fthumb"
-                .intern(),
+            movie_image: "media-server://image/emby/media-server/server/episode?image_kind=Primary".intern(),
             container_extension: "mkv".intern(),
             video: Some(r#"{"codec_name":"h264"}"#.intern()),
             audio: Some(r#"{"codec_name":"aac"}"#.intern()),

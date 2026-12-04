@@ -12,7 +12,7 @@ use crate::{
         api_utils::{
             create_api_proxy_user, create_m3u_catchup_session_key, create_playback_session_fingerprint,
             create_recording_proxy_user, create_session_fingerprint, force_hls_resource_response,
-            get_hls_session_ttl_secs, input_for_user, local_stream_response, try_option_bad_request,
+            get_hls_session_ttl_secs, input_for_user, try_option_bad_request,
         },
         model::{AppState, CustomVideoStreamType},
     },
@@ -20,7 +20,7 @@ use crate::{
     model::{ConfigInput, ConfigTarget, PlaybackKind, ProxyUserCredentials},
     processing::parser::hls::{get_hls_session_token_and_url_from_token, HlsResourceKind},
     repository::{m3u_get_item_for_stream_id, xtream_get_item_for_stream_id},
-    utils::{debug_if_enabled, request::is_file_url},
+    utils::debug_if_enabled,
 };
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -479,21 +479,20 @@ pub(in crate::api::endpoints::hls_api) async fn hls_api_stream_resolved(
             return axum::http::StatusCode::BAD_REQUEST.into_response();
         }
 
-        let (connection_admission, grace_mode, request_class) =
-            crate::api::api_utils::resolve_playback_request_admission(
-                &app_state.admission_ctx(),
-                &user,
-                &fingerprint,
-                Some(session),
-                &session.token,
-                true,
-                crate::api::api_utils::EvictionReentryGuard::Session(&session.token),
-                // HLS playlist requests are explicit Prepare: they set up session metadata
-                // but do not consume an admission slot. Segment and other media requests use Activate.
-                is_manifest,
-                false,
-            )
-            .await;
+        let (connection_admission, grace_mode, _) = crate::api::api_utils::resolve_playback_request_admission(
+            &app_state.admission_ctx(),
+            &user,
+            &fingerprint,
+            Some(session),
+            &session.token,
+            true,
+            crate::api::api_utils::EvictionReentryGuard::Session(&session.token),
+            // HLS playlist requests are explicit Prepare: they set up session metadata
+            // but do not consume an admission slot. Segment and other media requests use Activate.
+            is_manifest,
+            false,
+        )
+        .await;
         let connection_permission = connection_admission.permission();
         let connection_kind = connection_admission.kind().or(session.connection_kind);
         session.permission = connection_permission;
@@ -528,7 +527,6 @@ pub(in crate::api::endpoints::hls_api) async fn hls_api_stream_resolved(
             )
             .await;
         }
-        let fallback_connection_kind = connection_kind.unwrap_or(crate::api::model::ConnectionKind::Normal);
 
         if is_manifest {
             let manifest_stage = match decoded_hls_token.kind {
@@ -550,7 +548,7 @@ pub(in crate::api::endpoints::hls_api) async fn hls_api_stream_resolved(
                 }
                 Err(status) => return status.into_response(),
             };
-            let original_hls_entry_path = build_virtual_hls_entry_path(&target, &input, &user, virtual_id);
+            let original_hls_entry_path = build_virtual_hls_entry_path(&target, &user, virtual_id);
             return handle_hls_stream_request(
                 &fingerprint,
                 &app_state,
@@ -567,35 +565,6 @@ pub(in crate::api::endpoints::hls_api) async fn hls_api_stream_resolved(
                 connection_kind,
                 &original_hls_entry_path,
                 manifest_stage,
-            )
-            .await
-            .into_response();
-        }
-
-        if is_file_url(&session.stream_url) {
-            let stream_channel = resolve_stream_channel(
-                &app_state,
-                &target,
-                &input,
-                virtual_id,
-                &hls_url,
-                archive_reference,
-                Some(session.token.as_str()),
-            )
-            .await;
-            return local_stream_response(
-                &fingerprint,
-                &app_state,
-                stream_channel,
-                &req_headers,
-                &input,
-                &target,
-                &user,
-                connection_permission,
-                fallback_connection_kind,
-                Some(&session.token),
-                Some(request_class),
-                false,
             )
             .await
             .into_response();

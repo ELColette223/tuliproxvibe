@@ -45,7 +45,6 @@ normal tuliprox -> shared
 normal tuliprox -> tuliprox-media-server
 normal tuliprox -> tuliprox-mpegts
 normal tuliprox -> tuliprox-core
-normal tuliprox -> tuliprox-library
 normal tuliprox -> tuliprox-iptv
 normal tuliprox-iptv -> shared
 normal tuliprox-iptv -> tuliprox-core
@@ -69,7 +68,6 @@ normal tuliprox-plugin-sdk -> tuliprox-plugin-api
 dev tuliprox-plugin-sdk-macros -> tuliprox-plugin-api
 # The plugin KV store (plan §18 Q10). `btree` has no workspace deps, so no cycle.
 normal tuliprox-plugins -> tuliprox-btree
-normal tuliprox-plugins -> tuliprox-media-server
 normal tuliprox -> tuliprox-metadata
 # Background metadata resolution. Sits above the pipeline: it implements
 # `MetadataUpdateSink`, which `processing` declares.

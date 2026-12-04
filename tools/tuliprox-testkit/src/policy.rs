@@ -5,7 +5,6 @@ use crate::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use url::Url;
 
 /// Validate the persisted fixture configuration before any playback is started.
 ///
@@ -77,11 +76,9 @@ fn validate_provider_pool(contract: &PolicyContract, config: &Value) -> Result<(
         .find(|input| input.get("name").and_then(Value::as_str) == Some("testkit-origin"))
         .ok_or_else(|| TestkitError::Configuration("fixture sources omit testkit-origin".to_owned()))?;
     let mut configured = Vec::with_capacity(contract.provider_pool.len());
-    configured.push((input.get("url").and_then(Value::as_str), input.get("max_connections").and_then(Value::as_u64)));
+    configured.push(input);
     if let Some(aliases) = input.get("aliases").and_then(Value::as_array) {
-        configured.extend(aliases.iter().map(|alias| {
-            (alias.get("url").and_then(Value::as_str), alias.get("max_connections").and_then(Value::as_u64))
-        }));
+        configured.extend(aliases);
     }
     if configured.len() != contract.provider_pool.len() {
         return Err(TestkitError::Configuration(format!(
@@ -90,13 +87,10 @@ fn validate_provider_pool(contract: &PolicyContract, config: &Value) -> Result<(
             configured.len()
         )));
     }
-    for (expected, (url, limit)) in contract.provider_pool.iter().zip(configured) {
-        let account_matches = url.is_some_and(|raw| {
-            Url::parse(raw).is_ok_and(|parsed| {
-                parsed.query_pairs().find(|(key, _)| key == "account").is_some_and(|(_, value)| value == expected.name)
-            })
-        });
-        if !account_matches || limit != Some(u64::from(expected.max_connections)) {
+    for (expected, account) in contract.provider_pool.iter().zip(configured) {
+        let username = account.get("username").and_then(Value::as_str);
+        let limit = account.get("max_connections").and_then(Value::as_u64);
+        if username != Some(expected.name.as_str()) || limit != Some(u64::from(expected.max_connections)) {
             return Err(TestkitError::Configuration(format!(
                 "fixture provider pool account mismatch for {}",
                 expected.name
@@ -328,79 +322,33 @@ mod tests {
             ProviderPoolAccount { name: "beta".to_owned(), max_connections: 3, priority: None },
         ];
 
-        let mut config_matching = fixture();
-        config_matching["sources"] = json!({
+        let mut config = fixture();
+        config["sources"] = json!({
             "inputs": [{
                 "name": "testkit-origin",
-                "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=alpha",
+                "type": "xtream",
+                "url": "http://127.0.0.1:8080",
+                "username": "alpha",
                 "max_connections": 2,
                 "aliases": [{
                     "name": "beta-alias",
-                    "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=beta",
+                    "url": "http://127.0.0.1:8080",
+                    "username": "beta",
                     "max_connections": 3
                 }]
             }]
         });
-        assert!(validate_fixture_policy(&contract_with_pool, &config_matching).is_ok());
+        assert!(validate_fixture_policy(&contract_with_pool, &config).is_ok());
 
-        let mut config_encoded = fixture();
-        config_encoded["sources"] = json!({
-            "inputs": [{
-                "name": "testkit-origin",
-                "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=al%70ha",
-                "max_connections": 2,
-                "aliases": [{
-                    "name": "beta-alias",
-                    "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=beta",
-                    "max_connections": 3
-                }]
-            }]
-        });
-        assert!(validate_fixture_policy(&contract_with_pool, &config_encoded).is_ok());
-
-        let mut config_substring = fixture();
-        config_substring["sources"] = json!({
-            "inputs": [{
-                "name": "testkit-origin",
-                "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=alpha-extra",
-                "max_connections": 2,
-                "aliases": [{
-                    "name": "beta-alias",
-                    "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=beta",
-                    "max_connections": 3
-                }]
-            }]
-        });
-        assert!(validate_fixture_policy(&contract_with_pool, &config_substring).is_err());
-
-        let mut config_wrong_key = fixture();
-        config_wrong_key["sources"] = json!({
-            "inputs": [{
-                "name": "testkit-origin",
-                "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&other_account=alpha",
-                "max_connections": 2,
-                "aliases": [{
-                    "name": "beta-alias",
-                    "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=beta",
-                    "max_connections": 3
-                }]
-            }]
-        });
-        assert!(validate_fixture_policy(&contract_with_pool, &config_wrong_key).is_err());
-
-        let mut config_limit_mismatch = fixture();
-        config_limit_mismatch["sources"] = json!({
-            "inputs": [{
-                "name": "testkit-origin",
-                "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=alpha",
-                "max_connections": 1,
-                "aliases": [{
-                    "name": "beta-alias",
-                    "url": "http://127.0.0.1:8080/catalog/input.m3u?run=r1&account=beta",
-                    "max_connections": 3
-                }]
-            }]
-        });
-        assert!(validate_fixture_policy(&contract_with_pool, &config_limit_mismatch).is_err());
+        let input = "/sources/inputs/0";
+        for (field, wrong_value) in [
+            ("username", json!("alpha-extra")),
+            ("max_connections", json!(1)),
+            ("aliases", json!([{"name": "beta", "max_connections": 3}])),
+        ] {
+            let mut mismatched = config.clone();
+            mismatched.pointer_mut(input).unwrap()[field] = wrong_value;
+            assert!(validate_fixture_policy(&contract_with_pool, &mismatched).is_err(), "{field}");
+        }
     }
 }

@@ -2,36 +2,18 @@ use super::playlist_webplayer;
 use crate::{
     api::{
         api_utils::{is_same_origin, resource_proxy_response},
-        endpoints::api_playlist_utils::STALKER_RESOURCE_SCHEME,
         model::AppState,
     },
-    iptv::stalker::client::validate_public_playable_url,
     model::{ConfigInput, ConfigInputFlags, ConfigInputOptions, SourcesConfig},
-    processing::processor::re_resolve_stalker_url,
 };
 use axum::response::IntoResponse;
 use log::error;
 use shared::{
-    model::{stalker::StalkerStreamKind, InputType, PlaylistRequest, PlaylistUrlResolveRequest, XtreamCluster},
+    model::{InputType, PlaylistRequest, PlaylistUrlResolveRequest},
     utils::{open_web_ui_resource_url, sanitize_sensitive_info, Internable},
 };
 use std::sync::Arc;
 use url::Url;
-
-pub(super) fn create_config_input_for_m3u(url: &str) -> ConfigInput {
-    ConfigInput {
-        id: 0,
-        name: "m3u_req".intern(),
-        input_type: InputType::M3u,
-        url: String::from(url),
-        enabled: true,
-        options: Some(ConfigInputOptions {
-            flags: ConfigInputFlags::XtreamLiveStreamUsePrefix | ConfigInputFlags::ResolveBackground,
-            ..ConfigInputOptions::defaults().clone()
-        }),
-        ..Default::default()
-    }
-}
 
 pub(super) fn create_config_input_for_xtream(username: &str, password: &str, host: &str) -> ConfigInput {
     ConfigInput {
@@ -91,7 +73,7 @@ pub(super) fn resolve_provider_url_for_request(
                 Some(resolve_provider_url_with_input(first.as_ref(), url))
             })
             .unwrap_or_else(|| url.to_string()),
-        PlaylistRequest::CustomXtream(_) | PlaylistRequest::CustomM3u(_) => url.to_string(),
+        PlaylistRequest::CustomXtream(_) => url.to_string(),
     }
 }
 
@@ -161,9 +143,6 @@ pub(super) async fn playlist_resource(
 ) -> impl IntoResponse + Send {
     let encrypt_secret = app_state.get_encrypt_secret();
     if let Ok(resource_url) = open_web_ui_resource_url(&encrypt_secret, &resource) {
-        if let Some((input_id, cluster, provider_id)) = parse_stalker_resource(&resource_url) {
-            return stalker_resource_response(&app_state, input_id, cluster, provider_id).await;
-        }
         // This route serves every icon the Web UI shows, so it is classified like the player routes:
         // a public destination goes out through the proxy-aware fetch, which honours a configured
         // proxy, while one that is not provably public is fetched directly so the request cannot leave
@@ -173,49 +152,6 @@ pub(super) async fn playlist_resource(
         resource_proxy_response(&app_state, &resource_url, &headers, input.as_deref()).await.into_response()
     } else {
         axum::http::StatusCode::BAD_REQUEST.into_response()
-    }
-}
-
-fn parse_stalker_resource(resource: &str) -> Option<(u16, XtreamCluster, u32)> {
-    let mut parts = resource.strip_prefix(STALKER_RESOURCE_SCHEME)?.split('/');
-    let input_id = parts.next()?.parse().ok()?;
-    let cluster = parts.next()?.parse().ok()?;
-    let provider_id = parts.next()?.parse().ok()?;
-    parts.next().is_none().then_some((input_id, cluster, provider_id))
-}
-
-/// Resolves a Stalker preview link for the input's own account and redirects to it after the public URL check.
-async fn stalker_resource_response(
-    app_state: &Arc<AppState>,
-    input_id: u16,
-    cluster: XtreamCluster,
-    provider_id: u32,
-) -> axum::response::Response {
-    let Some(input) = app_state.app_config.get_input_by_id(input_id).filter(|input| input.input_type.is_stalker())
-    else {
-        return axum::http::StatusCode::NOT_FOUND.into_response();
-    };
-    let kind = match cluster {
-        XtreamCluster::Live => StalkerStreamKind::Live,
-        XtreamCluster::Video => StalkerStreamKind::Movie,
-        XtreamCluster::Series => StalkerStreamKind::Episode,
-    };
-    let client = app_state.http_clients.default.load().as_ref().clone();
-    match re_resolve_stalker_url(&app_state.app_config, &client, &input, &input.name, provider_id, kind, false).await {
-        Ok(Some(resolved_url)) => {
-            let Ok(url) = Url::parse(&resolved_url) else {
-                return axum::http::StatusCode::BAD_GATEWAY.into_response();
-            };
-            if validate_public_playable_url(&url).await.is_err() {
-                return axum::http::StatusCode::BAD_GATEWAY.into_response();
-            }
-            axum::response::Redirect::temporary(url.as_str()).into_response()
-        }
-        Ok(None) => axum::http::StatusCode::NOT_FOUND.into_response(),
-        Err(err) => {
-            error!("Failed to resolve Stalker preview stream: {}", sanitize_sensitive_info(&err.to_string()));
-            axum::http::StatusCode::BAD_GATEWAY.into_response()
-        }
     }
 }
 
@@ -332,7 +268,7 @@ mod web_ui_resource_tests {
         let input = Arc::new(ConfigInput {
             id: 2,
             name: "http-input".intern(),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             url: "http://example.com:8080/playlist.m3u8".to_string(),
             headers,
             method: InputFetchMethod::POST,
@@ -365,7 +301,6 @@ mod web_ui_resource_tests {
             max_connections: 0,
             exp_date: None,
             enabled,
-            stalker: None,
         }
     }
 

@@ -1,7 +1,7 @@
 use crate::{
     defaults::{
         default_as_true, default_media_server_catalog_page_size, default_media_server_catalog_request_delay_ms,
-        is_default_media_server_catalog_page_size, is_default_media_server_catalog_request_delay_ms, is_false, is_true,
+        is_default_media_server_catalog_page_size, is_default_media_server_catalog_request_delay_ms, is_true,
     },
     error::TuliproxError,
     utils::{deserialize_as_option_string, get_trimmed_string, is_blank_optional_string, is_non_blank_optional_string},
@@ -116,7 +116,7 @@ impl MediaServerLibrarySelector {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MediaServerInputConfigDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,33 +129,6 @@ pub struct MediaServerInputConfigDto {
     pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "is_blank_optional_string")]
     pub user_id: Option<String>,
-    #[serde(default, skip_serializing_if = "is_blank_optional_string")]
-    pub account_token: Option<String>,
-    #[serde(default, skip_serializing_if = "is_blank_optional_string")]
-    pub server_id: Option<String>,
-    #[serde(default, skip_serializing_if = "is_blank_optional_string")]
-    pub server_name: Option<String>,
-    #[serde(default = "default_as_true", skip_serializing_if = "is_true")]
-    pub prefer_https: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub allow_relay: bool,
-}
-
-impl Default for MediaServerInputConfigDto {
-    fn default() -> Self {
-        Self {
-            libraries: Vec::new(),
-            catalog: MediaServerCatalogConfigDto::default(),
-            token: None,
-            api_key: None,
-            user_id: None,
-            account_token: None,
-            server_id: None,
-            server_name: None,
-            prefer_https: default_as_true(),
-            allow_relay: false,
-        }
-    }
 }
 
 impl MediaServerInputConfigDto {
@@ -163,10 +136,6 @@ impl MediaServerInputConfigDto {
         self.token = get_trimmed_string(self.token.as_deref());
         self.api_key = get_trimmed_string(self.api_key.as_deref());
         self.user_id = get_trimmed_string(self.user_id.as_deref());
-        self.account_token = get_trimmed_string(self.account_token.as_deref());
-        self.server_id = get_trimmed_string(self.server_id.as_deref());
-        self.server_name = get_trimmed_string(self.server_name.as_deref());
-
         for library in &mut self.libraries {
             library.prepare();
         }
@@ -186,14 +155,6 @@ impl MediaServerInputConfigDto {
 
     pub fn has_any_emby_jellyfin_auth(&self) -> bool {
         is_non_blank_optional_string(&self.token) || is_non_blank_optional_string(&self.api_key)
-    }
-
-    pub fn has_any_plex_token(&self) -> bool {
-        is_non_blank_optional_string(&self.account_token) || is_non_blank_optional_string(&self.token)
-    }
-
-    pub fn has_plex_server_selector(&self) -> bool {
-        is_non_blank_optional_string(&self.server_id) || is_non_blank_optional_string(&self.server_name)
     }
 }
 

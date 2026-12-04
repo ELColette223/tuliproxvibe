@@ -184,10 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn playlist_update_request_rescan_round_trips_and_rejects_competing_policy() -> Result<(), serde_json::Error> {
+    fn playlist_update_request_provider_action_round_trips_and_rejects_competing_policy(
+    ) -> Result<(), serde_json::Error> {
         let mut request = PlaylistUpdateRequestDto {
             target_ids: Some(vec![20, 21]),
-            input_action: Some(InputUpdateRequest { input_id: 2, action: InputUpdateAction::Rescan }),
+            input_action: Some(InputUpdateRequest {
+                input_id: 2,
+                action: InputUpdateAction::Provider(InputRefreshPolicy::NORMAL),
+            }),
             ..PlaylistUpdateRequestDto::default()
         };
         let encoded = serde_json::to_string(&request)?;

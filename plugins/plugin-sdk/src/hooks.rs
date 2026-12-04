@@ -160,14 +160,16 @@ pub trait NotificationHooks {
     fn send_notification(msg: Notification) -> Result<(), DeliveryError>;
 }
 
-/// `input-provider`: manifest `input.fetch` (`provides.input_type: true`).
+/// Legacy input-provider ABI trait. It remains available so existing components
+/// compile, but this fork never configures or dispatches plugin source inputs.
 pub trait InputProvider {
     fn fetch_playlist(req: &InputRequest) -> Res<Vec<Channel>>;
     /// `Ok(vec![])` when the provider has no EPG.
     fn fetch_epg(req: &InputRequest) -> Res<Vec<(EpgChannel, Vec<EpgProgramme>)>>;
 }
 
-/// `media-provider-v1-1`: manifest `media.fetch` (`provides.input_type: true`).
+/// Legacy media-provider ABI trait. It remains available so existing components
+/// compile, but this fork never configures or dispatches plugin media inputs.
 pub trait MediaProvider {
     fn fetch_catalog(req: &crate::media::MediaRequest) -> Res<crate::media::MediaCatalogPage>;
     fn resolve_stream(_req: &crate::media::StreamRequest) -> Res<crate::media::StreamTarget> {

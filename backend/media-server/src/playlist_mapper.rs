@@ -557,23 +557,6 @@ pub fn media_server_stream_ref_to_internal_url(stream_ref: &MediaServerStreamRef
                     .unwrap_or_default()
             )
         }
-        MediaServerStreamRef::Silo { server_id, item_id, media_source_id, .. } => {
-            format!(
-                "media-server://silo/{}/{}{}",
-                encode_url_path_segment(server_id),
-                encode_url_path_segment(item_id),
-                media_source_id
-                    .as_ref()
-                    .map(|id| format!("?media_source_id={}", encode_url_path_segment(id)))
-                    .unwrap_or_default()
-            )
-        }
-        MediaServerStreamRef::Plex { server_id, rating_key, part_key, .. } => format!(
-            "media-server://plex/{}/{}?part_key={}",
-            encode_url_path_segment(server_id),
-            encode_url_path_segment(rating_key),
-            encode_url_path_segment(part_key)
-        ),
         MediaServerStreamRef::Plugin { plugin_id, item_id, stream_key, .. } => format!(
             "media-server://plugin/{}/{}{}",
             encode_url_path_segment(plugin_id),
@@ -600,21 +583,6 @@ pub fn media_server_image_ref_to_internal_url(image_ref: &MediaServerImageRef) -
             encode_url_path_segment(item_id),
             encode_url_path_segment(image_kind),
             tag.as_ref().map(|tag| format!("&tag={}", encode_url_path_segment(tag))).unwrap_or_default()
-        ),
-        MediaServerImageRef::Silo { input_name, server_id, item_id, image_kind, tag } => format!(
-            "media-server://image/silo/{}/{}/{}?image_kind={}{}",
-            encode_url_path_segment(input_name),
-            encode_url_path_segment(server_id),
-            encode_url_path_segment(item_id),
-            encode_url_path_segment(image_kind),
-            tag.as_ref().map(|tag| format!("&tag={}", encode_url_path_segment(tag))).unwrap_or_default()
-        ),
-        MediaServerImageRef::Plex { input_name, server_id, rating_key, image_path } => format!(
-            "media-server://image/plex/{}/{}/{}?image_path={}",
-            encode_url_path_segment(input_name),
-            encode_url_path_segment(server_id),
-            encode_url_path_segment(rating_key),
-            encode_url_path_segment(image_path)
         ),
         MediaServerImageRef::Plugin { input_name, plugin_id, item_id, image_key } => format!(
             "media-server://image/plugin/{}/{}/{}?image_key={}",
@@ -672,11 +640,11 @@ mod tests {
             provider_hints: Vec::<MediaServerProviderIdHint>::new(),
             descriptive_facts: None,
             technical_facts: None,
-            stream_ref: Some(MediaServerStreamRef::Plex {
+            stream_ref: Some(MediaServerStreamRef::Jellyfin {
                 input_name: "media_server".into(),
                 server_id: "server".into(),
-                rating_key: "rating".into(),
-                part_key: "/library/parts/redacted/file.mkv".into(),
+                item_id: "episode".into(),
+                media_source_id: Some("media/source".into()),
             }),
             image_ref: None,
         }
@@ -752,7 +720,10 @@ mod tests {
             .contains("media-server://emby/server%2Fone/item%3Fone%20plus%2Bspace"));
         assert_eq!(groups[1].channels[0].header.item_type, PlaylistItemType::Series);
         assert_eq!(groups[1].channels[0].header.parent_code.as_ref(), "media-server:server:shows:series:series");
-        assert!(groups[1].channels[0].header.url.contains("part_key=%2Flibrary%2Fparts%2Fredacted%2Ffile.mkv"));
+        assert_eq!(
+            groups[1].channels[0].header.url.as_ref(),
+            "media-server://jellyfin/server/episode?media_source_id=media%2Fsource"
+        );
     }
 
     fn library(library_id: &str, name: &str, kind: shared::model::MediaServerLibraryKind) -> crate::MediaServerLibrary {
@@ -980,12 +951,14 @@ mod tests {
     #[test]
     fn projects_media_server_image_refs_as_internal_resource_urls() {
         let mut movie = movie();
-        movie.image_ref = Some(MediaServerImageRef::Plex {
+        movie.image_ref = Some(MediaServerImageRef::Jellyfin {
             input_name: "media_server".into(),
             server_id: "server/one".into(),
-            rating_key: "rating".into(),
-            image_path: "/library/metadata/rating/thumb/redacted".into(),
+            item_id: "item?one plus+space".into(),
+            image_kind: "Primary".into(),
+            tag: Some("tag/redacted+".into()),
         });
+        let movie_image_url = "media-server://image/jellyfin/media_server/server%2Fone/item%3Fone%20plus%2Bspace?image_kind=Primary&tag=tag%2Fredacted%2B";
         let mut episode = episode();
         episode.image_ref = Some(MediaServerImageRef::Emby {
             input_name: "media_server".into(),
@@ -1011,10 +984,7 @@ mod tests {
         });
 
         // Xtream VOD output reads `stream_icon` from `header.logo`, not from the properties.
-        assert_eq!(
-            groups[0].channels[0].header.logo.as_ref(),
-            "media-server://image/plex/media_server/server%2Fone/rating?image_path=%2Flibrary%2Fmetadata%2Frating%2Fthumb%2Fredacted"
-        );
+        assert_eq!(groups[0].channels[0].header.logo.as_ref(), movie_image_url);
         assert_eq!(
             groups[1].channels[0].header.logo.as_ref(),
             "media-server://image/jellyfin/media_server/server/series?image_kind=Primary&tag=tag-redacted"
@@ -1022,19 +992,10 @@ mod tests {
         let Some(StreamProperties::Video(video)) = &groups[0].channels[0].header.additional_properties else {
             panic!("expected video properties");
         };
-        assert_eq!(
-            video.stream_icon.as_ref(),
-            "media-server://image/plex/media_server/server%2Fone/rating?image_path=%2Flibrary%2Fmetadata%2Frating%2Fthumb%2Fredacted"
-        );
+        assert_eq!(video.stream_icon.as_ref(), movie_image_url);
         let details = video.details.as_ref().expect("movie year should create details");
-        assert_eq!(
-            details.cover_big.as_deref(),
-            Some("media-server://image/plex/media_server/server%2Fone/rating?image_path=%2Flibrary%2Fmetadata%2Frating%2Fthumb%2Fredacted")
-        );
-        assert_eq!(
-            details.movie_image.as_deref(),
-            Some("media-server://image/plex/media_server/server%2Fone/rating?image_path=%2Flibrary%2Fmetadata%2Frating%2Fthumb%2Fredacted")
-        );
+        assert_eq!(details.cover_big.as_deref(), Some(movie_image_url));
+        assert_eq!(details.movie_image.as_deref(), Some(movie_image_url));
         assert!(details.backdrop_path.is_none());
 
         let Some(StreamProperties::Series(series)) = &groups[1].channels[0].header.additional_properties else {

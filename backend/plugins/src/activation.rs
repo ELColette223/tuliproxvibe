@@ -250,6 +250,7 @@ pub(crate) fn journal_dir(data_dir: &Path) -> PathBuf { data_dir.join(JOURNAL_DI
 pub(crate) fn journal_path(data_dir: &Path, id: &str) -> PathBuf { journal_dir(data_dir).join(format!("{id}.json")) }
 
 /// Fsync a directory, so a rename or removal inside it is durable.
+#[cfg_attr(not(unix), allow(clippy::unnecessary_wraps))]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

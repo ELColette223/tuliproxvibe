@@ -18,9 +18,9 @@ use crate::{
     },
     model::{ConfigInput, ConfigTarget},
     repository::{
-        get_input_media_server_playlist_file_path, get_input_storage_path, iter_raw_m3u_input_playlist,
-        iter_raw_m3u_target_playlist, iter_raw_playlist, iter_raw_xtream_input_playlist,
-        iter_raw_xtream_target_playlist, LockedReceiverStream, Xtream,
+        get_input_media_server_playlist_file_path, get_input_storage_path, iter_raw_m3u_target_playlist,
+        iter_raw_playlist, iter_raw_xtream_input_playlist, iter_raw_xtream_target_playlist, LockedReceiverStream,
+        Xtream,
     },
     utils::{with_folded_epg_id, EpgIdOutputCase},
 };
@@ -745,10 +745,7 @@ async fn read_input_page(
     let page = if input.input_type.is_xtream() {
         let records = iter_raw_xtream_input_playlist(app_config, input, cluster).await;
         collect_stored_page(records, |_: &XtreamPlaylistItem| true, &filter, &query.fields, query.window).await
-    } else if input.input_type.is_m3u() {
-        let records = iter_raw_m3u_input_playlist(app_config, input, Some(cluster)).await;
-        collect_stored_page(records, |_: &M3uPlaylistItem| true, &filter, &query.fields, query.window).await
-    } else if input.is_media_server_with_plugins(&app_state.plugins) {
+    } else {
         // The stored media-server catalog is one file for every cluster: movies
         // carry `Video`, series roots `SeriesInfo` and episodes `Series`. Episode
         // rows stay hidden like in the target listing, so a series query returns
@@ -764,8 +761,6 @@ async fn read_input_page(
             query.window,
         )
         .await
-    } else {
-        return Err(InspectError::bad_request(unsupported_input_message(input)));
     };
     page.map_err(|err| read_failure(&format!("input '{}'", input.name), &err))
 }
@@ -775,7 +770,7 @@ async fn read_input_page(
 /// The catalog is persisted as one `XtreamPlaylistItem` database keyed by UUID
 /// (the layout `MediaServerDiskPlaylistSource` reads), so the Xtream backend
 /// reads it and the cluster is taken from each record.
-async fn iter_media_server_input_playlist(
+pub(in crate::api::endpoints) async fn iter_media_server_input_playlist(
     app_config: &AppConfig,
     input: &ConfigInput,
 ) -> Option<LockedReceiverStream<Result<XtreamPlaylistItem, TuliproxError>>> {
@@ -783,13 +778,6 @@ async fn iter_media_server_input_playlist(
     let storage_path = get_input_storage_path(&input.name, &storage_dir).await.ok()?;
     let file_path = get_input_media_server_playlist_file_path(&storage_path, &input.name);
     iter_raw_playlist::<Xtream, UUIDType, _>(app_config, &file_path, |_| true).await
-}
-
-fn unsupported_input_message(input: &ConfigInput) -> String {
-    format!(
-        "Input '{}' has type '{}'; only xtream, m3u and media-server inputs have a stored playlist database to inspect",
-        input.name, input.input_type
-    )
 }
 
 /// The EPG channel ids of the target's EPG database for `output`.
@@ -888,14 +876,9 @@ const QUERYABLE_CLUSTERS: &[&str] = &["live", "video", "series"];
 /// A media-server catalog holds movies and series only; there are no live channels.
 const MEDIA_SERVER_QUERYABLE_CLUSTERS: &[&str] = &["video", "series"];
 
-fn summarize_input<'a>(input: &'a ConfigInput, plugins: &impl shared::model::PluginHost) -> InputSummary<'a> {
-    let clusters = if input.is_media_server_with_plugins(plugins) {
-        MEDIA_SERVER_QUERYABLE_CLUSTERS
-    } else if input.input_type.is_xtream() || input.input_type.is_m3u() {
-        QUERYABLE_CLUSTERS
-    } else {
-        &[]
-    };
+fn summarize_input(input: &ConfigInput) -> InputSummary<'_> {
+    let clusters =
+        if input.input_type.is_media_server() { MEDIA_SERVER_QUERYABLE_CLUSTERS } else { QUERYABLE_CLUSTERS };
     InputSummary { id: input.id, name: &input.name, input_type: input.input_type, clusters }
 }
 
@@ -924,7 +907,7 @@ pub(super) async fn list_playlist_sources(State(app_state): State<Arc<AppState>>
             .flat_map(|source| &source.targets)
             .map(|target| summarize_target(&config, target))
             .collect(),
-        inputs: sources.inputs.iter().map(|input| summarize_input(input, &app_state.plugins)).collect(),
+        inputs: sources.inputs.iter().map(|input| summarize_input(input)).collect(),
     };
     axum::Json(response).into_response()
 }

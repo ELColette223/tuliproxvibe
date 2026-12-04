@@ -58,9 +58,8 @@ use tuliprox_plugin_api::{
     bindings::exports::tuliprox::plugin::{
         chno_hooks, dedupe_hooks, epg_enrich_hooks, epg_enrich_hooks_v1_1, epg_load_hooks, epg_match_hooks,
         epg_transform_hooks, epg_transform_hooks_v1_1, event_hooks, filter_hooks, group_merge_hooks, http_routes,
-        input_provider, lifecycle, managed_channel_hooks, media_provider_v1_1, metadata_hooks, metrics_hooks,
-        notification_hooks, output_generator, playlist_hooks, rpc, settings_migration, sort_hooks, sort_key_hooks,
-        source_hooks, stream_hooks, tasks,
+        lifecycle, managed_channel_hooks, metadata_hooks, metrics_hooks, notification_hooks, output_generator,
+        playlist_hooks, rpc, settings_migration, sort_hooks, sort_key_hooks, source_hooks, stream_hooks, tasks,
     },
     ABI_VERSION, EXPORT_INTERFACES,
 };
@@ -193,8 +192,6 @@ pub(crate) struct LoadedPlugin {
     pub(crate) event_hooks: Option<event_hooks::GuestIndices>,
     pub(crate) metrics_hooks: Option<metrics_hooks::GuestIndices>,
     pub(crate) notification_hooks: Option<notification_hooks::GuestIndices>,
-    pub(crate) input_provider: Option<input_provider::GuestIndices>,
-    pub(crate) media_provider: Option<media_provider_v1_1::GuestIndices>,
     pub(crate) output_generator: Option<output_generator::GuestIndices>,
     pub(crate) stream_hooks: Option<stream_hooks::GuestIndices>,
     pub(crate) tasks: Option<tasks::GuestIndices>,
@@ -261,8 +258,6 @@ pub(crate) struct PluginRecord {
     pub(crate) loaded: Option<LoadedPlugin>,
     /// RPC exports named in `x-options-rpc` annotations of `ui.input_form`.
     pub(crate) options_rpc_exports: Vec<String>,
-    /// Secret property paths declared across `ui.input_form` sections.
-    pub(crate) input_form_secret_paths: Vec<String>,
     /// The `version` of the package's settings schema (1 without one).
     pub(crate) settings_version: u32,
     /// Set when the stored settings were written for another schema version
@@ -289,7 +284,6 @@ impl PluginRecord {
             exports: Vec::new(),
             loaded: None,
             options_rpc_exports: Vec::new(),
-            input_form_secret_paths: Vec::new(),
             settings_version: DEFAULT_PLUGIN_SETTINGS_VERSION,
             settings_block: None,
             state: PluginState::Discovered,
@@ -312,8 +306,6 @@ impl PluginRecord {
     }
 
     pub(crate) fn is_options_rpc(&self, method: &str) -> bool { self.options_rpc_exports.iter().any(|m| m == method) }
-
-    pub(crate) fn input_form_secret_paths(&self) -> &[String] { &self.input_form_secret_paths }
 
     /// Why the plugin is `Invalid`, `PendingApproval` or `Failed`.
     pub(crate) fn failure(&self) -> Option<String> {
@@ -883,8 +875,6 @@ fn bind_loaded_plugin(
         event_hooks: bind!(event_hooks, "event-hooks"),
         metrics_hooks: bind!(metrics_hooks, "metrics-hooks"),
         notification_hooks: bind!(notification_hooks, "notification-hooks"),
-        input_provider: bind!(input_provider, "input-provider"),
-        media_provider: bind!(media_provider_v1_1, "media-provider-v1-1"),
         output_generator: bind!(output_generator, "output-generator"),
         stream_hooks: bind!(stream_hooks, "stream-hooks"),
         tasks: bind!(tasks, "tasks"),
@@ -919,7 +909,6 @@ fn evaluate(
     // Validate the schemas, the locale files and the extension sections.
     let package_secrets =
         check_package(&record.dir, &manifest).map_err(|problems| Rejection::invalid(problems.join("; ")))?;
-    record.input_form_secret_paths = package_secrets.input_forms;
     let secret_paths = package_secrets.settings;
     record.options_rpc_exports = crate::manifest::package::input_form_options_rpc_exports(&record.dir, &manifest);
     let settings_schema = read_settings_schema(&record.dir, &manifest);

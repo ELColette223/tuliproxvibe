@@ -132,13 +132,6 @@ async fn m3u_group_playback_uses_member_input() {
 }
 
 #[tokio::test]
-async fn stalker_member_url_resolved_after_selection() {
-    let env = GroupPlaybackEnv::builder(&["solis", "korath"]).stalker("solis").with_qos("korath", 2, 95).build().await;
-    assert_eq!(env.get_xtream_live(env.group_vid).await.status(), 200);
-    assert_eq!(env.origin_hits("solis"), 0); // no Stalker create_link against the representative
-}
-
-#[tokio::test]
 async fn admission_uses_group_vid_for_eviction() {
     let env = GroupPlaybackEnv::builder(&["solis", "korath"])
         .user_limit(1)

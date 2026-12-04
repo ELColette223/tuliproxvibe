@@ -173,7 +173,7 @@ To build the complete project and create a standard docker image based on your h
 directory:
 
 ```bash
-docker build --rm -f docker/Dockerfile -t tuliprox .
+docker build --rm -f docker/Dockerfile --target alpine-final -t tuliprox-fork:local .
 ```
 
 ### Multi-Arch & Specific Targets
@@ -203,18 +203,43 @@ docker build --rm -f docker/Dockerfile -t tuliprox \
   --build-arg RUST_TARGET=armv7-unknown-linux-musleabihf .
 ```
 
+### GitHub-built Pull Request preview image
+
+`Docker Build and Push` can be manually dispatched with a Git ref and an `image_tag` to build a preview without a local
+Rust/Docker build. A preview skips the version bump, Git tag, release upload, branch publishing, and GHCR publication.
+It uploads a `linux/amd64` Docker image archive as a GitHub Actions artifact instead.
+
+For example, a preview of pull request 3 at commit `26336b5d` uses:
+
+```text
+ref: refactor/debloat-inputs
+image_tag: pr-3-26336b5d
+```
+
+After the workflow succeeds, download the `tuliprox-preview-<tag>` artifact, load it into Docker Desktop, and run it
+with a local configuration:
+
+```bash
+docker load --input tuliprox-preview-pr-3-26336b5d.tar
+docker run --name tuliprox-pr3 --rm -p 8901:8901 \
+  -v /absolute/path/config:/app/config \
+  -v /absolute/path/data:/app/data \
+  tuliprox-preview:pr-3-26336b5d
+```
+
+Open `http://localhost:8901`. Replace the tag with the one supplied to the workflow.
+
 ### Running the Custom Image (`docker-compose.yml`)
 
-When running your custom local image via `docker-compose`, ensure you change `image: ghcr.io/euzu/tuliprox:latest` to
-`image: tuliprox`.
-The configuration also includes a lightweight CLI-based healthcheck.
+Use the local fork image tag from the standard build, or change `image:` to match the tag you built. Upstream image
+and release artifacts may have a different input scope. The example includes a CLI-based healthcheck.
 
 ```yaml
 version: '3'
 services:
   tuliprox:
     container_name: tuliprox
-    image: tuliprox
+    image: tuliprox-fork:local
     user: "133:144"
     working_dir: /app
     volumes:
@@ -251,7 +276,7 @@ and compile it:
 apk update
 apk add nano git yarn bash cargo perl-local-lib perl-module-build make
 cd /opt
-git clone https://github.com/euzu/tuliprox.git
+git clone YOUR_FORK_REPOSITORY_URL tuliprox
 
 # Build Backend
 cd /opt/tuliprox/bin

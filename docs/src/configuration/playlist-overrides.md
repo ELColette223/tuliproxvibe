@@ -213,44 +213,21 @@ may still shape, while a target override is the final word for its target.
 An override is keyed by the parent input plus `(kind, id)`, so it stays valid across playlist updates as long as
 the provider keeps the item's id.
 
-- **Xtream and other non-M3U inputs** use the provider stream id: `live` uses `stream_id`, `vod` uses the movie
-  id, `series` uses the series id.
-- **M3U inputs** use the M3U item's id when it is genuinely the item's identity (the numeric id in the URL, or a
-  short hash that equals the id found in the URL). Otherwise the id is computed from the URL as
-  `urlhash-v1:<blake3 hex>` (see below).
+- **Xtream** uses `stream_id` for live, the movie ID for VOD, and the series ID for series.
+- **Jellyfin and Emby** use the stored provider item ID.
 - **Aliases share identity.** An input with `aliases` produces items whose runtime input name is the alias name,
   but the parent input name is what the override key uses — an override written for `provider_a` therefore keeps
   working for an item that arrives through the alias account of the same panel.
 
-### 6.1 `urlhash-v1`
-
-M3U lists frequently repeat ids, omit them, or embed the server, the port and the account in every URL. The
-`urlhash-v1` identity is computed from a canonical form of the URL:
-
-1. parse the URL and drop scheme, user info, **host and port**;
-2. split the path into segments and drop a whole segment only when it equals one of the input's credentials
-   (user name, password, and `username` / `password` query values, including their percent-decoded forms);
-3. percent-decode the query, drop the `username` and `password` parameters and any parameter whose value equals a
-   credential, keep the rest and sort them by name, then value;
-4. re-encode with RFC 3986 unreserved escaping as `<path>?<query>`;
-5. hash the result with BLAKE3 and prefix it with `urlhash-v1:`.
-
-The hash is stable across accounts on the same panel (credentials and host play no part), but it changes when the
-stream path itself changes. Reads of the stored inventory never return a provider URL, and a field whose value
-looks credential-bearing (a logo URL carrying an account, for example) is blanked instead of shown.
-
-> **Accounts in the URL path.** Only credentials tuliprox knows are removed: the `username` / `password` of the
-> input and its aliases, and the `username` / `password` query values. When an M3U input carries its account only
-> inside the stream path (`http://host/live/<user>/<pass>/abc123.m3u8`) and its items have no provider id, set
-> `username` and `password` on the input (and on each alias). Otherwise the account segments become part of the
-> hash, and swapping the account changes every `urlhash-v1` key and orphans the overrides of that input.
+Stored inventory responses omit provider URLs and mask credential-bearing fields. Overrides from a removed input are
+not converted to the replacement input's IDs; find the new item IDs before recreating overrides.
 
 ---
 
 ## 7. Ambiguous ids
 
-An override key is unique per parent input, but a provider inventory is not: the same M3U id can appear twice, and
-two items may share a computed `urlhash-v1`. When an override key resolves to more than one item of an input, the
+An override key is unique per parent input, but a provider inventory may contain duplicate IDs. When an override
+key resolves to more than one item of an input, the
 override is **not applied to any of them** — applying it to an arbitrary one would be worse than not applying it.
 The run logs the ambiguous key and counts it in the target's override diagnostics, and the Explorer marks such an
 item as ambiguous instead of showing edited values.
@@ -325,8 +302,8 @@ TOKEN=$(curl -s -X POST "$BASE_URL/auth/token" \
 
 ### 10.1 Find the override id of an item
 
-`GET /playlist/items` accepts `fields=override_id`. That value — the provider id, or the `urlhash-v1:…` value for
-M3U items, or the exact match of `search_field=override_id` — is the id every override endpoint takes.
+`GET /playlist/items` accepts `fields=override_id`. Use that returned ID on override endpoints, or locate an item
+by exact ID with `search_field=override_id`.
 
 ```bash
 curl -s "$BASE_URL/api/v1/playlist/items?target=my_target&cluster=live&search=BBC&fields=override_id&fields=name&fields=title" \

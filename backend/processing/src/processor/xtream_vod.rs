@@ -514,7 +514,15 @@ fn queue_background_vod_info<E: EventSink + Clone + 'static, M: MetadataUpdateSi
                 };
                 debug!(
                     "[Task] Creating ResolveVod task for input {}: id={}, reasons={}, has_details={}, has_tmdb={}, has_date={}, has_video_info={}, has_audio_info={}, title=\"{}\"",
-                    input.name, provider_id, reasons, has_details, has_tmdb, has_date, has_video, has_audio, pli.header.title
+                    input.name,
+                    provider_id,
+                    reasons,
+                    has_details,
+                    has_tmdb,
+                    has_date,
+                    has_video,
+                    has_audio,
+                    pli.header.title
                 );
             }
             Arc::clone(mgr).queue_task_background(input.name.clone(), task);
@@ -766,13 +774,11 @@ pub async fn update_vod_metadata<P: PluginHost>(
 
         if missing_fact_policy.should_try_tmdb_supplier(missing_tmdb, still_missing_date) {
             let config = app_config.config.load();
-            let library_config = config.library.as_ref();
             let metadata_update_config = config.metadata_update.as_ref();
             let tmdb_storage = metadata_update_config
                 .filter(|cfg| cfg.tmdb.enabled)
                 .map(|cfg| MetadataStorage::new(std::path::PathBuf::from(&cfg.cache_path)));
-            let meta_resolver =
-                MetadataResolver::from_config(library_config, metadata_update_config, client.clone(), tmdb_storage);
+            let meta_resolver = MetadataResolver::from_config(metadata_update_config, client.clone(), tmdb_storage);
 
             let mut meta: Option<MediaMetadata> = None;
             let original_name_candidate = properties.details.as_ref().and_then(|d| d.o_name.as_deref());

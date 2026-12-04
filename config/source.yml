@@ -8,14 +8,19 @@ templates:
   - name: final_channel_lineup
     value: "!all_channels! AND !not_red_button! AND !not_low_resolution!"
 inputs:
-  - name: iptv-org
-    type: m3u
-    url: https://iptv-org.github.io/iptv/countries/uk.m3u
+  # Replace the placeholders with an authorized Xtream account before enabling this input.
+  # Use the server base URL, not get.php. See .env.example for optional secret references.
+  - name: xtream-demo
+    type: xtream
+    enabled: false
+    url: https://provider.example.invalid:8443
+    username: example_xtream_user
+    password: example_xtream_password
 sources:
   - inputs:
-      - iptv-org
+      - xtream-demo
     targets:
-      - name: iptv-org
+      - name: xtream-demo
         output:
           - type: xtream
           - type: m3u
@@ -37,8 +42,8 @@ sources:
             hls: true
             mpeg_ts: true
         mapping:
-          - iptv-org
-      # Link this example to your authorized VOD/Series input with TMDB IDs, not just the demo Live feed.
+          - xtream-demo
+      # Link this example to an authorized VOD/Series input with TMDB IDs.
       - name: tmdb-discovery-example
         enabled: false
         curation:

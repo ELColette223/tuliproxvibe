@@ -30,8 +30,7 @@ For an operator-friendly introduction, see [Shared HLS Sessions](./shared-hls-se
 | HLS cache user session token | Per playback admission | Internal Tuliprox user-session token associated with an access lease. |
 
 The canonical internal key is `input:<input_id>|hls|<input_stream_id>`. The input stream ID is captured from the input
-playlist item before target mapping: the provider/origin stream ID as a decimal string for Xtream, or the parser-resolved
-string ID for M3U. The latter can be alphanumeric or a stable URL-derived hash. `target_id`, `virtual_id`, origin URLs,
+playlist item before target mapping: the Xtream provider stream ID as a decimal string. `target_id`, `virtual_id`, origin URLs,
 credentials, and provider mirrors do not participate in session identity. Therefore, different targets reuse one
 `HlsSession` when both `input_id` and `input_stream_id` match, while their access leases remain separate.
 

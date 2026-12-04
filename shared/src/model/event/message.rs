@@ -4,13 +4,12 @@ use crate::model::{
     notification::{registry, EventId, Severity},
     stats::SourceStats,
     ActiveUserConnectionChange, CapacityTier, CircuitState, ConfigReloadFailure, ConfigType, ConnectionDenied,
-    DiskAlert, LibraryScanProgressEvent, LibraryScanSummaryStatus, MaintenanceEntries, MetadataUpdateFailure, MsgKind,
-    NotificationDeadLetter, Permission, PlaylistUpdateProgressEvent, PlaylistUpdateRunId, PlaylistUpdateRunOrder,
-    PlaylistUpdateState, PluginUpdateEvent, PluginUpdateOutcome, ProviderAccountEvent, ProviderAccountState,
-    ProviderFetchFailure, ProviderPoolExhausted, ProviderPriorityFallback, RecordingFinishedState,
-    RecordingLifecycleMessage, RecordingMetadata, ScheduledTaskFailure, ServerLifecycleEvent, ServerLifecycleState,
-    StreamEndedReason, StreamProbeFailure, SwitchReason, SystemInfo, UserLifecycleEvent, UserLifecycleState,
-    WatchChanges, WatchDisabled, WatchUnmatched,
+    DiskAlert, MaintenanceEntries, MetadataUpdateFailure, MsgKind, NotificationDeadLetter, Permission,
+    PlaylistUpdateProgressEvent, PlaylistUpdateRunId, PlaylistUpdateRunOrder, PlaylistUpdateState, PluginUpdateEvent,
+    PluginUpdateOutcome, ProviderAccountEvent, ProviderAccountState, ProviderFetchFailure, ProviderPoolExhausted,
+    ProviderPriorityFallback, RecordingFinishedState, RecordingLifecycleMessage, RecordingMetadata,
+    ScheduledTaskFailure, ServerLifecycleEvent, ServerLifecycleState, StreamEndedReason, StreamProbeFailure,
+    SwitchReason, SystemInfo, UserLifecycleEvent, UserLifecycleState, WatchChanges, WatchDisabled, WatchUnmatched,
 };
 use std::sync::Arc;
 
@@ -30,7 +29,6 @@ pub enum EventMessage {
     PlaylistUpdate(PlaylistUpdateSummary),
     PlaylistUpdateProgress(PlaylistUpdateProgressEvent),
     SystemInfoUpdate(Arc<SystemInfo>),
-    LibraryScanProgress(LibraryScanProgressEvent),
     RecordingChanged,
     /// Bytes moved, nothing else. Separate from `RecordingChanged` so a
     /// session can rate limit it without also delaying a state transition.
@@ -168,10 +166,6 @@ impl EventMessage {
             // One payload, two kinds. The emitter sends exactly one event per
             // scan - a success or a failure - so the status is the whole
             // discriminant.
-            Self::LibraryScanProgress(event) => match event.summary.status {
-                LibraryScanSummaryStatus::Success => EventKind::LibraryScanProgress,
-                LibraryScanSummaryStatus::Error => EventKind::LibraryScanFailed,
-            },
             Self::RecordingChanged => EventKind::RecordingChanged,
             Self::RecordingProgress => EventKind::RecordingProgress,
             Self::RecordingRulesChanged => EventKind::RecordingRulesChanged,
@@ -281,13 +275,6 @@ impl EventMessage {
                 PlaylistUpdateState::Failure => registry::PLAYLIST_UPDATE_FAILED,
             },
             Self::ConfigChange(_) => registry::CONFIG_CHANGED,
-            // A failed scan used to take `LIBRARY_SCAN_COMPLETED` like any
-            // other, so operators were told "A local library scan finished"
-            // at info severity when it had not.
-            Self::LibraryScanProgress(event) => match event.summary.status {
-                LibraryScanSummaryStatus::Success => registry::LIBRARY_SCAN_COMPLETED,
-                LibraryScanSummaryStatus::Error => registry::LIBRARY_SCAN_FAILED,
-            },
             Self::InputMetadataUpdatesStarted(_) => registry::METADATA_UPDATE_STARTED,
             Self::InputMetadataUpdatesCompleted(_) => registry::METADATA_UPDATE_COMPLETED,
             Self::InputMetadataUpdatesFailed(_) => registry::METADATA_UPDATE_FAILED,
@@ -376,7 +363,6 @@ impl EventMessage {
             Self::PlaylistUpdate(summary) => encode(summary),
             Self::PlaylistUpdateProgress(progress) => encode(progress),
             Self::SystemInfoUpdate(info) => encode(info.as_ref()),
-            Self::LibraryScanProgress(progress) => encode(progress),
             Self::RecordingChanged | Self::RecordingProgress | Self::RecordingRulesChanged => serde_json::Value::Null,
             Self::MaintenanceChanged(entries) => encode(entries.as_ref()),
             Self::InputMetadataUpdatesStarted(input) | Self::InputMetadataUpdatesCompleted(input) => {

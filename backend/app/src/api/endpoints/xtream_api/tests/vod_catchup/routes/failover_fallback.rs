@@ -20,10 +20,10 @@ const BACKUP_EPG: &str = "backup.news";
 const UNRELATED_EPG: &str = "unrelated.news";
 
 fn archive_member(stream: &str, epg_id: &str) -> PlaylistItem {
-    let mut item = super::super::super::m3u_timeshift_item();
+    let mut item = super::super::super::xtream_timeshift_item();
     item.provider_id = stream.parse().unwrap();
     item.input_stream_id = stream.into();
-    item.url = format!("channel/{stream}/index.m3u8").into();
+    item.url = format!("http://provider.example/live/alice/secret/{stream}.ts").into();
     item.epg_channel_id = Some(epg_id.into());
     PlaylistItem::from(&item)
 }
@@ -33,9 +33,10 @@ async fn assert_provider_archive(fix: &Fixture, ids: &[VirtualId], start: &str) 
         for uri in replay_routes(&id.to_string(), start) {
             let res = fix.response(&uri).await;
             assert_eq!(res.status(), StatusCode::FOUND, "{uri}");
-            assert_eq!(
-                res.headers()[header::LOCATION],
-                format!("http://provider.example/channel/video-{start}-1800.m3u8")
+            let location = res.headers()[header::LOCATION].to_str().unwrap();
+            assert!(
+                location.starts_with(&format!("http://provider.example/timeshift/alice/secret/30/{start}/")),
+                "{location}"
             );
         }
     }
@@ -117,7 +118,7 @@ async fn vod_catchup_failover_fails_closed_when_live_row_is_unreadable() {
     target.execution_plan.failover_groups = Some(groups);
     let target = Arc::new(target);
     let input =
-        Arc::new(crate::model::ConfigInput { id: 1, enabled: true, ..super::super::super::m3u_timeshift_input() });
+        Arc::new(crate::model::ConfigInput { id: 1, enabled: true, ..super::super::super::xtream_catchup_input() });
     app.app_config.sources.store(Arc::new(SourcesConfig {
         sources: vec![ConfigSource { inputs: vec![input.name.clone()], targets: vec![target.clone()] }],
         inputs: vec![input.clone()],
@@ -146,7 +147,11 @@ async fn vod_catchup_failover_fails_closed_when_live_row_is_unreadable() {
     for member_vid in [primary_member_vid, backup_member_vid] {
         for uri in replay_routes(&member_vid.to_string(), &start) {
             let res = fix.response(&uri).await;
-            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+            assert!(
+                matches!(res.status(), StatusCode::NOT_FOUND | StatusCode::BAD_GATEWAY),
+                "a member without a readable live row fails closed: {uri} answered {}",
+                res.status()
+            );
         }
     }
     fix.set_router(None, None, None);
@@ -197,7 +202,7 @@ async fn timeshift_failover_skips_video_candidate_with_missing_owner_and_returns
         provider_id: member_vid,
         input_stream_id: member_vid.to_string().into(),
         url: Arc::clone(&movie_url),
-        item_type: PlaylistItemType::LocalVideo,
+        item_type: PlaylistItemType::Video,
         cluster: XtreamCluster::Video,
         title: "Feature".into(),
         archive: Some(MemberArchive { duration_days: 7 }),

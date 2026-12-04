@@ -75,15 +75,12 @@ pub(super) fn processing_context(
         provider_manager: None,
         metadata_manager: None,
         pre_processed_inputs: None,
-        stalker_refresh_mode: StalkerRefreshMode::Complete,
-        partial_refresh: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         had_quality_rejections: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         replace_target_contents: false,
         publication_deadline: None,
         maintenance: None,
         plugins: shared::model::NoPlugins,
         input_refresh: None,
-        library_update_mode: LibraryUpdateMode::ExistingCatalog,
         override_status: None,
         imdb: crate::imdb::ImdbRatingRuntime::default(),
     }
@@ -248,7 +245,6 @@ async fn assert_curation_preserves_empty_mixed_output_guard(canonical: Option<sh
         epg: Vec::new(),
         processing: PipelineStats::default(),
         accepted_empty_clusters: ClusterFlags::Vod,
-        library_empty: tuliprox_repository::LibraryEmptyPublication::None,
         analytics_input: TargetAnalyticsInput::default(),
         overrides: Arc::new(TargetOverrideSet::empty(None)),
     };
@@ -341,7 +337,6 @@ async fn complete_empty_curation_publishes_empty_watch_group_state() {
         epg: Vec::new(),
         processing: PipelineStats::default(),
         accepted_empty_clusters: ClusterFlags::empty(),
-        library_empty: tuliprox_repository::LibraryEmptyPublication::None,
         analytics_input: TargetAnalyticsInput::default(),
         overrides: Arc::new(TargetOverrideSet::empty(None)),
     };

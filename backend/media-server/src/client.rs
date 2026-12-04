@@ -1,8 +1,8 @@
 use crate::{
-    catalog::MediaServerCatalogSnapshot, operation::MediaServerOperation, redaction::redact_media_server_text,
-    MediaServerEpisode, MediaServerError, MediaServerErrorKind, MediaServerImageRef, MediaServerLibrary,
-    MediaServerLibraryRef, MediaServerMovie, MediaServerPage, MediaServerPageRequest, MediaServerSeason,
-    MediaServerSeries, MediaServerStatus, MediaServerStreamRef, MediaServerStreamResponse,
+    operation::MediaServerOperation, redaction::redact_media_server_text, MediaServerEpisode, MediaServerError,
+    MediaServerErrorKind, MediaServerImageRef, MediaServerLibrary, MediaServerLibraryRef, MediaServerMovie,
+    MediaServerPage, MediaServerPageRequest, MediaServerSeason, MediaServerSeries, MediaServerStatus,
+    MediaServerStreamRef, MediaServerStreamResponse,
 };
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -50,8 +50,6 @@ pub trait MediaServerCatalogClient: Send + Sync {
     ) -> Result<MediaServerStreamResponse, MediaServerError>;
 
     async fn open_image(&self, image_ref: &MediaServerImageRef) -> Result<MediaServerStreamResponse, MediaServerError>;
-
-    fn post_process_catalog(&self, _snapshot: &mut MediaServerCatalogSnapshot) {}
 }
 
 #[derive(Clone)]

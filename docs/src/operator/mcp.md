@@ -172,8 +172,8 @@ Start with `list_playlist_sources`. It returns the names that the other tools ex
 }
 ```
 
-`clusters` is empty for input types without a stored playlist database (for example `stalker`); `epg.available` tells
-whether the processed EPG database of that output exists. Media-server inputs (`plex`, `emby`, `jellyfin`, `silo`)
+`clusters` lists the available stored content clusters; `epg.available` tells whether the processed EPG database of
+that output exists. Media-server inputs (`jellyfin`, `emby`)
 report `["video", "series"]`: `video` holds the movies, `series` the series entries.
 
 `query_playlist_items` reads the **stored** records (the same data the Web UI lists) of one target or one input. No
@@ -307,12 +307,8 @@ the loaded wasm and `mcp.plugin_tools` is on (see
   block). An answer that is not a JSON object, that was truncated, or that violates the schema is a tool error
   (`isError: true`) with a short reason, and the answer is discarded. Without `output_schema` the behavior is the
   generic one: a complete JSON object is also structured content.
-* **Input-scoped tools.** An export with `input_scoped: true` takes a required `input` argument, an enum of the server's
-  inputs of that plugin. The named input must exist, be `type: plugin`, and belong to this plugin; otherwise the call is
-  a tool error and the plugin is not called. The plugin then receives
-  `{"args": <the other arguments>, "input": {name, url, username, password, options}}`. The host scrubs the input's
-  password, username and secret-looking option values from the answer and from the logs, so a plugin that echoes them
-  leaks nothing. The same payload is used by `POST /api/v1/plugins/{id}/rpc/{method}`.
+* **Input-scoped tools** are not exposed in this fork because no inputs are owned by plugins. Other plugin tools are
+  unaffected.
 * **Pagination.** A list-returning plugin tool takes optional `limit` and `cursor` and answers
   `{items, next_cursor}`, where `next_cursor` is `null` on the last page. The host does not enforce this beyond the
   tool's schema; it is a convention plus the SDK's `Page<T>` helper.

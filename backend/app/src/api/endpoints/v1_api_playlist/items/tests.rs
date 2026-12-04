@@ -18,7 +18,7 @@ use shared::{
         StreamProperties, UUIDType, VideoStreamDetailProperties, VideoStreamProperties, VirtualId, XtreamCluster,
         XtreamPlaylistItem,
     },
-    utils::{extract_id_from_url, Internable},
+    utils::Internable,
 };
 use std::{
     collections::HashSet,
@@ -949,15 +949,15 @@ fn override_id_of_an_xtream_item_is_its_provider_id() {
 }
 
 #[test]
-fn override_id_of_an_m3u_item_without_numeric_id_is_the_url_hash() {
+fn override_id_of_a_persisted_m3u_target_item_keeps_opaque_provider_id() {
     let url = "http://provider.example:8080/live/secret-user/secret-pass/channel.m3u8";
     let mut item = m3u_item(1, "", "Hash Chan", "UK", None);
     item.url = url.intern();
-    item.provider_id = extract_id_from_url(url).intern();
-    let aliases = aliases_for("input-a", InputType::M3u);
+    item.provider_id = "legacy-channel-key".intern();
+    let aliases = aliases_for("input-a", InputType::Xtream);
 
-    let override_id = item.override_id(&aliases).expect("an m3u url-hash item has an override id");
-    assert!(override_id.starts_with("urlhash-v1:"), "{override_id}");
+    let override_id = item.override_id(&aliases).expect("a persisted text ID has an override key");
+    assert_eq!(override_id.as_ref(), "legacy-channel-key");
     assert_eq!(field_value(&item, ItemField::OverrideId, None, Some(&aliases)), serde_json::json!(&*override_id));
 
     // A numeric m3u id is the provider id, not a url hash.
@@ -966,12 +966,12 @@ fn override_id_of_an_m3u_item_without_numeric_id_is_the_url_hash() {
 }
 
 #[test]
-fn override_id_of_xtream_target_items_from_m3u_input_without_numeric_id_uses_input_stream_id() {
+fn override_id_of_target_items_keeps_distinct_persisted_input_stream_ids() {
     let url1 = "http://host:5004/auto/v5.1";
     let url2 = "http://host:5004/auto/v5.2";
-    let hash1 = extract_id_from_url(url1);
-    let hash2 = extract_id_from_url(url2);
-    let aliases = aliases_for("input-a", InputType::M3u);
+    let hash1 = "legacy-5.1".to_owned();
+    let hash2 = "legacy-5.2".to_owned();
+    let aliases = aliases_for("input-a", InputType::Xtream);
 
     let mut m3u1 = m3u_item(1, "", "WRAL HD", "Live", None);
     m3u1.url = url1.intern();
@@ -1006,16 +1006,14 @@ fn override_id_of_xtream_target_items_from_m3u_input_without_numeric_id_uses_inp
 #[test]
 fn override_id_of_target_records_after_url_mapping_matches_input_record() {
     let input_url = "http://host:5004/auto/v5.2";
-    let input_hash = extract_id_from_url(input_url);
-    let aliases = aliases_for("input-a", InputType::M3u);
+    let input_id = "77";
+    let aliases = aliases_for("input-a", InputType::Xtream);
 
-    let mut m3u_input = m3u_item(1, "", "WRAL DT", "Live", None);
-    m3u_input.url = input_url.intern();
-    m3u_input.provider_id = input_hash.clone().intern();
-    m3u_input.input_stream_id = input_hash.clone().intern();
-
-    let expected_id = m3u_input.override_id(&aliases).expect("m3u input override id");
-    assert!(expected_id.starts_with("urlhash-v1:"), "{expected_id}");
+    let mut input_item = xtream_item(1, 77, "WRAL DT", "Live", None);
+    input_item.url = input_url.intern();
+    input_item.input_stream_id = input_id.intern();
+    let expected_id = input_item.override_id(&aliases).expect("Xtream input override id");
+    assert_eq!(expected_id.as_ref(), input_id);
 
     let mapped_url = "http://other/live/123.ts";
 
@@ -1023,7 +1021,7 @@ fn override_id_of_target_records_after_url_mapping_matches_input_record() {
     let mut xtream_target = xtream_item(1, 0, "WRAL DT", "Live", None);
     xtream_target.url = mapped_url.intern();
     xtream_target.input_url = input_url.intern();
-    xtream_target.input_stream_id = input_hash.clone().intern();
+    xtream_target.input_stream_id = input_id.intern();
 
     assert_eq!(xtream_target.override_id(&aliases).as_deref(), Some(&*expected_id));
 
@@ -1031,7 +1029,7 @@ fn override_id_of_target_records_after_url_mapping_matches_input_record() {
     let mut m3u_target = m3u_item(1, "mapped-provider-id", "WRAL DT", "Live", None);
     m3u_target.url = mapped_url.intern();
     m3u_target.input_url = input_url.intern();
-    m3u_target.input_stream_id = input_hash.intern();
+    m3u_target.input_stream_id = input_id.intern();
 
     assert_eq!(m3u_target.override_id(&aliases).as_deref(), Some(&*expected_id));
 }
@@ -1192,31 +1190,14 @@ async fn media_server_input_is_queried_from_its_stored_catalog() {
 }
 
 #[test]
-fn summarize_input_reports_media_server_clusters() {
-    #[derive(Clone)]
-    struct MediaHost;
-    impl shared::model::PluginHost for MediaHost {
-        fn provides(&self, hook: shared::model::PluginHook, plugin: &str) -> bool {
-            hook == shared::model::PluginHook::MediaFetch && plugin == "media-plugin"
-        }
+fn summarize_input_reports_clusters_for_supported_input_types() {
+    for (kind, clusters) in [
+        (InputType::Xtream, &["live", "video", "series"][..]),
+        (InputType::XtreamBatch, &["live", "video", "series"][..]),
+        (InputType::Emby, &["video", "series"][..]),
+        (InputType::Jellyfin, &["video", "series"][..]),
+    ] {
+        let input = ConfigInput { input_type: kind, ..ConfigInput::default() };
+        assert_eq!(summarize_input(&input).clusters, clusters, "{kind}");
     }
-
-    let no_plugins = shared::model::NoPlugins;
-    let media_server =
-        ConfigInput { name: "ms_input".into(), input_type: InputType::Jellyfin, ..ConfigInput::default() };
-    assert_eq!(summarize_input(&media_server, &no_plugins).clusters, ["video", "series"]);
-
-    let m3u = ConfigInput { name: "m3u".into(), input_type: InputType::M3u, ..ConfigInput::default() };
-    assert_eq!(summarize_input(&m3u, &no_plugins).clusters, ["live", "video", "series"]);
-
-    let plugin = ConfigInput { name: "plugin".into(), input_type: InputType::Plugin, ..ConfigInput::default() };
-    assert_eq!(summarize_input(&plugin, &no_plugins).clusters.len(), 0);
-
-    let media_plugin = ConfigInput {
-        name: "media_plugin".into(),
-        input_type: InputType::Plugin,
-        plugin: Some("media-plugin".into()),
-        ..ConfigInput::default()
-    };
-    assert_eq!(summarize_input(&media_plugin, &MediaHost).clusters, ["video", "series"]);
 }

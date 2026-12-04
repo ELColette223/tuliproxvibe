@@ -2,41 +2,37 @@ use crate::{
     app::components::{
         plugin_bricks,
         source_editor::editor_model::{BlockSpec, BlockType},
-        use_plugin_ui, AppIcon, CollapsePanel, IconButton, PluginBrick, PluginTileKind, PluginUiContext,
+        use_plugin_ui, AppIcon, CollapsePanel, IconButton, PluginBrick, PluginUiContext, NONE_OUTPUT,
     },
     hooks::{use_icon_context, Icons},
     i18n::{use_translation, YewI18n},
 };
 use yew::prelude::*;
 
-pub const BLOCK_TYPES_INPUT: [BlockType; 7] = [
-    BlockType::InputXtream,
-    BlockType::InputM3u,
-    BlockType::InputLibrary,
-    BlockType::InputStalker,
-    BlockType::InputStaged,
-    BlockType::InputMediaServer,
-    BlockType::InputPlugin,
-];
+pub const BLOCK_TYPES_INPUT: [BlockType; 2] = [BlockType::InputXtream, BlockType::InputMediaServer];
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn sidebar_exposes_all_first_class_input_types() {
-        assert!(BLOCK_TYPES_INPUT.contains(&BlockType::InputXtream));
-        assert!(BLOCK_TYPES_INPUT.contains(&BlockType::InputM3u));
-        assert!(BLOCK_TYPES_INPUT.contains(&BlockType::InputLibrary));
-        assert!(BLOCK_TYPES_INPUT.contains(&BlockType::InputStaged));
-        assert!(BLOCK_TYPES_INPUT.contains(&BlockType::InputMediaServer));
-        assert!(BLOCK_TYPES_INPUT.contains(&BlockType::InputPlugin));
+    fn sidebar_offers_only_xtream_and_media_server_input_tiles() {
+        assert_eq!(BLOCK_TYPES_INPUT.as_slice(), &[BlockType::InputXtream, BlockType::InputMediaServer]);
     }
 
     #[test]
-    fn sidebar_exposes_the_plugin_output() {
-        assert!(BLOCK_TYPES_OUTPUT.contains(&BlockType::OutputPlugin));
-        assert!(BlockType::OutputPlugin.is_output());
+    fn sidebar_retains_all_output_tiles() {
+        assert_eq!(
+            BLOCK_TYPES_OUTPUT,
+            [
+                BlockType::OutputXtream,
+                BlockType::OutputM3u,
+                BlockType::OutputHdHomeRun,
+                BlockType::OutputStrm,
+                BlockType::OutputPlugin
+            ],
+        );
+        assert!(BLOCK_TYPES_OUTPUT.iter().all(BlockType::is_output));
     }
 }
 
@@ -70,9 +66,9 @@ impl Brick {
         }
     }
 
-    fn plugin(kind: PluginTileKind, brick: PluginBrick, icons: &Icons) -> Self {
+    fn plugin(brick: PluginBrick, icons: &Icons) -> Self {
         Self {
-            spec: BlockSpec::with_plugin(kind.block_type(), &brick.plugin_id),
+            spec: BlockSpec::with_plugin(BlockType::OutputPlugin, &brick.plugin_id),
             label: brick.title,
             hint: brick.description,
             // A plugin-supplied name is only ever a lookup key: `AppIcon` would load
@@ -92,20 +88,17 @@ fn plugin_type_bricks(
     icons: &Icons,
     translate: &YewI18n,
 ) -> Vec<Brick> {
-    let Some(kind) = PluginTileKind::of(block_type) else {
-        return vec![Brick::builtin(block_type, translate)];
-    };
     let Some(ui) = ui.filter(|ui| ui.loaded) else {
         return vec![Brick::builtin(block_type, translate)];
     };
-    let bricks = plugin_bricks(ui, kind);
+    let bricks = plugin_bricks(ui);
     if bricks.is_empty() {
         let mut none = Brick::builtin(block_type, translate);
-        none.hint = Some(translate.t(kind.none_installed_key()));
+        none.hint = Some(translate.t(NONE_OUTPUT));
         none.disabled = true;
         return vec![none];
     }
-    bricks.into_iter().map(|brick| Brick::plugin(kind, brick, icons)).collect()
+    bricks.into_iter().map(|brick| Brick::plugin(brick, icons)).collect()
 }
 
 fn bricks_for(

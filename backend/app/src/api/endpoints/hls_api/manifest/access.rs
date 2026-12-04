@@ -7,10 +7,7 @@ use super::{
     HlsManifestTerminalPreflight, HlsOriginEntryUrl, HlsProxyManifestPathParams,
 };
 use crate::{
-    api::{
-        api_utils::{is_hls_stream_share_enabled, member_playback_url},
-        model::AppState,
-    },
+    api::{api_utils::is_hls_stream_share_enabled, model::AppState},
     auth::Fingerprint,
     model::{ConfigInput, ConfigTarget, ProxyUserCredentials},
 };
@@ -24,7 +21,7 @@ use tuliprox_hls::api::{
     HlsAccessContext, HlsAccessLease, HlsAccessLeaseId, HlsLeasePlaybackMode, HlsOriginSource,
     HlsRuntimeCustomTailReason, HlsSessionHandle, HlsSessionKey, HlsTerminalFailedClosedReason, ProxySessionId,
 };
-use tuliprox_repository::{failover_group_repository::GroupMember, target_stream_item::classify_virtual_id};
+use tuliprox_repository::target_stream_item::classify_virtual_id;
 
 pub(in crate::api::endpoints::hls_api) async fn mark_successful_canonical_manifest_activity(
     app_state: &Arc<AppState>,
@@ -127,77 +124,18 @@ pub(in crate::api::endpoints::hls_api) struct HlsAccessManifestRequestContext {
     pub(in crate::api::endpoints::hls_api) server_path: Option<String>,
 }
 
-async fn shared_cache_session_origin_entry_url(
-    app_state: &Arc<AppState>,
-    proxy_session_id: &ProxySessionId,
-) -> Option<String> {
-    let session = app_state.hls.proxy.sessions().get_by_proxy_session_id(proxy_session_id).await?;
-    let session = session.read().await;
-    let runtime = session.origin_account_runtime.as_ref()?;
-    runtime.entry_url().or_else(|| runtime.raw_request_url()).filter(|url| !url.is_empty())
-}
-
-/// The account a shared-cache session is bound to, when it belongs to `member_input_name`.
-async fn shared_cache_session_bound_account(
-    app_state: &Arc<AppState>,
-    proxy_session_id: &ProxySessionId,
-    member_input_name: &str,
-) -> Option<Arc<str>> {
-    let session = app_state.hls.proxy.sessions().get_by_proxy_session_id(proxy_session_id).await?;
-    let binding = session.read().await.origin_account_binding.clone()?;
-    (binding.input_name.as_ref() == member_input_name).then(|| Arc::clone(&binding.account_name))
-}
-
-/// Resolves the origin playlist URL for a Stalker group member on the shared-cache path. A session
-/// that already holds its resolved entry URL reuses it so canonical manifest polls do not mint a new
-/// Stalker portal link; otherwise the session's bound account (or the member's own account) resolves
-/// one fresh link.
-async fn resolve_stalker_group_member_origin_url(
-    app_state: &Arc<AppState>,
-    proxy_session_id: &ProxySessionId,
-    member_input: &Arc<ConfigInput>,
-    member: &GroupMember,
-) -> Option<String> {
-    if let Some(url) = shared_cache_session_origin_entry_url(app_state, proxy_session_id).await {
-        return Some(url);
-    }
-    let account = shared_cache_session_bound_account(app_state, proxy_session_id, member_input.name.as_ref())
-        .await
-        .unwrap_or_else(|| Arc::clone(&member_input.name));
-    member_playback_url(app_state, member_input, member, &account).await.map(|url| url.to_string())
-}
-
 async fn resolve_hls_playback_origin_playlist_url(
     app_state: &Arc<AppState>,
     target: &ConfigTarget,
     input: &Arc<ConfigInput>,
     access_context: &HlsAccessContext,
     virtual_id: u32,
-    group_member: Option<&GroupMember>,
     channel_url: &str,
 ) -> Result<String, StatusCode> {
     if let Some(archive_url) = access_context.archive_origin_url.as_ref() {
         return Ok(archive_url.clone());
     }
-    let mut playlist_url = resolve_hls_origin_playlist_url(app_state, target, input, virtual_id, channel_url).await?;
-    if playlist_url.is_empty() {
-        if let Some(member) = group_member {
-            let Some(member_input) = app_state.app_config.get_input_by_name(&member.input_name) else {
-                return Err(StatusCode::NOT_FOUND);
-            };
-            if member_input.input_type.is_stalker() {
-                playlist_url = resolve_stalker_group_member_origin_url(
-                    app_state,
-                    &access_context.proxy_session_id,
-                    &member_input,
-                    member,
-                )
-                .await
-                .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-            }
-        }
-    }
-    Ok(playlist_url)
+    resolve_hls_origin_playlist_url(app_state, target, input, virtual_id, channel_url).await
 }
 
 #[allow(clippy::too_many_lines)]
@@ -222,7 +160,6 @@ pub(in crate::api::endpoints::hls_api) async fn resolve_hls_playback_manifest_re
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let mut group_member: Option<GroupMember> = None;
     let mut playback_input = Arc::clone(&input);
 
     // A live failover-group shared-cache session keeps its bound member in `HlsSession.origin_source`;
@@ -267,7 +204,6 @@ pub(in crate::api::endpoints::hls_api) async fn resolve_hls_playback_manifest_re
                     let Some(member_input) = app_state.app_config.get_input_by_name(&member.input_name) else {
                         return Err(StatusCode::NOT_FOUND);
                     };
-                    group_member = Some(member);
                     playback_input = member_input;
                     member_vid.get()
                 }
@@ -298,7 +234,6 @@ pub(in crate::api::endpoints::hls_api) async fn resolve_hls_playback_manifest_re
         &playback_input,
         access_context,
         playback_virtual_id,
-        group_member.as_ref(),
         channel.url.as_ref(),
     )
     .await?;
@@ -327,7 +262,7 @@ pub(in crate::api::endpoints::hls_api) async fn resolve_hls_playback_manifest_re
         upstream_user_agent,
     );
 
-    let original_hls_entry_path = build_virtual_hls_entry_path(&target, &input, &user, access_context.virtual_id);
+    let original_hls_entry_path = build_virtual_hls_entry_path(&target, &user, access_context.virtual_id);
 
     Ok(HlsAccessManifestRequestContext {
         input: playback_input,
@@ -476,11 +411,7 @@ mod tests {
     use axum::http::HeaderValue;
     use shared::{model::VirtualId, utils::Internable};
     use std::net::SocketAddr;
-    use tuliprox_hls::api::{
-        HlsAccessContext, HlsAccessLeaseId, HlsBoundAccountAcquireErrorKind, HlsOriginAccountRuntime,
-        HlsOriginAccountWork, HlsOriginWorkClass, HlsPlaybackFamilyKey, HlsPreparedOriginAccount, HlsSessionHandle,
-        ProxySessionId,
-    };
+    use tuliprox_hls::api::{HlsAccessContext, HlsAccessLeaseId, HlsPlaybackFamilyKey, ProxySessionId};
 
     #[tokio::test]
     async fn hls_manifest_request_context_resolves_selected_group_member_url_and_user_agent() {
@@ -726,147 +657,5 @@ mod tests {
             "hls_url must point to non-group origin solis: {}",
             request_context.hls_url
         );
-    }
-
-    #[tokio::test]
-    async fn hls_manifest_request_context_resolves_stalker_group_member_non_empty_origin_url() {
-        use crate::api::endpoints::hls_api::tests::failover_group::publish_stalker_live_item;
-
-        let env = GroupPlaybackEnv::builder(&["solis"])
-            .hls_cache()
-            .stalker("solis")
-            .stalker_retry_origin("solis", "/live/solis.m3u8")
-            .build()
-            .await;
-        let solis_input = env.app_state.app_config.get_input_by_name(&"solis".intern()).expect("solis input");
-        let solis_member =
-            env.group_record.members.iter().find(|m| m.input_name.as_ref() == "solis").expect("solis member");
-        assert!(solis_member.url.is_empty(), "stalker group member URL is empty before resolution");
-        publish_stalker_live_item(&env, &solis_input).await;
-
-        let addr = SocketAddr::from(([127, 0, 0, 1], 12345));
-        let fingerprint = Fingerprint::new("fp-viewer".to_string(), "127.0.0.1".to_string(), addr);
-
-        let access_context = HlsAccessContext {
-            username: "viewer".to_string(),
-            user_session_token: "hls-session-token".to_string(),
-            proxy_session_id: ProxySessionId("proxy-session-stalker".to_string()),
-            input_id: solis_input.id,
-            stream_ref: solis_member.input_stream_id.to_string(),
-            virtual_id: env.group_vid,
-            known_bitrate_bps: None,
-            lease_id: HlsAccessLeaseId("access-lease".to_string()),
-            family_key: HlsPlaybackFamilyKey::new("viewer", fingerprint.key),
-            epg_reference_ts: None,
-            archive_origin_url: None,
-        };
-
-        let request_context =
-            resolve_hls_playback_manifest_request_context(&env.app_state, &access_context, &HeaderMap::new())
-                .await
-                .expect("manifest request context must resolve for stalker member");
-
-        assert!(!request_context.hls_url.is_empty(), "hls_url must not be empty for stalker member");
-        let solis_addr = env.origins.get("solis").expect("solis origin").addr;
-        assert!(
-            request_context.hls_url.contains(&solis_addr.to_string()),
-            "hls_url must point to resolved stalker origin: {}",
-            request_context.hls_url
-        );
-    }
-
-    struct ReuseOnlyRuntime {
-        entry_url: String,
-    }
-
-    impl std::fmt::Debug for ReuseOnlyRuntime {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("ReuseOnlyRuntime").field("entry_url", &self.entry_url).finish()
-        }
-    }
-
-    impl HlsOriginAccountRuntime for ReuseOnlyRuntime {
-        fn entry_url(&self) -> Option<String> { Some(self.entry_url.clone()) }
-
-        fn prepare<'a>(
-            &'a self,
-            _session: &'a HlsSessionHandle,
-            _work: HlsOriginAccountWork,
-            _class: HlsOriginWorkClass,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Result<HlsPreparedOriginAccount, HlsBoundAccountAcquireErrorKind>>
-                    + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async move { unreachable!("reuse-only runtime is never prepared") })
-        }
-    }
-
-    #[tokio::test]
-    async fn hls_manifest_request_context_reuses_existing_session_origin_url_for_stalker_member() {
-        use crate::api::endpoints::hls_api::{
-            build_hls_origin_source, tests::failover_group::publish_stalker_live_item,
-        };
-
-        let env = GroupPlaybackEnv::builder(&["solis"])
-            .hls_cache()
-            .stalker("solis")
-            .stalker_retry_origin("solis", "/live/solis.m3u8")
-            .build()
-            .await;
-        let solis_input = env.app_state.app_config.get_input_by_name(&"solis".intern()).expect("solis input");
-        let solis_member =
-            env.group_record.members.iter().find(|m| m.input_name.as_ref() == "solis").expect("solis member");
-        publish_stalker_live_item(&env, &solis_input).await;
-
-        let origin_source = build_hls_origin_source(&solis_input, solis_member.input_stream_id.as_ref());
-        let (session, _) = env
-            .app_state
-            .hls
-            .proxy
-            .get_or_create_session_with_source_and_outcome(
-                origin_source.session_key(),
-                origin_source,
-                &env.app_state.get_encrypt_secret(),
-                0,
-            )
-            .await;
-        let proxy_session_id = session.read().await.proxy_session_id.clone();
-        let reused_entry_url = "http://stub.example/live/reused.m3u8".to_string();
-        {
-            let mut session_guard = session.write().await;
-            session_guard.origin_account_runtime =
-                Some(std::sync::Arc::new(ReuseOnlyRuntime { entry_url: reused_entry_url.clone() }));
-        }
-
-        let addr = SocketAddr::from(([127, 0, 0, 1], 12345));
-        let fingerprint = Fingerprint::new("fp-viewer".to_string(), "127.0.0.1".to_string(), addr);
-
-        let access_context = HlsAccessContext {
-            username: "viewer".to_string(),
-            user_session_token: "hls-session-token".to_string(),
-            proxy_session_id,
-            input_id: solis_input.id,
-            stream_ref: solis_member.input_stream_id.to_string(),
-            virtual_id: env.group_vid,
-            known_bitrate_bps: None,
-            lease_id: HlsAccessLeaseId("access-lease".to_string()),
-            family_key: HlsPlaybackFamilyKey::new("viewer", fingerprint.key),
-            epg_reference_ts: None,
-            archive_origin_url: None,
-        };
-
-        let first = resolve_hls_playback_manifest_request_context(&env.app_state, &access_context, &HeaderMap::new())
-            .await
-            .expect("first manifest context");
-        let second = resolve_hls_playback_manifest_request_context(&env.app_state, &access_context, &HeaderMap::new())
-            .await
-            .expect("second manifest context");
-
-        assert_eq!(first.hls_url, reused_entry_url);
-        assert_eq!(second.hls_url, reused_entry_url);
-        assert_eq!(env.origin_hits("solis"), 0, "reusing the session origin URL must not contact the Stalker portal");
     }
 }

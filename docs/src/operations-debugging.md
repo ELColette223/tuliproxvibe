@@ -20,8 +20,6 @@ Tuliprox supports the same CLI flags when run as a native binary or through Dock
 | `--genpwd`                | Interactively generates a secure `Argon2id` password hash for the `user.txt` file. Never store plaintext passwords!                                                                                                                                                             |
 | `--healthcheck`           | Docker Support: Pings the API over localhost. Returns Exit Code `0` if the server responds with `{"status": "ok"}`.                                                                                                                                                             |
 | `--sh <QUERY>`            | **Stream History Viewer:** Dumps and filters stream history records from binary archive files. Accepts inline JSON or `@file.json`. See [Stream History Viewer](#5-stream-history-viewer) below.                                                                                |
-| `--scan-library`          | Triggers an incremental scan of the local media directory (if configured).                                                                                                                                                                                                      |
-| `--force-library-rescan`  | Ignores modification timestamps and forces a full TMDB/PTT re-evaluation of all local media files.                                                                                                                                                                              |
 | `--inspect-db <PATH>`     | **Database Inspection:** Inspects a B+Tree database file. Reports file size, storage version (V2/V3), detected type, healthy entries, and count of corrupted records. See [Database Migration & Inspection](#6-database-migration--inspection-migrate_dbsh--cli) below.         |
 | `--migrate-db <PATH>`     | **Database Migration:** Migrates a legacy (V1/V2) database to B+Tree V3. Automatically creates a timestamped backup before migrating. Recovers all healthy records and bypasses damaged entries.                                                                                |
 | `--db-type <TYPE>`        | Explicit database type override for inspection/migration (`series`, `xtream`, `target-xtream`, `m3u`, `target-m3u`, `epg`, etc.). Auto-detected if omitted.                                                                                                                     |
@@ -83,13 +81,13 @@ You must point the flag directly at the corresponding `.db` file inside your `st
 
 **Where the files live** (`<storage_dir>` = `storage_dir` from `config.yml`; spaces in target names become `_`):
 
-| Location                              | Files                                                                                                         |
-|:--------------------------------------|:--------------------------------------------------------------------------------------------------------------|
-| `<storage_dir>/<target_name>/xtream/` | `live.db`, `video.db`, `series.db` (one per cluster), `epg.db`                                                |
-| `<storage_dir>/<target_name>/m3u/`    | `m3u.db`, `epg.db`                                                                                            |
-| `<storage_dir>/<target_name>/`        | `id_mapping.db`, `analytics.json`, `analytics_unmapped.csv`                                                   |
-| `<storage_dir>/input_<input_name>/`   | `status.json`, `m3u_<input_name>.db` (M3U inputs), `metadata_retry_state.db`, `vod_info.db`, `series_info.db` |
-| `<storage_dir>/`                      | `qos_snapshot.db`                                                                                             |
+| Location                              | Files                                                                     |
+| :------------------------------------ | :------------------------------------------------------------------------ |
+| `<storage_dir>/<target_name>/xtream/` | `live.db`, `video.db`, `series.db` (one per cluster), `epg.db`            |
+| `<storage_dir>/<target_name>/m3u/`    | `m3u.db`, `epg.db`                                                        |
+| `<storage_dir>/<target_name>/`        | `id_mapping.db`, `analytics.json`, `analytics_unmapped.csv`               |
+| `<storage_dir>/input_<input_name>/`   | `status.json`, `metadata_retry_state.db`, `vod_info.db`, `series_info.db` |
+| `<storage_dir>/`                      | `qos_snapshot.db`                                                         |
 
 Target analytics files (`analytics.json` and `analytics_unmapped.csv`) are written atomically during target finalization
 and drive the **Playlist > Stats** Web UI view. In `<storage_dir>/input_<input_name>/status.json`, the `epg_sources` array
@@ -104,9 +102,9 @@ target output type:
 - **EPG** (`epg.db` in either `xtream/` or `m3u/`): read with `--dbe`.
 
 | Flag & Example                                                                                                                                                                                | Usage & Purpose                                                                                                                                                                                                                                                                                              |
-|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`--dbx <PATH>`**<br>`./tuliprox --dbx ./data/target_name/xtream/live.db`<br>`./tuliprox --dbx ./data/target_name/xtream/video.db`<br>`./tuliprox --dbx ./data/target_name/xtream/series.db` | **Xtream DB (Xtream targets):** Reads the playlist items of one cluster: `live.db` = live channels, `video.db` = VOD, `series.db` = series. Shows you the final JSON payloads with resolved TMDB IDs, extracted video codecs (e.g., H264), and bitrates.                                                     |
-| **`--dbm <PATH>`**<br>`./tuliprox --dbm ./data/target_name/m3u/m3u.db`<br>`./tuliprox --dbm ./data/input_<input_name>/m3u_<input_name>.db`                                                    | **M3U Playlist DB (M3U targets and M3U inputs):** Reads the M3U entries. Ideal for seeing how the fallback logic for `Tvg-ID` or `Virtual_ID` reacted to messy provider tags.                                                                                                                                |
+| **`--dbm <PATH>`**<br>`./tuliprox --dbm ./data/target_name/m3u/m3u.db`                                                                                                                        | **M3U output DB:** Reads target-side M3U entries, including their emitted EPG and virtual IDs.                                                                                                                                                                                                               |
 | **`--dbe <PATH>`**<br>`./tuliprox --dbe ./data/target_name/xtream/epg.db`<br>`./tuliprox --dbe ./data/target_name/m3u/epg.db`                                                                 | **EPG DB:** Prints the fully matched XMLTV grid of a target. You see a list of all programmes with their correct Unix timestamps.                                                                                                                                                                            |
 | **`--dbms <PATH>`**<br>`./tuliprox --dbms ./data/input_<input_name>/metadata_retry_state.db`                                                                                                  | **Metadata Retry Status (Cooldowns):** Extremely important! Shows you the asynchronous backoff state. If TMDB finds no info for a stream, it lands in a cooldown here. Shows `attempts: 3`, `last_error: "404 Not Found"`, `cooldown_until_ts: 1740000000`. This explains *why* a movie isn't being updated. |
 | **`--dbv <PATH>`**<br>`./tuliprox --dbv ./data/target_name/id_mapping.db`                                                                                                                     | **Target-ID Mapping:** Tracks the stability of stream UUIDs across updates. Shows which original Provider-ID points to which internal Virtual-ID.                                                                                                                                                            |
@@ -293,7 +291,7 @@ The `--sh` flag accepts a JSON query, either inline or via `@file.json`:
 ### Query Fields
 
 | Field    | Type     | Description                                                                                                                 |
-|:---------|:---------|:----------------------------------------------------------------------------------------------------------------------------|
+| :------- | :------- | :-------------------------------------------------------------------------------------------------------------------------- |
 | `from`   | `string` | Start date/datetime. Formats: `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, `YYYY-MM-DD HH:MM:SS`. At least `from` or `to` is required. |
 | `to`     | `string` | End date/datetime. Same formats as `from`. Date-only values expand to end of day (23:59:59).                                |
 | `path`   | `string` | Stream history directory. Defaults to `data/stream_history`.                                                                |
@@ -306,7 +304,7 @@ When only `from` or `to` is provided, the query expands to the full UTC day. All
 Filters are key-value pairs where the key is a record field name:
 
 | Syntax               | Meaning                        | Example                       |
-|:---------------------|:-------------------------------|:------------------------------|
+| :------------------- | :----------------------------- | :---------------------------- |
 | `"field": "value"`   | Exact match (case-insensitive) | `"api_username": "alice"`     |
 | `"field": "~regex"`  | Regex match (prefix with `~`)  | `"provider_name": "~^acme.*"` |
 | `"session_id": "42"` | Numeric exact match            | `"session_id": "42"`          |
@@ -513,7 +511,7 @@ The watchdog itself only reports. In mode `2` it can additionally exit the proce
 `TULIPROX_WATCHDOG` is a mode selector, not a boolean:
 
 | Value                               | Mode    | Behaviour                                                                          |
-|:------------------------------------|:--------|:-----------------------------------------------------------------------------------|
+| :---------------------------------- | :------ | :--------------------------------------------------------------------------------- |
 | unset, `0`, anything else           | off     | No heartbeat task, no watchdog thread.                                             |
 | `1`, `true`, `on`, `yes`, `enabled` | observe | Detect and log stalls; never touches the process.                                  |
 | `2`, `restart`                      | restart | Like observe, and exit the process after the stall persists past the grace period. |
@@ -525,7 +523,7 @@ actually configured; otherwise the container will stay down.
 ### Settings
 
 | Variable                             | Default         | Purpose                                                                       |
-|:-------------------------------------|:----------------|:------------------------------------------------------------------------------|
+| :----------------------------------- | :-------------- | :---------------------------------------------------------------------------- |
 | `TULIPROX_WATCHDOG`                  | *(unset = off)* | Mode selector: `1` = observe, `2` = observe and restart on a confirmed stall. |
 | `TULIPROX_WATCHDOG_HEARTBEAT_MS`     | `1000`          | Heartbeat interval.                                                           |
 | `TULIPROX_WATCHDOG_STALL_MS`         | `10000`         | Heartbeat age above which a stall is reported.                                |

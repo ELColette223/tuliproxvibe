@@ -61,7 +61,7 @@ input:<input_id>|hls|<input_stream_id>
 
 `input_id` identifies the configured Tuliprox input. `input_stream_id` is the original stream ID captured from the input
 playlist item before target mapping. For Xtream inputs, it is the provider/origin stream ID rendered as a decimal string.
-For M3U inputs, it is the exact ID resolved by the parser, which can also be alphanumeric or a stable URL-derived hash.
+The same input identity is used whether a client starts playback through Xtream or M3U output.
 
 The target ID and `virtual_id` are not part of this key. Consequently, two targets with different virtual IDs share the
 same content session when they refer to the same `input_id` and `input_stream_id`. Their access leases, routing context,

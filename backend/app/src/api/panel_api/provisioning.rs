@@ -552,11 +552,7 @@ pub(super) async fn try_create_new_account(
             if is_batch {
                 match require_batch_alias_path(input) {
                     Ok(csv_path) => {
-                        let batch_type = if input.input_type == InputType::Xtream {
-                            InputType::XtreamBatch
-                        } else {
-                            InputType::M3uBatch
-                        };
+                        let batch_type = InputType::XtreamBatch;
                         let csv_lock = app_state.app_config.file_locks.write_lock(&csv_path).await;
                         if let Err(err) = csv_patch_batch_append(
                             app_state,

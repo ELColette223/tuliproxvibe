@@ -1,19 +1,16 @@
 # Fragment of source.yml for the Sports Enricher demo.
 inputs:
-  # Live sport channels with and without logos, EPG ids that match demo/guide.xml, and non-sport groups.
-  - name: sports-m3u
-    type: m3u
-    url: http://127.0.0.1:18970/demo/playlist.m3u
-    epg:
-      sources:
-        - url: http://127.0.0.1:18970/demo/guide.xml
-  # Two sports documentaries and one cooking show as VOD (enrich-metadata), one live tennis channel.
+  # Live channels with EPG and logos, two sports documentaries and one cooking VOD title.
   - name: sports-xtream
     type: xtream
     url: http://127.0.0.1:18973
     username: demo
     password: demo
+    epg:
+      sources:
+        - url: http://127.0.0.1:18970/demo/guide.xml
     options:
+      skip_series: true
       resolve_vod: true          # fetch get_vod_info; this is where enrich-metadata runs
       resolve_background: true   # the background worker resolves (and enrich-metadata runs there); inline
                                  # resolve (false) works too
@@ -21,7 +18,6 @@ inputs:
 
 sources:
   - inputs:
-      - sports-m3u
       - sports-xtream
     targets:
       - name: sports

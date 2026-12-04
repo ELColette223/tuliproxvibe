@@ -169,11 +169,10 @@ impl PlaylistService {
         &self,
         target_ids: &[u16],
         input_id: u16,
-        action: shared::model::InputUpdateAction,
+        policy: InputRefreshPolicy,
         revision: Option<&str>,
     ) -> Result<OperationRunAccepted, Error> {
-        let request =
-            build_manual_input_update_request(target_ids, shared::model::InputUpdateRequest { input_id, action });
+        let request = build_input_playlist_update_request(target_ids, InputRefreshOverride { input_id, policy });
         self.submit_update_request_with_revision(&request, revision).await
     }
 
@@ -602,22 +601,6 @@ fn build_replacement_update_request(
     Ok(request)
 }
 
-fn build_manual_input_update_request(
-    target_ids: &[u16],
-    request: shared::model::InputUpdateRequest,
-) -> PlaylistUpdateRequestDto {
-    match request.action {
-        shared::model::InputUpdateAction::Provider(policy) => {
-            build_input_playlist_update_request(target_ids, InputRefreshOverride { input_id: request.input_id, policy })
-        }
-        shared::model::InputUpdateAction::Rescan => PlaylistUpdateRequestDto {
-            target_ids: Some(target_ids.to_vec()),
-            input_action: Some(request),
-            ..PlaylistUpdateRequestDto::default()
-        },
-    }
-}
-
 fn build_input_playlist_update_request(
     target_ids: &[u16],
     input_refresh: InputRefreshOverride,
@@ -658,38 +641,13 @@ mod tests {
         let request = super::build_target_id_update_request(&[21, 9, 21]).unwrap();
         let wire = serde_json::to_value(request).unwrap();
         assert_eq!(wire["target_ids"], serde_json::json!([21, 9]));
-        assert!(wire.get("input_action").is_none());
         assert!(wire.get("input_refresh").is_none());
         assert!(super::build_target_id_update_request(&[]).is_err());
     }
 
     #[test]
-    fn playlist_update_action_rescan_sends_selected_ids_without_a_provider_policy() {
-        let action =
-            shared::model::InputUpdateRequest { input_id: 2, action: shared::model::InputUpdateAction::Rescan };
-        let request = super::build_manual_input_update_request(&[20, 21], action);
-        assert_eq!(request.target_ids, Some(vec![20, 21]));
-        assert_eq!(request.input_action, Some(action));
-        assert_eq!(request.input_refresh, None);
-        assert_eq!(request.targets.len(), 0);
-        assert_eq!(build_playlist_update_bulk_request().input_action, None);
-    }
-
-    #[test]
     fn playlist_update_view_action_capability_policies_reach_the_existing_id_scoped_request() {
-        for input_type in [
-            InputType::Xtream,
-            InputType::Stalker,
-            InputType::M3u,
-            InputType::M3uBatch,
-            InputType::XtreamBatch,
-            InputType::StalkerBatch,
-            InputType::Staged,
-            InputType::Plex,
-            InputType::Jellyfin,
-            InputType::Silo,
-            InputType::Emby,
-        ] {
+        for input_type in [InputType::Xtream, InputType::XtreamBatch, InputType::Jellyfin, InputType::Emby] {
             let input = ConfigInputDto { id: 7, input_type, ..ConfigInputDto::default() };
             for &policy in InputUpdateCapabilities::for_input(&input).policies() {
                 let request =
@@ -702,8 +660,8 @@ mod tests {
     }
 
     #[test]
-    fn playlist_update_view_action_m3u_cache_refresh_contract_is_request_local() -> Result<(), serde_json::Error> {
-        let input = ConfigInputDto { id: 7, input_type: InputType::M3u, ..ConfigInputDto::default() };
+    fn playlist_update_view_action_xtream_cache_refresh_contract_is_request_local() -> Result<(), serde_json::Error> {
+        let input = ConfigInputDto { id: 7, input_type: InputType::Xtream, ..ConfigInputDto::default() };
         let capabilities = InputUpdateCapabilities::for_input(&input);
         // Exercise the existing request contract consumed by the default input-cache path.
         // A later normal request (including another input) must not inherit refresh or force overrides.
@@ -731,20 +689,7 @@ mod tests {
 
     #[test]
     fn playlist_update_bulk_request_is_independent_of_every_card_capability_and_selection() {
-        for input_type in [
-            InputType::Xtream,
-            InputType::Stalker,
-            InputType::M3u,
-            InputType::M3uBatch,
-            InputType::XtreamBatch,
-            InputType::StalkerBatch,
-            InputType::Staged,
-            InputType::Library,
-            InputType::Plex,
-            InputType::Jellyfin,
-            InputType::Silo,
-            InputType::Emby,
-        ] {
+        for input_type in [InputType::Xtream, InputType::XtreamBatch, InputType::Jellyfin, InputType::Emby] {
             for enabled in [true, false] {
                 let input = ConfigInputDto { id: 7, input_type, enabled, ..ConfigInputDto::default() };
                 for &policy in InputUpdateCapabilities::for_input(&input).policies() {

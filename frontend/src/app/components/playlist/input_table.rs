@@ -28,7 +28,6 @@ crate::app::components::define_table_columns! {
         Method => ("method", "LABEL.METHOD"),
         Epg => ("epg", "LABEL.EPG"),
         Headers => ("headers", "LABEL.HEADERS"),
-        Provider => ("provider", "LABEL.PROVIDER"),
         ExpDate => ("exp_date", "LABEL.EXP_DATE"),
     }
 }
@@ -78,10 +77,8 @@ pub fn InputTable(props: &InputTableProps) -> Html {
                     Some(InputColumn::Options) => {
                         html! { <RevealContent preview={ html!{translator.t("LABEL.SETTINGS")}}><InputOptions input={dto.clone()} /></RevealContent> }
                     }
-                    Some(InputColumn::Priority) => html_if!(!dto.input_type.is_staged(), { dto.priority.to_string() }),
-                    Some(InputColumn::MaxConnections) => {
-                        html_if!(!dto.input_type.is_staged(), { dto.max_connections.to_string() })
-                    }
+                    Some(InputColumn::Priority) => html! { dto.priority.to_string() },
+                    Some(InputColumn::MaxConnections) => html! { dto.max_connections.to_string() },
                     Some(InputColumn::Method) => html! { dto.method.to_string() },
                     Some(InputColumn::Epg) => html_if!(dto.epg.is_some(),
                                  { <RevealContent preview={ html!{ dto.epg.as_ref().map_or_else(|| html!{}, |e| html! {
@@ -96,11 +93,6 @@ pub fn InputTable(props: &InputTableProps) -> Html {
                             <InputHeaders headers={dto.headers.clone()} />
                         </RevealContent> }
                     }
-                    Some(InputColumn::Provider) => dto
-                        .staged
-                        .as_ref()
-                        .and_then(|staged| staged.for_input.as_ref())
-                        .map_or_else(|| html! {}, |provider| html! { provider.as_ref() }),
                     Some(InputColumn::ExpDate) => dto
                         .exp_date
                         .as_ref()

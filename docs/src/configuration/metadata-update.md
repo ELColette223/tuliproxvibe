@@ -31,14 +31,14 @@ metadata_update:
 
 ### Global Options (Flat Keys)
 
-| Parameter                      | Type     | Default      | Technical Impact & Background                                                                                                                                                          |
-|:-------------------------------|:---------|:-------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cache_path`                   | String   | `"metadata"` | Directory where TMDB cache files and metadata are stored. Relative paths are resolved against `storage_dir`. Used by all metadata resolution paths (Xtream VOD/Series, local library). |
-| `retry_delay`                  | Duration | `"2s"`       | General minimum wait time when the worker encounters temporary runtime errors (e.g. socket timeout). Prevents very fast retry loops in case of transient network issues.               |
-| `worker_idle_timeout`          | Duration | `"1m"`       | Time of inactivity (empty queue) after which the background worker kills itself to free RAM/CPU resources.                                                                             |
-| `max_queue_size`               | Int      | `100000`     | RAM Safety Limit: Maximum number of metadata tasks kept in memory per input simultaneously. New tasks are rejected once this limit is reached.                                         |
-| `no_change_cache_ttl_secs`     | Int      | `3600`       | How long (seconds) a "No Change" status is cached to avoid unnecessary DB checks across subsequent playlist updates. Identical reason sets are skipped while valid.                    |
-| `probe_fairness_resolve_burst` | Int      | `200`        | After 200 consecutive Resolve tasks (API), 1 Probe task (FFprobe) is forcibly prioritized so probes don't starve in large libraries.                                                   |
+| Parameter                      | Type     | Default      | Technical Impact & Background                                                                                                                                            |
+| :----------------------------- | :------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cache_path`                   | String   | `"metadata"` | Directory where TMDB cache files and metadata are stored. Relative paths are resolved against `storage_dir`. Used by all metadata resolution paths (Xtream VOD/Series).  |
+| `retry_delay`                  | Duration | `"2s"`       | General minimum wait time when the worker encounters temporary runtime errors (e.g. socket timeout). Prevents very fast retry loops in case of transient network issues. |
+| `worker_idle_timeout`          | Duration | `"1m"`       | Time of inactivity (empty queue) after which the background worker kills itself to free RAM/CPU resources.                                                               |
+| `max_queue_size`               | Int      | `100000`     | RAM Safety Limit: Maximum number of metadata tasks kept in memory per input simultaneously. New tasks are rejected once this limit is reached.                           |
+| `no_change_cache_ttl_secs`     | Int      | `3600`       | How long (seconds) a "No Change" status is cached to avoid unnecessary DB checks across subsequent playlist updates. Identical reason sets are skipped while valid.      |
+| `probe_fairness_resolve_burst` | Int      | `200`        | After 200 consecutive Resolve tasks (API), 1 Probe task (FFprobe) is forcibly prioritized so probes don't starve in large libraries.                                     |
 
 > **Note on Durations:** Duration fields support `s`, `m`, `h`, `d` or plain seconds (e.g. `30s`, `10m`, `1h`, `7d`).
 > Exception: `ffprobe.analyze_duration` and `ffprobe.live_analyze_duration` require explicit unit suffix.
@@ -58,7 +58,7 @@ metadata_update:
 ```
 
 | Parameter           | Type     | Default | Description                                                                                 |
-|:--------------------|:---------|:--------|:--------------------------------------------------------------------------------------------|
+| :------------------ | :------- | :------ | :------------------------------------------------------------------------------------------ |
 | `queue_interval`    | Duration | `"30s"` | Interval to log the current queue size and pending task status of the metadata worker.      |
 | `progress_interval` | Duration | `"15s"` | Interval for progress reports while tasks are being processed (successful/failed resolves). |
 
@@ -78,7 +78,7 @@ metadata_update:
 ```
 
 | Parameter              | Type     | Default | Description                                                                                |
-|:-----------------------|:---------|:--------|:-------------------------------------------------------------------------------------------|
+| :--------------------- | :------- | :------ | :----------------------------------------------------------------------------------------- |
 | `max_retry_backoff`    | Duration | `"1h"`  | Upper limit for exponential wait time between repeated API failures.                       |
 | `min_retry_base`       | Duration | `"5s"`  | Initial wait time on the very first failure before exponential backoff kicks in.           |
 | `max_attempts`         | Int (u8) | `3`     | Max attempts per cycle before a resolve task is marked as "exhausted" for the current run. |
@@ -104,7 +104,7 @@ metadata_update:
 ```
 
 | Parameter                | Type     | Default | Description                                                                                                                                                       |
-|:-------------------------|:---------|:--------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :----------------------- | :------- | :------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cooldown`               | Duration | `"7d"`  | Hard lock time (cooldown) after probe attempts are exhausted. The stream is ignored for this period to protect the provider.                                      |
 | `retry_load_retry_delay` | Duration | `"1m"`  | Wait time before re-attempting to load the internal `metadata_retry_state.db` after a load failure.                                                               |
 | `retry_backoff_step_1`   | Duration | `"10m"` | Wait time after the 1st FFprobe failure.                                                                                                                          |
@@ -133,7 +133,7 @@ metadata_update:
 ```
 
 | Parameter             | Type      | Default      | Description                                                                                    |
-|:----------------------|:----------|:-------------|:-----------------------------------------------------------------------------------------------|
+| :-------------------- | :-------- | :----------- | :--------------------------------------------------------------------------------------------- |
 | `enabled`             | Bool      | `false`      | Global master switch for TMDB resolution.                                                      |
 | `api_key`             | String    | *(Internal)* | Your own TMDB API Key. If omitted, Tuliprox uses a built-in default placeholder.               |
 | `rate_limit_ms`       | Int (u64) | `250`        | Minimum wait between TMDB API calls to prevent IP rate-limiting or bans (milliseconds).        |
@@ -160,7 +160,7 @@ metadata_update:
 ```
 
 | Parameter        | Type   | Default                                            | Description                                                                                                      |
-|:-----------------|:-------|:---------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------|
+| :--------------- | :----- | :------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
 | `enabled`        | Bool   | `false`                                            | Master switch for the IMDb ratings. When disabled, the table is never read.                                      |
 | `url`            | String | `https://datasets.imdbws.com/title.ratings.tsv.gz` | Download source of the dataset. An empty value uses the default URL.                                             |
 | `min_votes`      | Int    | `1000`                                             | IMDb ratings with fewer votes are ignored. `0` keeps all ratings.                                                |
@@ -191,9 +191,8 @@ Tuliprox resolves the IMDb id (`tt1234567`) of a VOD or series entry in this ord
 
 1. Title tags such as `imdbid-tt6549510`, `[tt6549510]` or `imdb=tt6549510`. The first id wins; the digits need at
    least 7 characters.
-2. Provider data and media-server provider ids (Plex, Emby, Jellyfin).
+2. Provider data and media-server provider IDs (Jellyfin, Emby).
 3. TMDB external ids (movie and TV) found by the background metadata resolution.
-4. Local library NFO or TMDB metadata.
 
 An entry whose IMDb id comes only from TMDB receives its rating on the playlist update after the background metadata
 resolution found the id. Title tags and provider ids work on the first update.
@@ -202,9 +201,8 @@ resolution found the id. Title tags and provider ids work on the first update.
 
 The result of the rating lookup is the **effective rating**:
 
-* `imdb_then_provider` (default): the IMDb rating when its votes reach `min_votes`, else the item's own rating (the
-  provider rating; for local library items the NFO or TMDB rating), else no rating. This is the same approach as the
-  Jellyfin IMDb rating updater. Xtream and M3U items do not receive a TMDB rating.
+* `imdb_then_provider` (default): the IMDb rating when its votes reach `min_votes`, else the item's provider rating, else no
+  rating. Xtream items do not receive a TMDB rating.
 * `imdb`: only IMDb ratings that pass `min_votes`; every other item stays unrated. Use `Rating IS EMPTY` in a filter
   to find these items.
 * `provider`: the provider rating only. The filter fields still work.
@@ -296,7 +294,7 @@ metadata_update:
 ```
 
 | Parameter               | Type      | Default  | Description                                                                                                        |
-|:------------------------|:----------|:---------|:-------------------------------------------------------------------------------------------------------------------|
+| :---------------------- | :-------- | :------- | :----------------------------------------------------------------------------------------------------------------- |
 | `enabled`               | Bool      | `false`  | Global master switch for ALL stream probing. Must be `true` for input flags like `probe_vod` to work.              |
 | `timeout`               | Int (u64) | `60`     | Hard timeout (in seconds) for the OS FFprobe process. Prevents zombie processes.                                   |
 | `analyze_duration`      | Duration  | `"10s"`  | Passes `-analyzeduration` to FFprobe for VODs/Series. *Warning: Requires unit suffix (`s`, `m`)!*                  |
@@ -412,7 +410,7 @@ When a playlist update starts (via Scheduler, API, or Boot), Tuliprox runs this 
 1. **Download & Cache Check:** For each configured `input`, it checks if provider data needs re-downloading (controlled
    by
    `cache_duration`).
-2. **Input Storage (B+Tree):** The raw data (M3U, Xtream categories) is written to a local, extremely fast B+Tree
+2. **Input Storage (B+Tree):** The raw Xtream catalog data is written to a local, extremely fast B+Tree
    database
    (`input_name.db`). This drastically saves RAM.
 3. **Target Processing:** For each defined `target` (output playlist), data is loaded from the input and routed through

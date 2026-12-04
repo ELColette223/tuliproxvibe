@@ -119,6 +119,9 @@ impl HookId {
         Err(format!("unknown hook `{name}`"))
     }
 
+    /// Keep legacy source hooks valid for manifest/WIT matching, but never advertise or dispatch them.
+    pub(crate) const fn is_legacy_input(self) -> bool { matches!(self, Self::InputFetch | Self::MediaFetch) }
+
     /// The pipeline hook the host can run, if this id has one.
     ///
     /// Every supported pipeline id maps to a host hook. `epg.resolve-conflict`
@@ -149,13 +152,16 @@ impl HookId {
             Self::EventsOnEvent => Some(PluginHook::OnEvent),
             Self::MetricsCollect => Some(PluginHook::CollectMetrics),
             Self::NotificationsSend => Some(PluginHook::SendNotification),
-            Self::InputFetch => Some(PluginHook::FetchInput),
-            Self::MediaFetch => Some(PluginHook::MediaFetch),
             Self::OutputRender => Some(PluginHook::RenderOutput),
             Self::StreamInjectHeaders => Some(PluginHook::InjectHeaders),
             Self::TasksRun => Some(PluginHook::RunTask),
             // Called by the settings migration step, never by the pipeline.
-            Self::EpgResolveConflict | Self::RpcCall | Self::SettingsMigrate | Self::HttpHandle => None,
+            Self::InputFetch
+            | Self::MediaFetch
+            | Self::EpgResolveConflict
+            | Self::RpcCall
+            | Self::SettingsMigrate
+            | Self::HttpHandle => None,
         }
     }
 }
@@ -246,17 +252,18 @@ mod tests {
     }
 
     #[test]
-    fn every_hook_but_resolve_conflict_rpc_and_migrate_maps_to_a_host_hook() {
+    fn every_supported_hook_maps_to_a_host_hook_once() {
         let pipeline: Vec<_> = HookId::ALL.iter().filter_map(|hook| hook.pipeline_hook()).collect();
-        assert_eq!(pipeline.len(), 27);
-        assert_eq!(pipeline.iter().copied().collect::<HashSet<_>>().len(), 27);
+        assert_eq!(pipeline.len(), 25);
+        assert_eq!(pipeline.iter().copied().collect::<HashSet<_>>().len(), 25);
         assert_eq!(HookId::PlaylistLoaded.pipeline_hook(), Some(PluginHook::PlaylistLoaded));
         assert_eq!(HookId::PlaylistAfterFilter.pipeline_hook(), Some(PluginHook::AfterFilter));
         assert_eq!(HookId::EpgResolveConflict.pipeline_hook(), None);
         assert_eq!(HookId::RpcCall.pipeline_hook(), None);
         assert_eq!(HookId::SettingsMigrate.pipeline_hook(), None);
         assert_eq!(HookId::StreamInjectHeaders.pipeline_hook(), Some(PluginHook::InjectHeaders));
-        assert_eq!(HookId::MediaFetch.pipeline_hook(), Some(PluginHook::MediaFetch));
+        assert_eq!(HookId::InputFetch.pipeline_hook(), None);
+        assert_eq!(HookId::MediaFetch.pipeline_hook(), None);
         assert_eq!(HookId::TasksRun.pipeline_hook(), Some(PluginHook::RunTask));
     }
 }

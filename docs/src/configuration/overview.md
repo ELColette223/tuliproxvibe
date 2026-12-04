@@ -42,7 +42,7 @@ To utilize Tuliprox fully, you must understand these 5 files and place them in y
 | File | Responsibility | Architecture Level |
 | :--- | :--- | :--- |
 | **`config.yml`** | The Core System. Defines *how* Tuliprox physically runs. Sets ports, reverse proxy buffers, paths, TMDB API keys, metadata worker limits, Web UI settings, and global logging. | **Infrastructure & Engine** |
-| **`source.yml`** | The Data Flow. Defines *what* goes in (Provider URLs, Xtream credentials, Panel API limits) and *what* goes out (Targets, Filter assignments, Formats like STRM or M3U). | **Data Sources & Targets** |
+| **`source.yml`** | The Data Flow. Defines [Xtream, Xtream Batch, Jellyfin and Emby inputs](./source.md#2-inputs-data-sources-inputs), routing, filters, and outputs such as Xtream, M3U, STRM and HDHomeRun. | **Data Sources & Targets** |
 | **`api-proxy.yml`** | The Gateway. Defines virtual server endpoints exposed to clients (VLC, TiviMate) and handles **Access Management** (Which user can access which target? Which proxy mode and user priority is used?). | **Network & Auth** |
 | **`mapping.yml`** | The Transformation. Contains a powerful, embedded DSL (Domain Specific Language) to dynamically rename streams, reassign groups, or map IDs (including counters) based on regex filters. | **Data Enrichment** |
 | **`template.yml`** | The DRY Principle (Don't Repeat Yourself). Contains globally reusable Regular Expressions (Regex) and logic macros that can be invoked in `source.yml` and `mapping.yml` via `!MACRO_NAME!`. | **Structuring** |

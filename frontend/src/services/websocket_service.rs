@@ -512,9 +512,6 @@ impl WebSocketService {
             ProtocolMessage::SystemInfoResponse(system_info) => {
                 event_service.broadcast(EventMessage::SystemInfoUpdate(system_info));
             }
-            ProtocolMessage::LibraryScanProgressResponse(progress) => {
-                event_service.broadcast(EventMessage::LibraryScanProgress(progress));
-            }
             ProtocolMessage::UserActionResponse(_success) => {
                 // A successful kick shows up as an ActiveUser disconnect event; nothing to do here.
             }

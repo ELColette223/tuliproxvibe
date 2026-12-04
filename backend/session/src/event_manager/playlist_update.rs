@@ -49,8 +49,6 @@ impl PlaylistUpdates {
                                 };
                                 next.input_telemetry =
                                     next.input_telemetry.or_else(|| previous.input_telemetry.clone());
-                                next.library_scan_result =
-                                    next.library_scan_result.or_else(|| previous.library_scan_result.clone());
                                 *previous = next;
                             }
                         }
@@ -81,7 +79,7 @@ impl PlaylistUpdates {
 mod tests {
     use crate::EventManager;
     use shared::model::{
-        EventMessage, InputRefreshPolicy, LibraryScanResult, PlaylistUpdateDataSource, PlaylistUpdateInputTelemetry,
+        EventMessage, InputRefreshPolicy, PlaylistUpdateDataSource, PlaylistUpdateInputTelemetry,
         PlaylistUpdateProgressEvent, PlaylistUpdateState, PlaylistUpdateSummary,
     };
 
@@ -150,14 +148,6 @@ mod tests {
             refresh_policy: InputRefreshPolicy::REFRESH,
             source: Some(PlaylistUpdateDataSource::Cache),
             clusters: Vec::new(),
-        });
-        own.library_scan_result = Some(LibraryScanResult {
-            files_scanned: 9,
-            groups_scanned: 3,
-            files_added: 1,
-            files_updated: 2,
-            files_removed: 3,
-            errors: 4,
         });
         manager.send_event(EventMessage::PlaylistUpdateProgress(own.clone()));
         let mut reused = progress("r1", 1, 7);

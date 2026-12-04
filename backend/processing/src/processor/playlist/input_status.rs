@@ -1,4 +1,4 @@
-use super::{InputDownloadResult, InputJobResult, MetadataUpdateSink, PlaylistProcessingContext};
+use super::{InputJobResult, MetadataUpdateSink, PlaylistProcessingContext};
 use crate::input_cache::{resolve_input_storage_path, update_input_status};
 use shared::model::{EventSink, PersistedPlaylistUpdateInputResult, PlaylistUpdateState, PluginHost};
 use std::{
@@ -18,29 +18,6 @@ pub(super) async fn persist_input_job_result<E: EventSink + Clone + 'static, M: 
     }
 }
 
-pub(super) async fn complete_staged_input<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost>(
-    ctx: &PlaylistProcessingContext<E, M, P>,
-    input: &tuliprox_core::model::ConfigInput,
-    result: &mut InputDownloadResult,
-) {
-    let state = result.update_state();
-    if result.input_telemetry.is_some() || state == PlaylistUpdateState::Failure {
-        persist_input_completion(ctx, input.id, &input.name, state).await;
-        // Report the staged input's own facts before its parent consumes them.
-        // Successful in-run reuse has no new acquisition and stays silent.
-        super::ingest::report_input_completion(
-            &ctx.events,
-            &ctx.run_id,
-            ctx.execution_order,
-            input.id,
-            &input.name,
-            state,
-            result.input_telemetry.as_ref(),
-            &result.errors,
-        );
-    }
-}
-
 pub(super) async fn persist_input_completion<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost>(
     ctx: &PlaylistProcessingContext<E, M, P>,
     input_id: u16,
@@ -48,7 +25,7 @@ pub(super) async fn persist_input_completion<E: EventSink + Clone + 'static, M: 
     state: PlaylistUpdateState,
 ) {
     // Same per-input lock and canonical writer as acquisition. Called after its
-    // own critical section (the staged caller still owns the parent lock).
+    // own critical section.
     let _input_lock = ctx.get_input_lock(input_name).await;
     let storage_dir = ctx.config.config.load().storage_dir.clone();
     let path = resolve_input_storage_path(&storage_dir, input_name).await;

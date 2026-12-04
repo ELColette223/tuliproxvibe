@@ -3,13 +3,13 @@ mod busy_status;
 mod dialog;
 mod event_message;
 mod explorer_source_type;
+#[cfg(test)]
+mod input_completion_tests;
 mod input_update_capabilities;
 mod input_update_card_model;
 mod pipeline_transparency_model;
 mod playlist_stats_model;
 mod playlist_update_card_status;
-#[cfg(test)]
-mod staged_completion_tests;
 mod web_config;
 
 pub use self::{

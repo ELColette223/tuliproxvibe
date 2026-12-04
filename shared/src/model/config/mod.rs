@@ -53,7 +53,6 @@ mod web_ui;
 
 mod disk_alert;
 mod favourites;
-mod library;
 mod media_server_catalog;
 mod network_access;
 mod proxy_user_status;
@@ -84,7 +83,6 @@ pub use hls_strip_mode::*;
 pub use input::*;
 pub use input_update_quality::*;
 pub use ipcheck::*;
-pub use library::*;
 pub use log::*;
 pub use mcp::*;
 pub use media_server_catalog::*;

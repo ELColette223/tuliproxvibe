@@ -17,7 +17,7 @@ use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
-async fn playlist_update_status_reloads_staged_own_completion_without_default_or_parent_inference() {
+async fn playlist_update_status_reloads_each_inputs_own_completion_without_cross_input_inference() {
     use crate::processing::input_cache::{
         load_input_status, resolve_input_storage_path, save_input_status, ClusterState, ClusterStatus, InputStatus,
     };
@@ -37,22 +37,16 @@ async fn playlist_update_status_reloads_staged_own_completion_without_default_or
         app_config
             .config
             .store(Arc::new(Config { storage_dir: temp.path().to_string_lossy().into_owned(), ..Config::default() }));
-        let mut staged = ConfigInput {
+        let other = ConfigInput {
             id: 8,
-            name: "staged/provider own".intern(),
-            input_type: InputType::Staged,
-            staged_type: shared::model::StagedInputType::Xtream,
+            name: "provider own".intern(),
+            input_type: InputType::Xtream,
             ..ConfigInput::default()
         };
-        staged.staged = Some(tuliprox_core::model::ConfigInputStaged {
-            for_input: Some(parent.name.clone()),
-            clusters: shared::model::ClusterFlags::Live,
-        });
-        staged.resolve_staged_download_type();
         let mut sources = app_config.sources.load().as_ref().clone();
-        sources.inputs.insert(0, Arc::new(staged.clone())); // Deliberately not ID or source order.
+        sources.inputs.insert(0, Arc::new(other.clone())); // Deliberately not ID or source order.
         app_config.sources.store(Arc::new(sources));
-        let path = resolve_input_storage_path(&temp.path().to_string_lossy(), &staged.name).await;
+        let path = resolve_input_storage_path(&temp.path().to_string_lossy(), &other.name).await;
         let snapshot = PersistedPlaylistUpdateClusterSnapshot {
             policy: Some(InputRefreshPolicy::REFRESH),
             source: Some(PlaylistUpdateDataSource::Cache),
@@ -134,22 +128,8 @@ async fn playlist_update_status_exposes_last_input_results_and_legacy_default_wi
             .store(Arc::new(Config { storage_dir: temp.path().to_string_lossy().into_owned(), ..Config::default() }));
         let mut sources = (**app_config.sources.load()).clone();
         sources.inputs.clear();
-        for (index, input_type) in [
-            InputType::Xtream,
-            InputType::XtreamBatch,
-            InputType::Stalker,
-            InputType::StalkerBatch,
-            InputType::M3u,
-            InputType::M3uBatch,
-            InputType::Library,
-            InputType::Plex,
-            InputType::Emby,
-            InputType::Jellyfin,
-            InputType::Silo,
-            InputType::Staged,
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, input_type) in
+            [InputType::Xtream, InputType::XtreamBatch, InputType::Emby, InputType::Jellyfin].into_iter().enumerate()
         {
             let input = Arc::new(ConfigInput {
                 id: u16::try_from(index + 1).unwrap(),
@@ -191,7 +171,7 @@ async fn playlist_update_status_exposes_last_input_results_and_legacy_default_wi
             assert_eq!(status.last_update, Some(123), "Last update retains the cache timestamp contract");
             let expected = if let Some(state) = last_state {
                 Some(PersistedPlaylistUpdateInputResult { state, timestamp: 456 })
-            } else if input.input_type.is_xtream() || input.input_type.is_stalker() {
+            } else if input.input_type.is_xtream() {
                 None // Do not reconstruct an aggregate input result from incomplete legacy clusters.
             } else {
                 Some(PersistedPlaylistUpdateInputResult {

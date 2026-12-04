@@ -668,7 +668,8 @@ fn check_declarations_have_hooks(manifest: &Manifest, errors: &mut Errors) {
             errors.push(format!("{what} is declared but hook {names} is not listed"));
         }
     };
-    // A `type: plugin` input is served by a playlist provider or a media catalog provider.
+    // Legacy source declarations stay parseable for older plugin packages, but
+    // source inputs are neither advertised nor dispatched by this fork.
     let input_hooks = [HookId::InputFetch, HookId::MediaFetch];
     orphan(!manifest.event_names.is_empty(), "`events:`", &[HookId::EventsOnEvent]);
     orphan(!manifest.tasks.is_empty(), "`tasks:`", &[HookId::TasksRun]);

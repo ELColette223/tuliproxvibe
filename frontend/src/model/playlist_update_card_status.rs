@@ -1,9 +1,8 @@
 use crate::{model::InputUpdateCardModel, services::WebSocketConnectionContext};
 use indexmap::{IndexMap, IndexSet};
 use shared::model::{
-    InputRefreshPolicy, LibraryScanResult, PlaylistUpdateInputTelemetry, PlaylistUpdateProgressDetail,
-    PlaylistUpdateProgressEvent, PlaylistUpdateRunId, PlaylistUpdateRunOrder, PlaylistUpdateRunStateEvent,
-    PlaylistUpdateState, SourcesConfigDto,
+    InputRefreshPolicy, PlaylistUpdateInputTelemetry, PlaylistUpdateProgressDetail, PlaylistUpdateProgressEvent,
+    PlaylistUpdateRunId, PlaylistUpdateRunOrder, PlaylistUpdateRunStateEvent, PlaylistUpdateState, SourcesConfigDto,
 };
 use std::{collections::HashSet, rc::Rc};
 use yew::Reducible;
@@ -52,7 +51,6 @@ impl InputUpdateCardStatus {
 /// Request/progress state and details for one stable input ID.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputUpdateCardRuntime {
-    library_scan_result: Option<LibraryScanResult>,
     status: InputUpdateCardStatus,
     action_status: InputUpdateCardStatus,
     details: Vec<String>,
@@ -67,7 +65,6 @@ pub struct InputUpdateCardRuntime {
 impl Default for InputUpdateCardRuntime {
     fn default() -> Self {
         Self {
-            library_scan_result: None,
             status: InputUpdateCardStatus::Ready,
             action_status: InputUpdateCardStatus::Ready,
             details: Vec::new(),
@@ -114,10 +111,6 @@ impl InputUpdateCardRuntime {
     /// Typed input facts emitted by the backend for this effective run.
     #[must_use]
     pub const fn input_telemetry(&self) -> Option<&PlaylistUpdateInputTelemetry> { self.input_telemetry.as_ref() }
-
-    /// Scanner result belonging exclusively to this effective run and input.
-    #[must_use]
-    pub const fn library_scan_result(&self) -> Option<&LibraryScanResult> { self.library_scan_result.as_ref() }
 }
 
 struct EffectiveInputRun<'a> {
@@ -138,7 +131,6 @@ struct InputTerminalState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct InputDetails {
-    library_scan_result: Option<LibraryScanResult>,
     run_id: PlaylistUpdateRunId,
     execution_order: PlaylistUpdateRunOrder,
     lines: Vec<String>,
@@ -254,7 +246,6 @@ impl PlaylistUpdateCardStatuses {
         let details = effective_run
             .and_then(|run| self.details_by_input_id.get(&input_id).filter(|details| details.run_id == *run.run_id));
         InputUpdateCardRuntime {
-            library_scan_result: details.and_then(|details| details.library_scan_result.clone()),
             status,
             action_status,
             details: details.map_or_else(Vec::new, |details| details.lines.clone()),
@@ -412,7 +403,6 @@ impl PlaylistUpdateCardStatuses {
                     localized_lines: Vec::new(),
                     failure_reasons: Vec::new(),
                     input_telemetry: None,
-                    library_scan_result: None,
                 };
                 true
             }
@@ -426,7 +416,6 @@ impl PlaylistUpdateCardStatuses {
                         localized_lines: Vec::new(),
                         failure_reasons: Vec::new(),
                         input_telemetry: None,
-                        library_scan_result: None,
                     },
                 );
                 true
@@ -512,7 +501,6 @@ impl PlaylistUpdateCardStatuses {
             input_id: Some(input_id),
             state,
             input_telemetry,
-            library_scan_result,
             detail,
             failure_reason,
             message,
@@ -562,9 +550,6 @@ impl PlaylistUpdateCardStatuses {
                 }
                 if let Some(input_telemetry) = input_telemetry {
                     details.input_telemetry = Some(input_telemetry);
-                }
-                if let Some(result) = library_scan_result {
-                    details.library_scan_result = Some(result);
                 }
             }
         }
@@ -936,12 +921,12 @@ mod tests {
     fn pipeline_transparency_input_action_waits_for_target_completion_and_keeps_input_success() {
         for terminal in [PlaylistUpdateState::Success, PlaylistUpdateState::Failure, PlaylistUpdateState::Partial] {
             let state = PlaylistUpdateCardStatuses::for_connection(connection(1))
-                .apply(accepted("rescan", &[2]))
-                .apply(progress("rescan", 1, 2, "Rescan started"))
-                .apply(input_completed("rescan", 1, 2, PlaylistUpdateState::Success, "Input acquired"));
+                .apply(accepted("provider-run", &[2]))
+                .apply(progress("provider-run", 1, 2, "Provider update started"))
+                .apply(input_completed("provider-run", 1, 2, PlaylistUpdateState::Success, "Input acquired"));
             assert_eq!(state.for_input(2).status(), InputUpdateCardStatus::Success);
             assert_eq!(state.for_input(2).action_status(), InputUpdateCardStatus::Updating);
-            let state = state.apply(completed("rescan", 1, terminal));
+            let state = state.apply(completed("provider-run", 1, terminal));
             assert_eq!(state.for_input(2).status(), InputUpdateCardStatus::Success);
             assert_eq!(state.for_input(2).action_status(), super::status_from_state(terminal));
             let state = state.apply(accepted("next-run", &[2]));
@@ -978,7 +963,6 @@ mod tests {
                 })
                 .apply(input_completed("r1", 1, 7, PlaylistUpdateState::Success, "r1 input completed"));
             let rebuilding = InputUpdateCardRuntime {
-                library_scan_result: None,
                 status: InputUpdateCardStatus::Success,
                 action_status: InputUpdateCardStatus::Updating,
                 details: vec!["r1 provider acquisition".into(), "r1 input completed".into()],
@@ -1022,7 +1006,6 @@ mod tests {
                 .with_input_telemetry(r2_telemetry.clone()),
             });
             let mut r2_runtime = InputUpdateCardRuntime {
-                library_scan_result: None,
                 status: InputUpdateCardStatus::Updating,
                 action_status: InputUpdateCardStatus::Updating,
                 details: vec!["r2 cache acquisition".into()],
@@ -1058,10 +1041,13 @@ mod tests {
     }
 
     #[test]
-    fn playlist_update_bulk_m3u_only_target_is_executable_without_a_manual_card() {
+    fn playlist_update_bulk_jellyfin_only_target_is_executable_without_a_manual_card() {
         let sources = SourcesConfigDto {
-            inputs: vec![input(50, "m3u", InputType::M3u)],
-            sources: vec![ConfigSourceDto { inputs: vec!["m3u".intern()], targets: vec![target(5, "m3u-target")] }],
+            inputs: vec![input(50, "jellyfin", InputType::Jellyfin)],
+            sources: vec![ConfigSourceDto {
+                inputs: vec!["jellyfin".intern()],
+                targets: vec![target(5, "jellyfin-target")],
+            }],
             ..SourcesConfigDto::default()
         };
 
@@ -1074,9 +1060,9 @@ mod tests {
     #[test]
     fn playlist_update_bulk_queues_only_visible_targeted_cards_and_ignores_card_policy() {
         let sources = SourcesConfigDto {
-            inputs: vec![input(7, "xtream", InputType::Xtream), input(50, "m3u", InputType::M3u)],
+            inputs: vec![input(7, "xtream", InputType::Xtream), input(50, "jellyfin", InputType::Jellyfin)],
             sources: vec![ConfigSourceDto {
-                inputs: vec!["xtream".intern(), "m3u".intern()],
+                inputs: vec!["xtream".intern(), "jellyfin".intern()],
                 targets: vec![target(1, "shared")],
             }],
             ..SourcesConfigDto::default()
@@ -1121,7 +1107,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![
                 ConfigInputDto { enabled: false, ..input(7, "same", InputType::Xtream) },
-                input(50, "same", InputType::M3u),
+                input(50, "same", InputType::Jellyfin),
             ],
             sources: vec![ConfigSourceDto {
                 inputs: vec!["same".intern(), "same".intern()],
@@ -1144,7 +1130,7 @@ mod tests {
 
     #[test]
     fn playlist_update_bulk_includes_enabled_inputs_independently_of_force_capability() {
-        for (input_type, supports_force) in [(InputType::M3u, true), (InputType::Plex, false)] {
+        for (input_type, supports_force) in [(InputType::Xtream, true), (InputType::Emby, false)] {
             let sources = SourcesConfigDto {
                 inputs: vec![input(50, "provider", input_type)],
                 sources: vec![ConfigSourceDto {
@@ -1166,12 +1152,12 @@ mod tests {
     fn playlist_update_bulk_includes_enabled_batch_cards_in_configuration_order() {
         let sources = SourcesConfigDto {
             inputs: vec![
-                input(30, "m3u-batch", InputType::M3uBatch),
+                input(30, "batch-a", InputType::XtreamBatch),
                 input(10, "xtream-batch", InputType::XtreamBatch),
-                input(20, "stalker-batch", InputType::StalkerBatch),
+                input(20, "batch-b", InputType::XtreamBatch),
             ],
             sources: vec![ConfigSourceDto {
-                inputs: vec!["xtream-batch".intern(), "stalker-batch".intern(), "m3u-batch".intern()],
+                inputs: vec!["xtream-batch".intern(), "batch-b".intern(), "batch-a".intern()],
                 targets: vec![target(5, "shared")],
             }],
             ..SourcesConfigDto::default()
@@ -1189,7 +1175,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![
                 input(7, "targetless", InputType::Xtream),
-                input(8, "disabled-target", InputType::M3u),
+                input(8, "disabled-target", InputType::Jellyfin),
                 input(9, "active-target", InputType::XtreamBatch),
             ],
             sources: vec![
@@ -1227,7 +1213,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![
                 ConfigInputDto { enabled: false, ..input(7, "disabled", InputType::Xtream) },
-                input(8, "enabled", InputType::M3uBatch),
+                input(8, "enabled", InputType::XtreamBatch),
             ],
             sources: vec![ConfigSourceDto {
                 inputs: vec!["disabled".intern(), "enabled".intern()],

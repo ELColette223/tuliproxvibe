@@ -102,7 +102,7 @@ async fn setup_fixture() -> Fixture {
         },
         ScheduleConfig {
             schedule: "0 0 6 * * * *".to_string(),
-            task_type: ScheduleTaskType::LibraryScan,
+            task_type: ScheduleTaskType::GeoIpUpdate,
             targets: None,
             plugin: None,
             task: None,
@@ -293,7 +293,7 @@ fn test_schedule_filtering_and_next_run_helper() {
         },
         ScheduleConfig {
             schedule: "0 0 11 * * * *".to_string(),   // next: 11:00
-            task_type: ScheduleTaskType::LibraryScan, // must be ignored
+            task_type: ScheduleTaskType::GeoIpUpdate, // must be ignored
             targets: None,
             plugin: None,
             task: None,
@@ -301,7 +301,7 @@ fn test_schedule_filtering_and_next_run_helper() {
     ];
 
     let runs = parse_playlist_schedule_next_runs(&schedules, &now);
-    assert_eq!(runs.len(), 2, "LibraryScan is omitted from playlist schedule runs");
+    assert_eq!(runs.len(), 2, "GeoIpUpdate is omitted from playlist schedule runs");
 
     // target-alpha matches both schedule 1 (12:00) and schedule 2 (14:00); min is 12:00
     let alpha_next = compute_target_next_scheduled(&runs, "TARGET-ALPHA");

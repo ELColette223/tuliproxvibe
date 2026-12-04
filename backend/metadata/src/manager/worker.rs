@@ -48,7 +48,6 @@ impl MetadataUpdateManager {
         self.tmdb_source_markers.clear();
         self.enqueue_state_loaded_inputs.clear();
         self.enqueue_state_load_retry_at_ts.clear();
-        self.sampling_inputs.clear();
     }
 
     /// Returns true once shutdown has been requested.
@@ -263,17 +262,13 @@ impl InputWorker {
                             if let Some(stripped_task) = Self::strip_tmdb_reasons(&task_for_execution) {
                                 debug!(
                                     "[Task] TMDB/date unchanged for input {}: {}, continuing with non-TMDB reasons (last_modified={:?})",
-                                    input_name,
-                                    task_for_execution,
-                                    tmdb_state.source_last_modified
+                                    input_name, task_for_execution, tmdb_state.source_last_modified
                                 );
                                 task_for_execution = stripped_task;
                             } else {
                                 debug!(
                                     "[Metadata-Task] Skipping task (TMDB/date unresolved and source unchanged) for input {}: {} (last_modified={:?})",
-                                    input_name,
-                                    task_for_execution,
-                                    tmdb_state.source_last_modified
+                                    input_name, task_for_execution, tmdb_state.source_last_modified
                                 );
                                 self.scheduled_requeues.remove(&current_key);
                                 remove_current_task = true;
@@ -483,10 +478,7 @@ impl InputWorker {
                             state_after_success = Some(state_bundle);
                             debug!(
                                 "[Metadata-Task] TMDB resolve produced no match (new retry state), entering cooldown for input {}: {} (cooldown_until={}, cooldown_duration={}s)",
-                                input_name,
-                                task_for_execution,
-                                cooldown_until_ts,
-                                runtime_settings.tmdb_cooldown_secs
+                                input_name, task_for_execution, cooldown_until_ts, runtime_settings.tmdb_cooldown_secs
                             );
                         } else if task_has_tmdb_reason {
                             self.clear_tmdb_source_marker(&current_key);
@@ -553,7 +545,9 @@ impl InputWorker {
                             let resolved_total = processed_vod_count.saturating_add(processed_series_count);
                             let total_resolve = total_vod.saturating_add(total_series);
 
-                            info!("Background metadata update: {resolved_total} / {total_resolve} resolved for input {input_name} (vod: {processed_vod_count}/{total_vod}, series: {processed_series_count}/{total_series})");
+                            info!(
+                                "Background metadata update: {resolved_total} / {total_resolve} resolved for input {input_name} (vod: {processed_vod_count}/{total_vod}, series: {processed_series_count}/{total_series})"
+                            );
                             last_progress_log_at = Instant::now();
                         }
 
@@ -842,7 +836,9 @@ impl InputWorker {
                         ctx.events.emit(EventMessage::InputMetadataUpdatesCompleted(input_name.clone()));
                     }
                 } else {
-                    debug!("All pending metadata resolves completed for input {input_name} (no changes, skipping playlist update trigger)");
+                    debug!(
+                        "All pending metadata resolves completed for input {input_name} (no changes, skipping playlist update trigger)"
+                    );
                 }
                 // Reported alongside the completion rather than instead of it:
                 // a cycle can both produce changes and exhaust tasks, and

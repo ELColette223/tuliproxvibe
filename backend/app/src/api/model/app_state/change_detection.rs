@@ -73,9 +73,6 @@ impl AppState {
         let old_config = self.app_config.config.load();
         let changed_schedules =
             change_detect!(schedules_changed, old_config.schedules.as_ref(), config.schedules.as_ref());
-        let library_enabled = config.library.as_ref().is_some_and(|library| library.enabled);
-        let old_library_enabled = old_config.library.as_ref().is_some_and(|library| library.enabled);
-        let changed_library_enabled = library_enabled != old_library_enabled;
         let changed_hdhomerun =
             change_detect!(hdhomerun_changed, old_config.hdhomerun.as_ref(), config.hdhomerun.as_ref());
         let changed_file_watch =
@@ -100,10 +97,7 @@ impl AppState {
 
         let mut changes = UpdateChanges { flags: UpdateChangesFlagsSet::new(), targets: None };
         changes.set_flag_if(
-            changed_schedules
-                || changed_library_enabled
-                || geoip_enabled != geoip_enabled_old
-                || imdb_enabled != imdb_enabled_old,
+            changed_schedules || geoip_enabled != geoip_enabled_old || imdb_enabled != imdb_enabled_old,
             UpdateChangesFlags::Scheduler,
         );
         changes.set_flag_if(changed_hdhomerun, UpdateChangesFlags::Hdhomerun);

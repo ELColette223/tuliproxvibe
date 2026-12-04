@@ -1,21 +1,16 @@
 use crate::model::{InputUpdateCardModel, InputUpdateCardStatus, PlaylistUpdateCardStatuses};
 use shared::model::{
-    ConfigInputDto, ConfigTargetDto, InputRefreshPolicy, InputType, LibraryScanResult, LibraryStatus,
-    PersistedPlaylistUpdateClusterSnapshot, PersistedPlaylistUpdateClusterState,
-    PersistedPlaylistUpdateClusterStatusDto, PersistedPlaylistUpdateQualityDecision,
-    PersistedPlaylistUpdateTechnicalState, PlaylistUpdateClusterDecision, PlaylistUpdateDataSource,
-    PlaylistUpdateInputTelemetry, PlaylistUpdateProgressDetail, PlaylistUpdateRunId, PlaylistUpdateRunOrder,
-    PlaylistUpdateStatusDto, ProcessingOrder, SourcesConfigDto, XtreamCluster,
+    ConfigInputDto, ConfigTargetDto, InputRefreshPolicy, InputType, PersistedPlaylistUpdateClusterSnapshot,
+    PersistedPlaylistUpdateClusterState, PersistedPlaylistUpdateClusterStatusDto,
+    PersistedPlaylistUpdateQualityDecision, PersistedPlaylistUpdateTechnicalState, PlaylistUpdateClusterDecision,
+    PlaylistUpdateDataSource, PlaylistUpdateInputTelemetry, PlaylistUpdateProgressDetail, PlaylistUpdateRunId,
+    PlaylistUpdateRunOrder, PlaylistUpdateStatusDto, ProcessingOrder, SourcesConfigDto, XtreamCluster,
 };
 use std::{collections::HashMap, sync::Arc};
 
 /// Frontend read model assembled from the existing configuration and update-run lifecycle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputUpdateRunView {
-    /// Current canonical catalog, independent of the correlated run's scan metrics.
-    pub library_catalog: Option<LibraryStatus>,
-    /// Real result for this effective run/input only; never reconstructed after reload.
-    pub library_scan_result: Option<LibraryScanResult>,
     pub input_id: u16,
     pub input_name: Arc<str>,
     pub run_id: Option<PlaylistUpdateRunId>,
@@ -50,24 +45,6 @@ impl InputUpdateRunView {
             }
             (_, input_state) => input_state,
         }
-    }
-
-    /// Content proven by the canonical catalog, not a fabricated per-cluster run outcome.
-    #[must_use]
-    pub fn catalog_content_clusters(&self) -> Vec<XtreamCluster> {
-        self.library_catalog.as_ref().map_or_else(Vec::new, |catalog| {
-            [(XtreamCluster::Series, catalog.series), (XtreamCluster::Video, catalog.movies)]
-                .into_iter()
-                .filter_map(|(cluster, count)| (count > 0).then_some(cluster))
-                .collect()
-        })
-    }
-    /// Attaches the existing Library status read without changing run correlation.
-    #[must_use]
-    pub fn with_library_catalog(mut self, catalog: Option<&LibraryStatus>) -> Self {
-        self.library_catalog =
-            catalog.filter(|catalog| self.source_type == InputType::Library && catalog.enabled).cloned();
-        self
     }
 }
 
@@ -185,10 +162,6 @@ pub fn build_input_update_run_views(
             });
 
             InputUpdateRunView {
-                library_catalog: None,
-                library_scan_result: (card.input_type == InputType::Library)
-                    .then(|| runtime.library_scan_result().cloned())
-                    .flatten(),
                 input_id: card.input_id,
                 input_name: Arc::clone(&card.input_name),
                 run_id: runtime.run_id().cloned(),
@@ -229,8 +202,7 @@ fn cluster_views(
     input_telemetry: Option<&PlaylistUpdateInputTelemetry>,
     persisted_statuses: &[PersistedPlaylistUpdateClusterStatusDto],
 ) -> Vec<InputClusterRunView> {
-    let observed_clusters_only = input_type.is_m3u() || input_type == InputType::Staged;
-    if !(input_type.is_xtream() || input_type.is_stalker() || observed_clusters_only) {
+    if !input_type.is_xtream() {
         return Vec::new();
     }
 
@@ -254,12 +226,6 @@ fn cluster_views(
     ];
     configured
         .into_iter()
-        .filter(|(cluster, _, _)| {
-            !observed_clusters_only
-                || input_telemetry
-                    .is_some_and(|telemetry| telemetry.clusters.iter().any(|fact| fact.cluster == *cluster))
-                || persisted_statuses.iter().any(|fact| fact.cluster == *cluster)
-        })
         .map(|(cluster, enabled_by_configuration, threshold)| {
             let runtime = input_telemetry.and_then(|telemetry| {
                 telemetry.clusters.iter().find(|runtime_cluster| runtime_cluster.cluster == cluster)
@@ -434,8 +400,8 @@ mod tests {
     }
 
     #[test]
-    fn update_overview_badges_m3u_reload_uses_typed_quality_and_live_run_wins() {
-        let input = input(27, "m3u", InputType::M3u);
+    fn update_overview_badges_xtream_reload_uses_typed_quality_and_live_run_wins() {
+        let input = input(27, "xtream", InputType::Xtream);
         let cards = vec![card(&input, &[], Some(123))];
         let sources = SourcesConfigDto { inputs: vec![input], ..SourcesConfigDto::default() };
         let mut persisted =
@@ -458,8 +424,9 @@ mod tests {
             build_input_update_run_views(&sources, &cards, state, &persisted).remove(0)
         };
         let reload = project(&PlaylistUpdateCardStatuses::default());
-        assert_eq!(reload.cluster_results.len(), 1, "Do not invent other content from the input type");
-        let series = reload.cluster_results[0];
+        assert_eq!(reload.cluster_results.len(), 3);
+        assert!(reload.cluster_results[..2].iter().all(|cluster| cluster.outcome.is_none()));
+        let series = reload.cluster_results[2];
         assert_eq!(series.outcome, Some(InputClusterOutcomeView::Rejected));
         assert_eq!((series.threshold, series.quality, series.active_count), (Some(90), Some(0), Some(10)));
         assert_eq!(series.technical_state, Some(PersistedPlaylistUpdateTechnicalState::Succeeded));
@@ -467,39 +434,51 @@ mod tests {
         let queued = Rc::new(PlaylistUpdateCardStatuses::for_connection(connection)).reduce(
             PlaylistUpdateCardStatusAction::Accepted(PlaylistUpdateAcceptedScope {
                 connection_context: connection,
-                run_id: "new-m3u".into(),
+                run_id: "new-xtream".into(),
                 input_ids: vec![27],
                 refresh_policy: InputRefreshPolicy::NORMAL,
             }),
         );
         assert_eq!(project(&queued).overall_state, InputUpdateCardStatus::Queued);
-        assert!(project(&queued).cluster_results.is_empty(), "A queued run inherits no prior cluster outcome");
+        assert!(
+            project(&queued)
+                .cluster_results
+                .iter()
+                .all(|cluster| cluster.outcome.is_none() && cluster.persisted_status.is_none()),
+            "A queued run inherits no prior cluster outcome"
+        );
         let active = queued.reduce(PlaylistUpdateCardStatusAction::Progress {
             connection_context: connection,
-            progress: PlaylistUpdateProgressEvent::for_run_input("new-m3u".into(), 2.into(), 27, "m3u", "current")
-                .with_input_telemetry(PlaylistUpdateInputTelemetry {
-                    refresh_policy: InputRefreshPolicy::NORMAL,
-                    source: None,
-                    clusters: vec![PlaylistUpdateClusterTelemetry {
-                        cluster: XtreamCluster::Series,
-                        requested: true,
-                        source: Some(InputDataSourceView::Cache),
-                        baseline_count: None,
-                        candidate_count: None,
-                        active_count: None,
-                        threshold: None,
-                        quality: None,
-                        decision: None,
-                        technical_state: None,
-                    }],
-                }),
+            progress: PlaylistUpdateProgressEvent::for_run_input(
+                "new-xtream".into(),
+                2.into(),
+                27,
+                "xtream",
+                "current",
+            )
+            .with_input_telemetry(PlaylistUpdateInputTelemetry {
+                refresh_policy: InputRefreshPolicy::NORMAL,
+                source: None,
+                clusters: vec![PlaylistUpdateClusterTelemetry {
+                    cluster: XtreamCluster::Series,
+                    requested: true,
+                    source: Some(InputDataSourceView::Cache),
+                    baseline_count: None,
+                    candidate_count: None,
+                    active_count: None,
+                    threshold: None,
+                    quality: None,
+                    decision: None,
+                    technical_state: None,
+                }],
+            }),
         });
         let current = project(&active);
-        assert_eq!(current.run_id.as_ref().map(AsRef::as_ref), Some("new-m3u"));
+        assert_eq!(current.run_id.as_ref().map(AsRef::as_ref), Some("new-xtream"));
         assert_eq!(current.overall_state, InputUpdateCardStatus::Updating);
-        assert_eq!(current.cluster_results[0].source, Some(InputDataSourceView::Cache));
-        assert_eq!(current.cluster_results[0].persisted_status, None);
-        assert_eq!(current.cluster_results[0].outcome, None);
+        assert_eq!(current.cluster_results[2].source, Some(InputDataSourceView::Cache));
+        assert_eq!(current.cluster_results[2].persisted_status, None);
+        assert_eq!(current.cluster_results[2].outcome, None);
     }
 
     #[test]
@@ -507,7 +486,7 @@ mod tests {
         use shared::model::PersistedPlaylistUpdateInputResult;
         for weaker in [PlaylistUpdateState::Success, PlaylistUpdateState::Partial] {
             for failure_first in [false, true] {
-                let input = input(7, "renamed-shared-input", InputType::M3u);
+                let input = input(7, "renamed-shared-input", InputType::Jellyfin);
                 let cards = vec![card(&input, &[], Some(123))];
                 let sources = SourcesConfigDto { inputs: vec![input], ..SourcesConfigDto::default() };
                 let connection = WebSocketConnectionContext::new(1, true);
@@ -566,13 +545,13 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_transparency_playlist_update_status_staged_reload_uses_own_id_not_parent_result() {
+    fn pipeline_transparency_playlist_update_status_reload_uses_stable_input_id_not_companion_result() {
         use shared::model::PersistedPlaylistUpdateInputResult;
-        let parent = input(7, "parent", InputType::Xtream);
-        let staged = input(8, "renamed-staged", InputType::Staged);
-        let cards = vec![card(&staged, &[], Some(123)), card(&parent, &[], Some(123))];
-        let sources = SourcesConfigDto { inputs: vec![parent, staged], ..SourcesConfigDto::default() };
-        for (own, parent_state, expected) in [
+        let companion = input(7, "companion", InputType::Xtream);
+        let batch = input(8, "renamed-batch", InputType::XtreamBatch);
+        let cards = vec![card(&batch, &[], Some(123)), card(&companion, &[], Some(123))];
+        let sources = SourcesConfigDto { inputs: vec![companion, batch], ..SourcesConfigDto::default() };
+        for (own, companion_state, expected) in [
             (Some(PlaylistUpdateState::Success), PlaylistUpdateState::Failure, InputUpdateCardStatus::Success),
             (Some(PlaylistUpdateState::Failure), PlaylistUpdateState::Success, InputUpdateCardStatus::Failed),
             (None, PlaylistUpdateState::Success, InputUpdateCardStatus::Ready),
@@ -584,7 +563,7 @@ mod tests {
                         last_update: Some(123),
                         clusters: Vec::new(),
                         last_input_update: Some(PersistedPlaylistUpdateInputResult {
-                            state: parent_state,
+                            state: companion_state,
                             timestamp: 456,
                         }),
                     },
@@ -613,7 +592,8 @@ mod tests {
                     .remove(0);
             assert_eq!(view.input_id, 8);
             assert_eq!(view.input_state, expected);
-            assert_eq!(view.cluster_results.len(), 1);
+            assert_eq!(view.cluster_results.len(), 3);
+            assert!(view.cluster_results[1..].iter().all(|cluster| cluster.persisted_status.is_none()));
             assert_eq!(view.cluster_results[0].cluster, XtreamCluster::Live);
             assert_eq!(view.cluster_results[0].source, Some(PlaylistUpdateDataSource::Cache));
             assert_eq!(view.cache_source, None);
@@ -625,20 +605,7 @@ mod tests {
     #[test]
     fn pipeline_transparency_persisted_input_status_restores_all_types_without_runtime_or_target_inference() {
         use shared::model::PersistedPlaylistUpdateInputResult;
-        for input_type in [
-            InputType::Xtream,
-            InputType::XtreamBatch,
-            InputType::Stalker,
-            InputType::StalkerBatch,
-            InputType::M3u,
-            InputType::M3uBatch,
-            InputType::Library,
-            InputType::Plex,
-            InputType::Emby,
-            InputType::Jellyfin,
-            InputType::Silo,
-            InputType::Staged,
-        ] {
+        for input_type in [InputType::Xtream, InputType::XtreamBatch, InputType::Emby, InputType::Jellyfin] {
             for enabled in [false, true] {
                 let mut input = input(7, "renamed-display-name", input_type);
                 input.enabled = enabled;
@@ -675,9 +642,8 @@ mod tests {
                     assert_eq!(view.run_id, None);
                     assert_eq!(view.cache_source, None);
                     assert_eq!(view.refresh_policy, None);
-                    assert_eq!(view.library_scan_result, None);
                     assert_eq!(view.progress_details.len(), 0);
-                    assert_eq!(view.cluster_results.is_empty(), !(input_type.is_xtream() || input_type.is_stalker()));
+                    assert_eq!(view.cluster_results.is_empty(), !(input_type.is_xtream()));
                     assert!(view.cluster_results.iter().all(|cluster| cluster.outcome.is_none()
                         && cluster.quality.is_none()
                         && cluster.source.is_none()));
@@ -713,7 +679,7 @@ mod tests {
     #[test]
     fn pipeline_transparency_persisted_input_status_never_supplements_current_run_and_reloads_after_reset() {
         use shared::model::PersistedPlaylistUpdateInputResult;
-        for input_type in [InputType::M3u, InputType::Library, InputType::Plex, InputType::Xtream, InputType::Stalker] {
+        for input_type in [InputType::Jellyfin, InputType::Emby, InputType::Xtream, InputType::XtreamBatch] {
             let input = input(7, "input", input_type);
             let cards = vec![card(&input, &[], Some(123))];
             let sources = SourcesConfigDto { inputs: vec![input], ..SourcesConfigDto::default() };
@@ -805,149 +771,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pipeline_transparency_playlist_update_status_library_scan_stays_with_rebuilding_run_and_reload_is_unknown() {
-        let input = input(17, "library", InputType::Library);
-        let cards = vec![card(&input, &[], Some(1234))];
-        let sources = SourcesConfigDto { inputs: vec![input], ..SourcesConfigDto::default() };
-        let connection = WebSocketConnectionContext::new(1, true);
-        let catalog = LibraryStatus { enabled: true, movies: 2, series: 3, episodes: 19, total_items: 5, path: None };
-        let scan = LibraryScanResult {
-            files_scanned: 12,
-            groups_scanned: 7,
-            files_added: 3,
-            files_updated: 2,
-            files_removed: 1,
-            errors: 0,
-        };
-        let project = |state: &PlaylistUpdateCardStatuses| {
-            build_input_update_run_views(&sources, &cards, state, &PlaylistUpdateStatusDto::default())
-                .remove(0)
-                .with_library_catalog(Some(&catalog))
-        };
-        let accepted = |run: &str| {
-            PlaylistUpdateCardStatusAction::Accepted(PlaylistUpdateAcceptedScope {
-                connection_context: connection,
-                run_id: run.into(),
-                input_ids: vec![17],
-                refresh_policy: InputRefreshPolicy::NORMAL,
-            })
-        };
-        let progress =
-            |event| PlaylistUpdateCardStatusAction::Progress { connection_context: connection, progress: event };
-        let completed = |run: &str, order: u64, state| PlaylistUpdateCardStatusAction::Completed {
-            connection_context: connection,
-            completed: PlaylistUpdateRunStateEvent {
-                run_id: Some(run.into()),
-                execution_order: Some(order.into()),
-                scope_revision: None,
-                state,
-                targets: Vec::new(),
-            },
-        };
-        for terminal in [PlaylistUpdateState::Success, PlaylistUpdateState::Partial, PlaylistUpdateState::Failure] {
-            let fresh = Rc::new(PlaylistUpdateCardStatuses::for_connection(connection));
-            let reload = project(&fresh);
-            assert_eq!(reload.library_catalog, Some(catalog.clone()));
-            assert_eq!(reload.library_scan_result, None);
-            assert_eq!(reload.cluster_results.len(), 0);
-            assert_eq!(reload.last_update_at, Some(1234));
-            let state = fresh
-                .reduce(accepted("r1"))
-                .reduce(progress(
-                    PlaylistUpdateProgressEvent::for_run_input("r1".into(), 1.into(), 17, "library", "scan finished")
-                        .with_library_scan_result(scan.clone()),
-                ))
-                .reduce(progress(PlaylistUpdateProgressEvent::input_completed(
-                    "r1".into(),
-                    1.into(),
-                    17,
-                    PlaylistUpdateState::Success,
-                    "library",
-                    "input finished",
-                )));
-            let state = state.reduce(accepted("r2"));
-            let rebuilding = project(&state);
-            assert_eq!(rebuilding.run_id, Some("r1".into()));
-            assert_eq!(rebuilding.input_state, InputUpdateCardStatus::Success);
-            assert_eq!(rebuilding.overall_state, InputUpdateCardStatus::Updating);
-            assert_eq!(rebuilding.library_scan_result, Some(scan.clone()));
-            let state = state.reduce(completed("r1", 1_u64, terminal));
-            let queued = project(&state);
-            assert_eq!(queued.run_id, Some("r2".into()));
-            assert_eq!(queued.overall_state, InputUpdateCardStatus::Queued);
-            assert_eq!(queued.library_scan_result, None);
-            assert_eq!(queued.progress_details.len(), 0);
-            assert_eq!(project(&state.clone().reduce(accepted("r1"))), queued);
-            let state = state.reduce(progress(PlaylistUpdateProgressEvent::for_run_input(
-                "r2".into(),
-                2.into(),
-                17,
-                "library",
-                "scan started",
-            )));
-            assert_eq!(project(&state).library_scan_result, None);
-            let failed_scan = LibraryScanResult { errors: 4, ..scan.clone() };
-            let state = state
-                .reduce(progress(
-                    PlaylistUpdateProgressEvent::for_run_input("r2".into(), 2.into(), 17, "library", "scan result")
-                        .with_library_scan_result(failed_scan.clone()),
-                ))
-                .reduce(progress(PlaylistUpdateProgressEvent::input_completed(
-                    "r2".into(),
-                    2.into(),
-                    17,
-                    PlaylistUpdateState::Failure,
-                    "library",
-                    "failed",
-                )))
-                .reduce(completed("r2", 2, PlaylistUpdateState::Failure));
-            let failed = project(&state);
-            assert_eq!(failed.library_scan_result, Some(failed_scan));
-            assert_eq!(failed.overall_state, InputUpdateCardStatus::Failed);
-            assert_eq!(failed.refresh_policy, Some(InputRefreshPolicy::NORMAL));
-            assert_eq!(failed.library_catalog, Some(catalog.clone()));
-            let reset = state
-                .reduce(PlaylistUpdateCardStatusAction::ConnectionChanged(WebSocketConnectionContext::new(2, true)));
-            assert_eq!(project(&reset).library_scan_result, None);
-        }
-    }
-
-    #[test]
-    fn pipeline_transparency_library_projection_does_not_replace_other_provider_facts() {
-        for input_type in [InputType::Xtream, InputType::Stalker, InputType::M3u, InputType::Plex] {
-            let input = input(7, "provider", input_type);
-            let cards = vec![card(&input, &[], None)];
-            let sources = SourcesConfigDto { inputs: vec![input], ..SourcesConfigDto::default() };
-            let connection = WebSocketConnectionContext::new(1, true);
-            let telemetry = PlaylistUpdateInputTelemetry {
-                refresh_policy: InputRefreshPolicy::REFRESH,
-                source: Some(PlaylistUpdateDataSource::Provider),
-                clusters: vec![],
-            };
-            let state = Rc::new(PlaylistUpdateCardStatuses::for_connection(connection)).reduce(
-                PlaylistUpdateCardStatusAction::Progress {
-                    connection_context: connection,
-                    progress: PlaylistUpdateProgressEvent::for_run_input(
-                        "provider".into(),
-                        1.into(),
-                        7,
-                        "provider",
-                        "loaded",
-                    )
-                    .with_input_telemetry(telemetry),
-                },
-            );
-            let view = build_input_update_run_views(&sources, &cards, &state, &PlaylistUpdateStatusDto::default())
-                .remove(0)
-                .with_library_catalog(Some(&LibraryStatus { enabled: true, ..LibraryStatus::default() }));
-            assert_eq!(view.cache_source, Some(PlaylistUpdateDataSource::Provider));
-            assert_eq!(view.refresh_policy, Some(InputRefreshPolicy::REFRESH));
-            assert_eq!(view.library_catalog, None);
-            assert_eq!(view.library_scan_result, None);
-        }
-    }
-
     fn card(input: &ConfigInputDto, targets: &[(u16, &str)], last_update_at: Option<u64>) -> InputUpdateCardModel {
         InputUpdateCardModel {
             input_id: input.id,
@@ -1036,13 +859,13 @@ mod tests {
             update_quality: ConfigInputUpdateQualityDto { live: 90, vod: 80, series: 100 },
             ..ConfigInputOptionsDto::default()
         });
-        let m3u = input(8, "m3u", InputType::M3u);
+        let jellyfin = input(8, "jellyfin", InputType::Jellyfin);
         let sources = SourcesConfigDto {
-            inputs: vec![xtream.clone(), m3u.clone()],
+            inputs: vec![xtream.clone(), jellyfin.clone()],
             sources: Vec::new(),
             ..SourcesConfigDto::default()
         };
-        let cards = vec![card(&xtream, &[], Some(303)), card(&m3u, &[], Some(404))];
+        let cards = vec![card(&xtream, &[], Some(303)), card(&jellyfin, &[], Some(404))];
         let persisted = persisted_status(
             7,
             &[
@@ -1088,7 +911,7 @@ mod tests {
                 && cluster.source.is_none()
                 && cluster.outcome.is_none()
         }));
-        assert!(views[1].cluster_results.is_empty(), "M3U must not receive persisted synthetic clusters");
+        assert!(views[1].cluster_results.is_empty(), "Jellyfin must not receive persisted synthetic clusters");
     }
 
     #[test]
@@ -1467,7 +1290,7 @@ mod tests {
     #[test]
     fn pipeline_transparency_model_aggregates_stable_ids_and_preserves_typed_refresh_policy() {
         let input_a = input(7, "same-name", InputType::Xtream);
-        let input_b = input(9, "same-name", InputType::M3u);
+        let input_b = input(9, "same-name", InputType::Jellyfin);
         let target_a = target(41, "same-target-name", ProcessingOrder::Rmf);
         let target_b = target(42, "same-target-name", ProcessingOrder::Frm);
         let sources = SourcesConfigDto {
@@ -1515,14 +1338,14 @@ mod tests {
             update_quality: ConfigInputUpdateQualityDto { live: 90, vod: 95, series: 100 },
             ..ConfigInputOptionsDto::default()
         });
-        let stalker = input(9, "stalker", InputType::Stalker);
-        let m3u = input(8, "m3u", InputType::M3u);
+        let batch = input(9, "batch", InputType::XtreamBatch);
+        let jellyfin = input(8, "jellyfin", InputType::Jellyfin);
         let sources = SourcesConfigDto {
-            inputs: vec![xtream.clone(), stalker.clone(), m3u.clone()],
+            inputs: vec![xtream.clone(), batch.clone(), jellyfin.clone()],
             sources: Vec::new(),
             ..SourcesConfigDto::default()
         };
-        let cards = vec![card(&xtream, &[], None), card(&stalker, &[], None), card(&m3u, &[], None)];
+        let cards = vec![card(&xtream, &[], None), card(&batch, &[], None), card(&jellyfin, &[], None)];
 
         let views = build_input_update_run_views(
             &sources,
@@ -1555,12 +1378,12 @@ mod tests {
             views[1].cluster_results.iter().map(|view| view.cluster).collect::<Vec<_>>(),
             [XtreamCluster::Live, XtreamCluster::Video, XtreamCluster::Series]
         );
-        assert!(views[2].cluster_results.is_empty(), "M3U must not receive synthetic clusters");
+        assert!(views[2].cluster_results.is_empty(), "Jellyfin must not receive synthetic clusters");
     }
 
     #[test]
     fn pipeline_transparency_target_uses_real_orders_and_only_configured_rule_counts() {
-        let input = input(7, "provider", InputType::Stalker);
+        let input = input(7, "provider", InputType::XtreamBatch);
         let mut configured_target = target(41, "target", ProcessingOrder::Mrf);
         configured_target.filter = ConfigTargetFilterDto {
             processing: Some("Group ~ .*".to_string()),
@@ -1630,13 +1453,13 @@ mod tests {
     #[test]
     fn pipeline_transparency_input_keeps_typed_source_and_outcome_without_redeciding() {
         let xtream = input(7, "xtream", InputType::Xtream);
-        let m3u = input(8, "m3u", InputType::M3u);
+        let jellyfin = input(8, "jellyfin", InputType::Jellyfin);
         let sources = SourcesConfigDto {
-            inputs: vec![xtream.clone(), m3u.clone()],
+            inputs: vec![xtream.clone(), jellyfin.clone()],
             sources: Vec::new(),
             ..SourcesConfigDto::default()
         };
-        let cards = vec![card(&xtream, &[], None), card(&m3u, &[], None)];
+        let cards = vec![card(&xtream, &[], None), card(&jellyfin, &[], None)];
         let connection = WebSocketConnectionContext::new(8, true);
         let statuses = Rc::new(PlaylistUpdateCardStatuses::for_connection(connection))
             .reduce(PlaylistUpdateCardStatusAction::Progress {
@@ -1671,7 +1494,7 @@ mod tests {
                     "runtime-telemetry".into(),
                     PlaylistUpdateRunOrder::from(23),
                     8,
-                    "m3u",
+                    "jellyfin",
                     "typed cache source",
                 )
                 .with_input_telemetry(PlaylistUpdateInputTelemetry {

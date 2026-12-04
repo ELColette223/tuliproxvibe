@@ -78,7 +78,6 @@ pub(in crate::active_provider_manager::tests) fn create_test_app_config_with_dua
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         1,
     )
@@ -109,7 +108,6 @@ pub(in crate::active_provider_manager::tests) fn create_test_app_config_with_poo
             max_connections: alias_max,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         primary_max,
     )

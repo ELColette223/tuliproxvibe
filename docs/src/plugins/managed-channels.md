@@ -1,7 +1,7 @@
 # Managed channels
 
 `ManagedChannelHooks` supplies plugin-owned live channels to an existing input or a selected
-target. There is one hook, one SDK API and no separate input provider or insertion package.
+target. It extends the existing catalog; it does not add a source input type.
 The hook is unreleased: its original input-name-only signature was updated before release.
 Rebuild local managed-channel plugins against this contract.
 
@@ -16,8 +16,10 @@ destination are rejected, including attempts to bind one plugin before and after
 ```yaml
 inputs:
   - name: provider
-    type: m3u
-    url: https://provider.example/playlist.m3u
+    type: xtream
+    url: https://provider.example.invalid:8443
+    username: "${env:PROVIDER_USER}"
+    password: "${env:PROVIDER_PASS}"
     managed_channels:
       - "plugin:sports-bridge"
 
@@ -48,8 +50,7 @@ The target point follows the Filter stage in its configured `processing_order`. 
 remaining rename/map stages run on newly inserted channels; use the default filter-first
 order when those stages should process them. Sorting, numbering, EPG and output processing
 still run. Persist/output filters and bouquet restrictions still apply. Input cluster
-exclusions cannot be bypassed. Staged overlays cannot have independent input bindings;
-attach a binding to the provider parent or target instead.
+exclusions cannot be bypassed.
 
 Bindings are reconciled once per destination before its processing, with insertion delayed
 to the configured point. A target binding is not called once per source input. The existing

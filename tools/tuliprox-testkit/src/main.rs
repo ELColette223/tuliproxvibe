@@ -29,7 +29,7 @@ use tokio::{
     sync::{oneshot, watch, Mutex},
 };
 use tuliprox_testkit::{
-    bootstrap::{fixture_password, IsolatedFixture},
+    bootstrap::{fixture_password, IsolatedFixture, ORIGIN_PASSWORD, ORIGIN_USERNAME},
     config::{ExpectedPlayback, OriginFaultSpec, PostReadAction, RuntimeAssertions, Scenario},
     control::{PlaybackRegistry, StartDisposition},
     custom_video::WireMarkerScanner,
@@ -39,7 +39,7 @@ use tuliprox_testkit::{
     hls::{parse_manifest_url, read_playlist, read_segments},
     observation::TuliproxObserver,
     oracle::{AdmissionOracle, Decision as AdmissionDecision, Request as AdmissionRequest},
-    origin_events::{BodyCloseReason, OriginEvent, OriginEventKind, OriginStats, StalkerPortalStats},
+    origin_events::{BodyCloseReason, OriginEvent, OriginEventKind, OriginStats},
     origin_transport::{
         serve_tracked_media_listener, OriginConnectionMeta, OriginLimitMode, OriginPolicy, OriginTracker,
     },
@@ -50,6 +50,7 @@ use tuliprox_testkit::{
     report::{ReportEvent, RunReport},
     secret::environment,
     transport::{controller_websocket, AgentControlConnection, ControllerState, SharedControllerState},
+    xtream_origin::{self, CatalogQuery, EPISODE_ID, MOVIE_ID},
     RunExit, TestkitError,
 };
 
@@ -119,6 +120,9 @@ enum Command {
         /// Publish these catalog markers as HLS instead of MPEG-TS.
         #[arg(long, value_delimiter = ',')]
         hls_markers: Vec<u32>,
+        /// First member account of a live-only failover-group fixture.
+        #[arg(long)]
+        primary_member: Option<String>,
         /// JSON HLS fault/timing profile; omitted preserves the legacy origin.
         #[arg(long)]
         hls_profile: Option<String>,
@@ -129,14 +133,6 @@ enum Command {
         /// Delay before an accepted media connection is counted and served.
         #[arg(long, default_value_t = 0)]
         connect_latency_ms: u64,
-        /// Refuse the first `create_link` the emulated Stalker portal receives.
-        #[arg(long)]
-        stalker_refuse_create_link_once: bool,
-        /// Markers whose `create_link` the emulated Stalker portal always refuses.
-        #[arg(long, value_delimiter = ',')]
-        stalker_refuse_create_link_markers: Vec<u32>,
-        #[arg(long)]
-        stalker_separate_descriptor_command: bool,
     },
     /// Execute a local, sequential scenario against Tuliprox URLs.
     Controller {
@@ -191,6 +187,7 @@ struct OriginState {
     bitrate: u32,
     markers: Arc<Vec<u32>>,
     hls_markers: Arc<HashSet<u32>>,
+    primary_member: Option<Arc<str>>,
     hls_profile: Option<Arc<tuliprox_testkit::hls_probe::HlsOriginProfile>>,
     stream_counter: Arc<Mutex<u64>>,
     observations: Arc<Mutex<Vec<OriginObservation>>>,
@@ -199,101 +196,7 @@ struct OriginState {
     hls_frozen_sequences: Arc<Mutex<HashMap<(String, u32), u64>>>,
     /// Wall-clock reference for a realtime HLS window; shared by every clone of the state.
     origin_started: Instant,
-    stalker: Arc<Mutex<StalkerPortal>>,
     tracker: OriginTracker,
-}
-
-/// The emulated Ministra portal: its identity-independent script plus what it was asked for.
-///
-/// The fixture portal accepts any MAC (the input's device identity is not validated), offers
-/// every marker of the run as a live channel, and answers `create_link` with the fixture's own
-/// stream URL — a loopback destination, which the SUT's Stalker destination guard then refuses.
-/// That refusal is part of the contract under test, not an accident: a portal-supplied URL must
-/// never make the proxy talk to a private destination.
-struct StalkerPortal {
-    stats: StalkerPortalStats,
-    refuse_once: bool,
-    refuse_once_armed: bool,
-    /// Set when a configured refusal makes the portal treat the SUT's current session as
-    /// stale: every `create_link` is refused until a new handshake arrives, which is how a
-    /// portal that invalidated the session out of band behaves. A refusal that only hit one
-    /// endpoint candidate would be recovered by the endpoint fallback instead of exercising
-    /// the session recovery this fixture exists for.
-    stale_session: bool,
-    refuse_markers: Vec<u32>,
-    command_layout: StalkerCommandLayout,
-}
-
-#[derive(Clone, Copy)]
-enum StalkerCommandLayout {
-    Shared,
-    Separate,
-}
-
-impl StalkerPortal {
-    fn new(refuse_once: bool, refuse_markers: Vec<u32>, separate_descriptor_command: bool) -> Self {
-        Self {
-            stats: StalkerPortalStats::default(),
-            refuse_once,
-            refuse_once_armed: refuse_once,
-            stale_session: false,
-            refuse_markers,
-            command_layout: if separate_descriptor_command {
-                StalkerCommandLayout::Separate
-            } else {
-                StalkerCommandLayout::Shared
-            },
-        }
-    }
-
-    fn reset(&mut self) {
-        self.stats = StalkerPortalStats::default();
-        self.refuse_once_armed = self.refuse_once;
-        self.stale_session = false;
-    }
-
-    /// A handshake replaces the session, so a stale one becomes usable again.
-    fn note_handshake(&mut self) {
-        self.stats.handshakes += 1;
-        self.stale_session = false;
-    }
-
-    /// Whether this `create_link` is answered with a stale-session body instead of a URL.
-    ///
-    /// A marker listed in `refuse_create_link_markers` is refused every time; the
-    /// `refuse_create_link_once` switch makes the session stale for the first resolution that
-    /// would otherwise succeed, so a scenario can let one channel fail for good and still test
-    /// the session recovery.
-    fn refuses(&mut self, marker: u32) -> bool {
-        let always = self.refuse_markers.contains(&marker);
-        if !always && self.refuse_once_armed {
-            self.refuse_once_armed = false;
-            self.stale_session = true;
-        }
-        if !always && !self.stale_session {
-            return false;
-        }
-        self.stats.token_refusals += 1;
-        true
-    }
-
-    fn record_resolution(&mut self, marker: u32, command_source: Option<&str>) {
-        if !self.stats.resolved_markers.contains(&marker) {
-            self.stats.resolved_markers.push(marker);
-            self.stats.resolved_markers.sort_unstable();
-        }
-        let markers = match command_source {
-            Some("descriptor") => Some(&mut self.stats.resolved_descriptor_markers),
-            Some("raw") => Some(&mut self.stats.resolved_raw_command_markers),
-            _ => None,
-        };
-        if let Some(markers) = markers {
-            if !markers.contains(&marker) {
-                markers.push(marker);
-                markers.sort_unstable();
-            }
-        }
-    }
 }
 
 #[derive(Clone, Serialize)]
@@ -353,13 +256,11 @@ async fn run(cli: Cli) -> Result<RunExit, TestkitError> {
             bitrate,
             mut markers,
             hls_markers,
+            primary_member,
             hls_profile,
             account_limit,
             limit_mode,
             connect_latency_ms,
-            stalker_refuse_create_link_once,
-            stalker_refuse_create_link_markers,
-            stalker_separate_descriptor_command,
         } => {
             markers.sort_unstable();
             markers.dedup();
@@ -377,6 +278,7 @@ async fn run(cli: Cli) -> Result<RunExit, TestkitError> {
                     bitrate,
                     markers: Arc::new(markers),
                     hls_markers: Arc::new(hls_markers.into_iter().collect()),
+                    primary_member: primary_member.map(Arc::from),
                     hls_profile,
                     stream_counter: Arc::new(Mutex::new(0)),
                     observations: Arc::new(Mutex::new(Vec::new())),
@@ -384,11 +286,6 @@ async fn run(cli: Cli) -> Result<RunExit, TestkitError> {
                     hls_sequences: Arc::new(Mutex::new(HashMap::new())),
                     hls_frozen_sequences: Arc::new(Mutex::new(HashMap::new())),
                     origin_started: Instant::now(),
-                    stalker: Arc::new(Mutex::new(StalkerPortal::new(
-                        stalker_refuse_create_link_once,
-                        stalker_refuse_create_link_markers,
-                        stalker_separate_descriptor_command,
-                    ))),
                     tracker,
                 },
             )
@@ -756,11 +653,10 @@ async fn serve_origin(
 ) -> Result<RunExit, TestkitError> {
     let media_listener = TcpListener::bind(media_listen).await?;
     let media_app = Router::new()
-        .route("/catalog/input.m3u", get(catalog))
-        .route("/stalker_portal/server/load.php", get(stalker_load))
-        .route("/stalker_portal/portal.php", get(stalker_load))
-        .route("/stalker_portal/c/", get(stalker_load))
-        .route("/live/{*stream}", get(live))
+        .route("/player_api.php", get(xtream_catalog))
+        .route("/live/{*stream}", get(xtream_live))
+        .route("/movie/{account}/{password}/{object}", get(xtream_movie).head(xtream_movie_head))
+        .route("/series/{account}/{password}/{object}", get(xtream_episode).head(xtream_episode_head))
         .route("/hls/{*resource}", get(hls))
         .route("/vod/{*object}", get(vod).head(vod_head))
         .with_state(state.clone());
@@ -772,7 +668,6 @@ async fn serve_origin(
         .route("/v1/runs/{run_id}/connections", get(origin_connections))
         .route("/v1/runs/{run_id}/events", get(origin_events))
         .route("/v1/runs/{run_id}/stats", get(origin_stats))
-        .route("/v1/runs/{run_id}/stalker", get(stalker_stats))
         .route("/v1/runs/{run_id}/faults/{fault_id}", put(set_fault).delete(clear_fault))
         .with_state(state.clone());
 
@@ -790,154 +685,98 @@ async fn serve_origin(
     Ok(RunExit::Passed)
 }
 
-/// `failover_member` shapes the catalog for a failover-group member input: no VOD entries, so a
-/// playlist merging several inputs of this origin does not carry each movie once per input,
-/// and a stable `xui-id` per channel, because HLS entry URLs have no numeric id a member
-/// reference (input name plus provider stream id) could use.
-fn catalog_m3u(
-    state: &OriginState,
-    host: &str,
-    account: Option<&str>,
-    failover_member: bool,
-    group_title: Option<&str>,
-) -> String {
-    let account_query = account.map_or_else(String::new, |account| format!("&token={account}"));
-    let mut catalog = String::from("#EXTM3U\n");
-    for marker in state.markers.iter() {
-        let member_id = if failover_member { format!(" xui-id=\"{marker}\"") } else { String::new() };
-        let group_attr = group_title.map_or_else(String::new, |g| format!(" group-title=\"{g}\""));
-        let _ = writeln!(catalog, "#EXTINF:-1 tvg-id=\"test-{marker}\"{member_id}{group_attr},Test channel {marker}");
-        let path = if state.hls_markers.contains(marker) {
-            format!("hls/{marker}/index.m3u8")
-        } else {
-            format!("live/{marker}.ts")
-        };
-        let _ = writeln!(catalog, "http://{host}/{path}?run={}{}", state.run_id.0, account_query);
-    }
-    if failover_member {
-        return catalog;
-    }
-    let _ = writeln!(catalog, "#EXTINF:-1 tvg-id=\"test-vod-movie.mkv\" tvg-type=\"movie\",Test Movie");
-    let _ = writeln!(catalog, "http://{host}/vod/movie.mkv?run={}{}", state.run_id.0, account_query);
-    let _ = writeln!(
-        catalog,
-        "#EXTINF:0 tvg-id=\"test-vod-episode.mkv\" tvg-type=\"series\" group-title=\"Test Series\",Test Series S01E01"
-    );
-    let _ = writeln!(catalog, "http://{host}/vod/episode.mkv?run={}{}", state.run_id.0, account_query);
-    catalog
+async fn xtream_catalog(State(state): State<OriginState>, Query(query): Query<CatalogQuery>) -> Response {
+    let group = if state.primary_member.as_deref() == Some(query.username.as_str()) { "General" } else { "Live" };
+    xtream_origin::catalog(&query, state.markers.iter().copied(), group, state.primary_member.is_none())
 }
 
 fn origin_account(query: &HashMap<String, String>) -> Option<&str> {
     query.get("account").or_else(|| query.get("token")).map(String::as_str)
 }
 
-/// The emulated Ministra/Stalker portal endpoint.
-///
-/// Answers the actions the SUT's catalog import and playback resolution use: the STB
-/// handshake/profile pair, the live genres and ordered list, and `create_link`. Everything
-/// else gets an empty `js` object, which is what a portal answers for an action it does not
-/// implement. The portal is deliberately stateless apart from its request counters — the
-/// SUT is expected to carry the session itself.
-async fn stalker_load(
+/// Bridge the Xtream account path to the internal mock transport without changing its event
+/// format. The legacy uncredentialed routes remain available for direct origin probes.
+fn xtream_media_query(query: &mut HashMap<String, String>, state: &OriginState, account: &str, password: &str) -> bool {
+    if account.is_empty() || password != ORIGIN_PASSWORD {
+        return false;
+    }
+    query.insert("run".to_owned(), state.run_id.0.clone());
+    if account != ORIGIN_USERNAME {
+        query.insert("account".to_owned(), account.to_owned());
+    }
+    true
+}
+
+async fn xtream_live(
+    Path(stream): Path<String>,
+    Query(mut query): Query<HashMap<String, String>>,
     State(state): State<OriginState>,
-    Query(query): Query<HashMap<String, String>>,
+    meta: Option<Extension<OriginConnectionMeta>>,
     headers: HeaderMap,
 ) -> Response {
-    let action = query.get("action").map_or("", String::as_str);
-    let portal_type = query.get("type").map_or("", String::as_str);
-    let host = headers.get(header::HOST).and_then(|value| value.to_str().ok()).unwrap_or("127.0.0.1");
-    match (portal_type, action) {
-        ("stb", "handshake") => {
-            let mut portal = state.stalker.lock().await;
-            portal.note_handshake();
-            let token = format!("testkit-token-{}", portal.stats.handshakes);
-            drop(portal);
-            Json(json!({ "js": { "token": token, "random": "testkit" } })).into_response()
+    if let Some((account, tail)) = stream.split_once('/') {
+        let Some((password, file)) = tail.split_once('/') else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if !xtream_media_query(&mut query, &state, account, password) {
+            return StatusCode::UNAUTHORIZED.into_response();
         }
-        ("stb", "get_profile") => {
-            Json(json!({ "js": { "id": "testkit", "status": 1, "max_connections": 8, "phone": "0000000000" } }))
-                .into_response()
-        }
-        ("itv", "get_genres") => Json(json!({ "js": [{ "id": "1", "title": "Testkit Live" }] })).into_response(),
-        // The fixture portal serves live channels only: VOD and series answer an empty, valid
-        // collection so the catalog refresh completes those clusters instead of pausing on a
-        // response it cannot parse.
-        ("vod" | "series", "get_genres") => Json(json!({ "js": [] })).into_response(),
-        ("vod" | "series", "get_ordered_list") => Json(json!({
-            "js": { "total_items": 0, "max_page_items": 0, "data": [] }
-        }))
-        .into_response(),
-        ("itv", "get_ordered_list") => {
-            let separate_descriptor_command =
-                matches!(state.stalker.lock().await.command_layout, StalkerCommandLayout::Separate);
-            let channels = state
-                .markers
-                .iter()
-                .map(|marker| {
-                    let mut channel = json!({
-                        "id": marker.to_string(),
-                        "name": format!("Test channel {marker}"),
-                        "number": marker.to_string(),
-                        "category_id": "1",
-                        "epg_channel_id": format!("test-{marker}"),
-                        "cmd": format!("ffmpeg http://{host}/ch/{marker}"),
-                        "logo": format!("http://{host}/logo/{marker}.png"),
-                        "tv_archive": 0,
-                    });
-                    if separate_descriptor_command {
-                        channel["cmd"] = json!(format!("ffmpeg http://{host}/raw/{marker}"));
-                        channel["cmd_1"] = json!(format!("ffmpeg http://{host}/descriptor/{marker}"));
-                    }
-                    channel
-                })
-                .collect::<Vec<_>>();
-            let count = channels.len();
-            Json(json!({
-                "js": { "total_items": count, "max_page_items": count, "data": channels }
-            }))
-            .into_response()
-        }
-        ("itv", "create_link") => {
-            let command = query.get("cmd");
-            let Some(marker) = command
-                .and_then(|cmd| cmd.split('?').next())
-                .and_then(|cmd| cmd.trim_end_matches('/').rsplit('/').next())
-                .and_then(|segment| segment.parse::<u32>().ok())
-                .filter(|marker| state.markers.contains(marker))
-            else {
-                return Json(json!({ "js": { "error": "unknown cmd" } })).into_response();
-            };
-            let mut portal = state.stalker.lock().await;
-            portal.stats.create_links += 1;
-            if portal.refuses(marker) {
-                drop(portal);
-                // A stale session: Ministra reports it inside a `200 OK` body.
-                return Json(json!({ "code": 44, "text": "Authorization failed" })).into_response();
+        if let Some(marker) = file.strip_suffix(".m3u8").and_then(|id| id.parse::<u32>().ok()) {
+            if !state.hls_markers.contains(&marker) {
+                return StatusCode::NOT_FOUND.into_response();
             }
-            let command_source = command.and_then(|cmd| cmd.trim_end_matches('/').rsplit('/').nth(1));
-            portal.record_resolution(marker, command_source);
-            drop(portal);
-            let url = format!("http://{host}/live/{marker}.ts?run={}", state.run_id.0);
-            let cmd = BASE64.encode(format!("ffmpeg {url}"));
-            Json(json!({ "js": { "id": marker.to_string(), "cmd": cmd, "error": "" } })).into_response()
+            return hls(Path(format!("{marker}/index.m3u8")), Query(query), State(state), meta, headers).await;
         }
-        _ => Json(json!({ "js": {} })).into_response(),
+        return live(Path(file.to_owned()), Query(query), State(state), meta, headers).await;
+    }
+    live(Path(stream), Query(query), State(state), meta, headers).await
+}
+
+fn xtream_vod_name(object: &str, episode: bool) -> Option<&'static str> {
+    let id = object.strip_suffix(".mkv")?.parse::<u32>().ok()?;
+    match (id, episode) {
+        (EPISODE_ID, true) => Some("episode.mkv"),
+        (MOVIE_ID, false) => Some("movie.mkv"),
+        _ => None,
     }
 }
 
-async fn catalog(
-    State(state): State<OriginState>,
-    Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    let host = headers.get(header::HOST).and_then(|value| value.to_str().ok()).unwrap_or("127.0.0.1");
-    let failover_member = query.get("failover_member").is_some_and(|value| value == "true");
-    let group_title = query.get("group_title").map(String::as_str);
-    (
-        [(header::CONNECTION, "close")],
-        catalog_m3u(&state, host, query.get("account").map(String::as_str), failover_member, group_title),
-    )
+macro_rules! xtream_vod_handlers {
+    ($get:ident, $head:ident, $episode:expr) => {
+        async fn $get(
+            Path((account, password, object)): Path<(String, String, String)>,
+            Query(mut query): Query<HashMap<String, String>>,
+            State(state): State<OriginState>,
+            meta: Option<Extension<OriginConnectionMeta>>,
+            headers: HeaderMap,
+        ) -> Response {
+            if !xtream_media_query(&mut query, &state, &account, &password) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            let Some(name) = xtream_vod_name(&object, $episode) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            vod(Path(name.to_owned()), Query(query), State(state), meta, headers).await
+        }
+
+        async fn $head(
+            Path((account, password, object)): Path<(String, String, String)>,
+            Query(mut query): Query<HashMap<String, String>>,
+            State(state): State<OriginState>,
+        ) -> Response {
+            if !xtream_media_query(&mut query, &state, &account, &password) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            let Some(name) = xtream_vod_name(&object, $episode) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            vod_head(Path(name.to_owned()), Query(query), State(state)).await
+        }
+    };
 }
+
+xtream_vod_handlers!(xtream_movie, xtream_movie_head, false);
+xtream_vod_handlers!(xtream_episode, xtream_episode_head, true);
 
 struct LiveStreamState {
     ticker: tokio::time::Interval,
@@ -1105,13 +944,6 @@ async fn origin_stats(Path(run_id): Path<String>, State(state): State<OriginStat
     Json(state.tracker.stats().await).into_response()
 }
 
-async fn stalker_stats(Path(run_id): Path<String>, State(state): State<OriginState>) -> Response {
-    if run_id != state.run_id.0 {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    Json(state.stalker.lock().await.stats.clone()).into_response()
-}
-
 async fn origin_instance(State(state): State<OriginState>) -> Json<OriginInstance> {
     Json(OriginInstance { run_id: state.run_id.0.clone() })
 }
@@ -1124,7 +956,6 @@ async fn reset_origin_run(Path(run_id): Path<String>, State(state): State<Origin
     state.hls_sequences.lock().await.clear();
     state.hls_frozen_sequences.lock().await.clear();
     state.observations.lock().await.clear();
-    state.stalker.lock().await.reset();
     state.tracker.reset().await;
     StatusCode::NO_CONTENT
 }
@@ -1340,18 +1171,24 @@ async fn hls_index_manifest(
         let encoded = url::form_urlencoded::byte_serialize(account.as_bytes()).collect::<String>();
         format!("&token={encoded}")
     });
+    let segment_root = origin_account(query)
+        .map_or_else(|| format!("/hls/{marker}"), |account| format!("/hls/{account}/{ORIGIN_PASSWORD}/{marker}"));
     let playlist = if let Some(profile) = &state.hls_profile {
         let duration = profile.segment_duration_secs.unwrap_or(4);
         let first = if realtime { sequence_val } else { sequence_val.saturating_sub(1) / 10 };
         let mut playlist =
             format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{duration}\n#EXT-X-MEDIA-SEQUENCE:{first}\n");
         for seq in first..first + u64::from(profile.window_segments) {
-            let _ = writeln!(playlist, "#EXTINF:{duration}.0,\n{seq}.ts?run={}{account_query}", state.run_id.0);
+            let _ = writeln!(
+                playlist,
+                "#EXTINF:{duration}.0,\n{segment_root}/{seq}.ts?run={}{account_query}",
+                state.run_id.0
+            );
         }
         playlist
     } else {
         format!(
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n#EXTINF:1.0,\n{first}.ts?run={}{account_query}\n#EXTINF:1.0,\n{sequence_val}.ts?run={}{account_query}\n",
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n#EXTINF:1.0,\n{segment_root}/{first}.ts?run={}{account_query}\n#EXTINF:1.0,\n{segment_root}/{sequence_val}.ts?run={}{account_query}\n",
             state.run_id.0, state.run_id.0
         )
     };
@@ -1359,12 +1196,22 @@ async fn hls_index_manifest(
 }
 
 async fn hls(
-    Path(resource): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
+    Path(mut resource): Path<String>,
+    Query(mut query): Query<HashMap<String, String>>,
     State(state): State<OriginState>,
     meta: Option<Extension<OriginConnectionMeta>>,
     headers: HeaderMap,
 ) -> Response {
+    if let Some((account, tail)) = resource.split_once('/') {
+        if let Some((password, media)) = tail.split_once('/') {
+            if media.contains('/') {
+                if !xtream_media_query(&mut query, &state, account, password) {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                resource = media.to_owned();
+            }
+        }
+    }
     if query.get("run") != Some(&state.run_id.0) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -1987,15 +1834,6 @@ impl OriginObserver {
         Ok(stats)
     }
 
-    pub async fn stalker_stats(&self, run_id: &str) -> Result<StalkerPortalStats, TestkitError> {
-        let url = format!("{}/v1/runs/{run_id}/stalker", self.control_base_url);
-        let resp = self.client.get(&url).send().await?;
-        if !resp.status().is_success() {
-            return Err(TestkitError::Protocol(format!("stalker portal stats error: {}", resp.status())));
-        }
-        Ok(resp.json::<StalkerPortalStats>().await?)
-    }
-
     pub async fn events(&self, run_id: &str) -> Result<Vec<OriginEvent>, TestkitError> {
         let url = format!("{}/v1/runs/{run_id}/events", self.control_base_url);
         let resp = self.client.get(&url).send().await?;
@@ -2431,14 +2269,13 @@ async fn run_controller(
                 &scenario.tuliprox.fixture_stream,
                 scenario.tuliprox.playback_endpoint == tuliprox_testkit::config::PlaybackEndpoint::Xtream,
                 &tuliprox_testkit::bootstrap::FixtureInputPlan {
-                    input_type: scenario.tuliprox.input_type,
-                    stalker: &scenario.tuliprox.stalker,
                     failover_inputs: scenario
                         .tuliprox
                         .failover_groups
                         .as_ref()
                         .map_or(&[][..], |failover| failover.inputs.as_slice()),
                     failover_runtime: scenario.tuliprox.failover_groups.as_ref().and_then(|failover| failover.runtime),
+                    resolve_series: vod_objects(&expanded_steps).iter().any(|name| name == "episode.mkv"),
                 },
             )
             .await
@@ -3066,16 +2903,6 @@ async fn check_origin_assertions<'a>(
                         events.push((step_id, "origin_events_unavailable"));
                     }
                 }
-                check_stalker_assertions(
-                    step_id,
-                    assert_origin,
-                    obs,
-                    origin_run_id,
-                    events,
-                    any_failed,
-                    observations_incomplete,
-                )
-                .await;
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -3086,70 +2913,6 @@ async fn check_origin_assertions<'a>(
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    }
-}
-
-/// Verifies what the emulated Stalker portal was asked for.
-///
-/// Playback resolution is only observable there: the portal sees one `create_link` per
-/// resolution attempt and knows which markers were answered, so a scenario can prove that a
-/// playback resolved the requested channel's own stored command — and that a stale-session
-/// refusal was followed by a re-handshake and a retry.
-async fn check_stalker_assertions<'a>(
-    step_id: &'a str,
-    assert_origin: &tuliprox_testkit::config::AssertOrigin,
-    obs: &OriginObserver,
-    origin_run_id: &str,
-    events: &mut Vec<(&'a str, &'static str)>,
-    any_failed: &mut bool,
-    observations_incomplete: &mut bool,
-) {
-    if !stalker_assertions_present(assert_origin) {
-        return;
-    }
-    let Ok(stats) = obs.stalker_stats(origin_run_id).await else {
-        *observations_incomplete = true;
-        events.push((step_id, "stalker_portal_stats_unavailable"));
-        return;
-    };
-    if assert_origin.stalker_handshakes_at_least.is_some_and(|expected| stats.handshakes < expected) {
-        *any_failed = true;
-        events.push((step_id, "stalker_handshakes_below_expected"));
-    }
-    if assert_origin.stalker_create_links_at_least.is_some_and(|expected| stats.create_links < expected) {
-        *any_failed = true;
-        events.push((step_id, "stalker_create_links_below_expected"));
-    }
-    if assert_origin.stalker_token_refusals_at_least.is_some_and(|expected| stats.token_refusals < expected) {
-        *any_failed = true;
-        events.push((step_id, "stalker_token_refusals_below_expected"));
-    }
-    if let Some(expected) = assert_origin.stalker_create_link_markers.as_ref() {
-        let mut expected = expected.clone();
-        expected.sort_unstable();
-        expected.dedup();
-        if expected != stats.resolved_markers {
-            *any_failed = true;
-            events.push((step_id, "stalker_resolved_markers_mismatch"));
-        }
-    }
-    if let Some(expected) = assert_origin.stalker_descriptor_markers.as_ref() {
-        let mut expected = expected.clone();
-        expected.sort_unstable();
-        expected.dedup();
-        if expected != stats.resolved_descriptor_markers {
-            *any_failed = true;
-            events.push((step_id, "stalker_descriptor_markers_mismatch"));
-        }
-    }
-    if let Some(expected) = assert_origin.stalker_raw_command_markers.as_ref() {
-        let mut expected = expected.clone();
-        expected.sort_unstable();
-        expected.dedup();
-        if expected != stats.resolved_raw_command_markers {
-            *any_failed = true;
-            events.push((step_id, "stalker_raw_command_markers_mismatch"));
         }
     }
 }
@@ -3166,61 +2929,11 @@ fn origin_events_needed(condition: &tuliprox_testkit::config::AssertOrigin) -> b
         || condition.segment_failure_before_handoff_from.is_some()
 }
 
-fn stalker_assertions_present(condition: &tuliprox_testkit::config::AssertOrigin) -> bool {
-    condition.stalker_handshakes_at_least.is_some()
-        || condition.stalker_create_links_at_least.is_some()
-        || condition.stalker_token_refusals_at_least.is_some()
-        || condition.stalker_create_link_markers.is_some()
-        || condition.stalker_descriptor_markers.is_some()
-        || condition.stalker_raw_command_markers.is_some()
-}
-
-fn stalker_condition_matches(
-    assert_origin: &tuliprox_testkit::config::AssertOrigin,
-    stats: &StalkerPortalStats,
-) -> bool {
-    if assert_origin.stalker_handshakes_at_least.is_some_and(|expected| stats.handshakes < expected) {
-        return false;
-    }
-    if assert_origin.stalker_create_links_at_least.is_some_and(|expected| stats.create_links < expected) {
-        return false;
-    }
-    if assert_origin.stalker_token_refusals_at_least.is_some_and(|expected| stats.token_refusals < expected) {
-        return false;
-    }
-    if let Some(expected) = assert_origin.stalker_create_link_markers.as_ref() {
-        let mut exp = expected.clone();
-        exp.sort_unstable();
-        exp.dedup();
-        if exp != stats.resolved_markers {
-            return false;
-        }
-    }
-    if let Some(expected) = assert_origin.stalker_descriptor_markers.as_ref() {
-        let mut exp = expected.clone();
-        exp.sort_unstable();
-        exp.dedup();
-        if exp != stats.resolved_descriptor_markers {
-            return false;
-        }
-    }
-    if let Some(expected) = assert_origin.stalker_raw_command_markers.as_ref() {
-        let mut exp = expected.clone();
-        exp.sort_unstable();
-        exp.dedup();
-        if exp != stats.resolved_raw_command_markers {
-            return false;
-        }
-    }
-    true
-}
-
 fn origin_condition_matches(
     assert_origin: &tuliprox_testkit::config::AssertOrigin,
     marker: Option<u32>,
     stats: Option<&OriginStats>,
     events: &[OriginEvent],
-    stalker_stats: Option<&StalkerPortalStats>,
 ) -> bool {
     if let Some(stats) = stats {
         if let Some(max_tcp) = assert_origin.max_active_tcp {
@@ -3267,14 +2980,6 @@ fn origin_condition_matches(
             return false;
         }
     }
-    if stalker_assertions_present(assert_origin) {
-        let Some(s_stats) = stalker_stats else {
-            return false;
-        };
-        if !stalker_condition_matches(assert_origin, s_stats) {
-            return false;
-        }
-    }
     true
 }
 
@@ -3294,25 +2999,15 @@ async fn wait_for_origin_condition<'a>(
     let deadline = tokio::time::Instant::now() + timeout;
     let needs_stats = origin_stats_needed(&await_origin.condition);
     let needs_events = origin_events_needed(&await_origin.condition);
-    let needs_stalker = stalker_assertions_present(&await_origin.condition);
 
     loop {
         let stats = if needs_stats { obs.stats(origin_run_id).await.ok() } else { None };
         let evts = if needs_events { obs.events(origin_run_id).await.ok() } else { None };
-        let stalker = if needs_stalker { obs.stalker_stats(origin_run_id).await.ok() } else { None };
 
-        let fetch_successful = (!needs_stats || stats.is_some())
-            && (!needs_events || evts.is_some())
-            && (!needs_stalker || stalker.is_some());
+        let fetch_successful = (!needs_stats || stats.is_some()) && (!needs_events || evts.is_some());
 
         if fetch_successful
-            && origin_condition_matches(
-                &await_origin.condition,
-                None,
-                stats.as_ref(),
-                evts.as_deref().unwrap_or(&[]),
-                stalker.as_ref(),
-            )
+            && origin_condition_matches(&await_origin.condition, None, stats.as_ref(), evts.as_deref().unwrap_or(&[]))
         {
             events.push((step_id, "origin_condition_satisfied"));
             return;
@@ -4611,55 +4306,13 @@ mod tests {
         assert!(history_confirms_kick(&kicked, session_id.unwrap_or_default()));
     }
 
-    #[test]
-    fn a_stale_session_is_refused_until_a_new_handshake_arrives() {
-        let mut portal = StalkerPortal::new(true, Vec::new(), false);
-        portal.note_handshake();
-
-        assert!(portal.refuses(17), "the first resolution meets the stale session");
-        assert!(portal.refuses(17), "every endpoint candidate of that session is refused too");
-
-        portal.note_handshake();
-        assert!(!portal.refuses(17), "a fresh handshake makes the session usable again");
-        assert_eq!(portal.stats.token_refusals, 2);
-        assert_eq!(portal.stats.handshakes, 2);
-        assert!(portal.stats.resolved_markers.is_empty(), "a refusal is not a resolution");
-
-        portal.reset();
-        assert_eq!(portal.stats.token_refusals, 0);
-        assert!(portal.refuses(17), "a reset run re-arms the configured refusal");
-    }
-
-    #[test]
-    fn a_listed_channel_is_refused_every_time_without_staling_the_session() {
-        let mut portal = StalkerPortal::new(false, vec![19], false);
-
-        assert!(portal.refuses(19));
-        assert!(portal.refuses(19));
-        portal.note_handshake();
-        assert!(portal.refuses(19), "the refusal is bound to the channel, not to the session");
-        assert!(!portal.refuses(17), "other channels resolve normally");
-        assert_eq!(portal.stats.token_refusals, 3);
-    }
-
-    #[test]
-    fn a_resolved_marker_is_recorded_once() {
-        let mut portal = StalkerPortal::new(false, Vec::new(), false);
-        portal.record_resolution(19, Some("descriptor"));
-        portal.record_resolution(17, Some("raw"));
-        portal.record_resolution(19, Some("descriptor"));
-        portal.record_resolution(19, Some("raw"));
-        assert_eq!(portal.stats.resolved_markers, vec![17, 19]);
-        assert_eq!(portal.stats.resolved_descriptor_markers, vec![19]);
-        assert_eq!(portal.stats.resolved_raw_command_markers, vec![17, 19]);
-    }
-
     fn test_origin_state(run_id: &str) -> OriginState {
         OriginState {
             run_id: RunId::new(run_id),
             bitrate: 64_000,
             markers: Arc::new(vec![17]),
             hls_markers: Arc::new(HashSet::new()),
+            primary_member: None,
             hls_profile: None,
             stream_counter: Arc::new(Mutex::new(4)),
             observations: Arc::new(Mutex::new(Vec::new())),
@@ -4667,7 +4320,6 @@ mod tests {
             hls_sequences: Arc::new(Mutex::new(HashMap::from([(17, 9)]))),
             hls_frozen_sequences: Arc::new(Mutex::new(HashMap::new())),
             origin_started: Instant::now(),
-            stalker: Arc::new(Mutex::new(StalkerPortal::new(false, Vec::new(), false))),
             tracker: OriginTracker::new(run_id, OriginPolicy::default()),
         }
     }
@@ -4851,43 +4503,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn catalog_exposes_each_configured_marker() {
-        let mut state = test_origin_state("catalog-run");
-        state.markers = Arc::new(vec![17, 19]);
-        let document = catalog_m3u(&state, "127.0.0.1", None, false, None);
-        assert!(document.contains("tvg-id=\"test-17\""));
-        assert!(document.contains("tvg-id=\"test-19\""));
-        assert!(document.contains("run=catalog-run"));
-    }
-
-    #[tokio::test]
-    async fn failover_member_catalog_omits_vod_and_carries_stable_ids() {
-        let mut state = test_origin_state("catalog-run");
-        state.markers = Arc::new(vec![17]);
-        let full = catalog_m3u(&state, "127.0.0.1", Some("input-a"), false, None);
-        assert!(full.contains("test-vod-movie.mkv"));
-        assert!(!full.contains("xui-id"));
-        let member = catalog_m3u(&state, "127.0.0.1", Some("input-a"), true, None);
-        assert!(member.contains("tvg-id=\"test-17\" xui-id=\"17\",Test channel 17"));
-        assert!(member.contains("token=input-a"));
-        assert!(!member.contains("test-vod"));
-        assert!(!member.contains("Test Series"));
-    }
-
-    #[tokio::test]
-    async fn hls_catalog_and_segments_preserve_alias_account_tokens() -> Result<(), TestkitError> {
-        let mut state = test_origin_state("hls-run");
-        state.markers = Arc::new(vec![17, 19]);
-        state.hls_markers = Arc::new(HashSet::from([17]));
-        let document = catalog_m3u(&state, "127.0.0.1", Some("account-b"), false, None);
-        assert!(document.contains("/hls/17/index.m3u8?run=hls-run&token=account-b"));
-        assert!(document.contains("/live/19.ts?run=hls-run&token=account-b"));
+    async fn hls_manifest_keeps_the_selected_xtream_account_for_segments() -> Result<(), TestkitError> {
+        let state = test_origin_state("hls-run");
         let response = hls(
-            Path("17/index.m3u8".to_owned()),
-            Query(HashMap::from([
-                ("run".to_owned(), "hls-run".to_owned()),
-                ("token".to_owned(), "account-b".to_owned()),
-            ])),
+            Path(format!("account-b/{ORIGIN_PASSWORD}/17/index.m3u8")),
+            Query(HashMap::new()),
             State(state),
             None,
             HeaderMap::new(),

@@ -1,7 +1,7 @@
 //! Bridges the in-process event bus onto the notification pipeline.
 //!
 //! `EventMessage` already carries fourteen variants from thirteen emitters -
-//! playlist updates, config changes, library scans, user connections,
+//! playlist updates, config changes, user connections,
 //! metadata updates, recording changes - and every one of them reached the
 //! Web UI over the websocket and nowhere else. Meanwhile the notification
 //! side had six emitters of its own.
@@ -22,11 +22,10 @@ use crate::api::model::AppState;
 use log::{debug, warn};
 use shared::model::{
     notification::{EventId, Severity},
-    AuthAuditEvent, AuthAuditOutcome, ConnectionDenied, EventKind, EventKindMask, EventMessage,
-    LibraryScanSummaryStatus, MetadataUpdateFailure, PluginUpdateEvent, PluginUpdateOutcome, ProviderFetchFailure,
-    ProviderPoolExhausted, ProviderPriorityFallback, ScheduledTaskFailure, ServerLifecycleEvent, ServerLifecycleState,
-    StreamProbeFailure, StreamProbeFailureReason, UserLifecycleEvent, UserLifecycleState, WatchDisabled,
-    WatchDisabledReason, WatchUnmatched,
+    AuthAuditEvent, AuthAuditOutcome, ConnectionDenied, EventKind, EventKindMask, EventMessage, MetadataUpdateFailure,
+    PluginUpdateEvent, PluginUpdateOutcome, ProviderFetchFailure, ProviderPoolExhausted, ProviderPriorityFallback,
+    ScheduledTaskFailure, ServerLifecycleEvent, ServerLifecycleState, StreamProbeFailure, StreamProbeFailureReason,
+    UserLifecycleEvent, UserLifecycleState, WatchDisabled, WatchDisabledReason, WatchUnmatched,
 };
 use std::{fmt::Write, sync::Arc};
 use tokio::sync::broadcast::error::RecvError;
@@ -90,8 +89,6 @@ const NOTIFIABLE_KINDS: EventKindMask = EventKindMask::new()
     .with(EventKind::ServerShutdown)
     .with(EventKind::PlaylistUpdate)
     .with(EventKind::ConfigChange)
-    .with(EventKind::LibraryScanProgress)
-    .with(EventKind::LibraryScanFailed)
     .with(EventKind::InputMetadataUpdatesStarted)
     .with(EventKind::InputMetadataUpdatesCompleted)
     .with(EventKind::InputMetadataUpdatesFailed)
@@ -167,18 +164,6 @@ pub fn to_notification(message: &EventMessage) -> Option<NotificationEvent> {
                     .with_dedup_key(format!("config:{config_type}"))
                     .with_fields(&ConfigTypeField { config_type: config_type.to_string() }),
             )
-        }
-
-        EventMessage::LibraryScanProgress(event) => {
-            // Progress ticks are not news; the finished scan is - and a scan
-            // that failed is not a scan that finished. `id` already carries
-            // the distinction, so the wording only has to follow it.
-            let summary = &event.summary;
-            let title = match summary.status {
-                LibraryScanSummaryStatus::Success => "Library scan finished".to_string(),
-                LibraryScanSummaryStatus::Error => format!("Library scan failed: {}", summary.message),
-            };
-            Some(NotificationEvent::new(id, title.clone(), title).with_fields(summary))
         }
 
         EventMessage::ServerLifecycle(event) => Some(server_lifecycle_notification(id, event)),
@@ -513,12 +498,12 @@ mod tests {
     use shared::model::{
         notification::{registry, Severity},
         ActiveUserConnectionChange, AuthAuditEvent, AuthAuditOutcome, ConfigReloadFailure, ConfigType,
-        ConnectionDenied, DiskAlert, DiskAlertLevel, EventKind, LibraryScanProgressEvent, LibraryScanSummary,
-        LibraryScanSummaryStatus, MetadataUpdateFailure, MsgKind, NotificationDeadLetter, PlaylistUpdateProgressEvent,
-        PlaylistUpdateState, PlaylistUpdateSummary, ProviderAccountEvent, ProviderAccountState, ProviderFailureKind,
-        ProviderFetchFailure, ProviderPoolExhausted, ProviderPriorityFallback, RecordingLifecycleMessage,
-        ScheduledTaskFailure, ServerLifecycleEvent, StreamProbeFailure, StreamProbeFailureReason, SystemInfo,
-        UserLifecycleEvent, UserLifecycleState, WatchChanges, WatchDisabled, WatchDisabledReason, WatchUnmatched,
+        ConnectionDenied, DiskAlert, DiskAlertLevel, EventKind, MetadataUpdateFailure, MsgKind, NotificationDeadLetter,
+        PlaylistUpdateProgressEvent, PlaylistUpdateState, PlaylistUpdateSummary, ProviderAccountEvent,
+        ProviderAccountState, ProviderFailureKind, ProviderFetchFailure, ProviderPoolExhausted,
+        ProviderPriorityFallback, RecordingLifecycleMessage, ScheduledTaskFailure, ServerLifecycleEvent,
+        StreamProbeFailure, StreamProbeFailureReason, SystemInfo, UserLifecycleEvent, UserLifecycleState, WatchChanges,
+        WatchDisabled, WatchDisabledReason, WatchUnmatched,
     };
     use std::sync::Arc;
 
@@ -598,20 +583,6 @@ mod tests {
                 disk_total_bytes: 0,
                 disk_free_bytes: 0,
             })),
-            EventMessage::LibraryScanProgress(LibraryScanProgressEvent {
-                summary: LibraryScanSummary {
-                    status: LibraryScanSummaryStatus::Error,
-                    message: String::new(),
-                    result: None,
-                },
-            }),
-            EventMessage::LibraryScanProgress(LibraryScanProgressEvent {
-                summary: LibraryScanSummary {
-                    status: LibraryScanSummaryStatus::Success,
-                    message: String::new(),
-                    result: None,
-                },
-            }),
             EventMessage::RecordingChanged,
             EventMessage::RecordingProgress,
             EventMessage::RecordingRulesChanged,
@@ -705,7 +676,7 @@ mod tests {
                 reason: shared::model::StreamEndedReason::Kicked,
             },
         ];
-        assert_eq!(samples.len(), EventKind::ALL.len(), "add the new variant to this list");
+        assert_eq!(samples.len(), EventKind::ALL.len() - 2, "the two legacy library-scan kinds are reserved");
         samples
             .into_iter()
             .map(|message| {

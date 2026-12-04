@@ -186,7 +186,10 @@ mod tests {
         // A local destination is refused, and a public one always uses the client that honours the proxy.
         assert_eq!(classify_resource_hop("http://127.0.0.1/logo.png", true).await, ResourceHop::Blocked);
         assert_eq!(classify_resource_hop("http://8.8.8.8/logo.png", true).await, ResourceHop::ViaProxy);
-        assert_eq!(classify_resource_hop("media-server://image/plex/server/item", true).await, ResourceHop::Blocked);
+        assert_eq!(
+            classify_resource_hop("media-server://image/jellyfin/input/server/item?image_kind=Primary", true).await,
+            ResourceHop::Blocked
+        );
     }
 
     #[test]
@@ -213,7 +216,7 @@ mod tests {
             "http:///logo.png",
             "http://.",
             "/relative/path/logo.png",
-            "media-server://image/plex/server/item",
+            "media-server://image/jellyfin/input/server/item?image_kind=Primary",
             "ftp://example.com/logo.png",
             "data:image/png;base64,AAAA",
         ];
@@ -233,7 +236,7 @@ mod tests {
         assert_eq!(classify_output_resource_url("http://8.8.8.8/logo.png").await, ResourceOutputPolicy::Direct);
         assert_eq!(classify_output_resource_url("http://127.0.0.1/logo.png").await, ResourceOutputPolicy::Blocked);
         assert_eq!(
-            classify_output_resource_url("media-server://image/plex/server/item").await,
+            classify_output_resource_url("media-server://image/jellyfin/input/server/item?image_kind=Primary").await,
             ResourceOutputPolicy::Proxy
         );
     }
@@ -274,7 +277,6 @@ mod tests {
             web_ui_request: false,
             encrypt_secret: [0; 16],
             resource_host_policies: Arc::default(),
-            sampled_container_extensions: Arc::default(),
             default_container_extensions: Arc::default(),
             replace_rating: false,
         };

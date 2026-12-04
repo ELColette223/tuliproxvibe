@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn input_update_card_model_uses_runtime_ids_and_membership_when_the_file_differs() {
         let file = SourcesConfigDto {
-            inputs: vec![input(9, "batch", InputType::M3uBatch)],
+            inputs: vec![input(9, "batch", InputType::XtreamBatch)],
             sources: vec![ConfigSourceDto { inputs: vec!["batch".intern()], targets: vec![target(3, "other")] }],
             ..Default::default()
         };
@@ -212,7 +212,7 @@ mod tests {
             inputs: vec![PlaylistUpdateInputDto {
                 id: 2,
                 name: "batch".into(),
-                input_type: InputType::M3uBatch,
+                input_type: InputType::XtreamBatch,
                 enabled: true,
             }],
             sources: vec![PlaylistUpdateSourceDto {
@@ -238,9 +238,9 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![
                 input(30, "zulu", InputType::Xtream),
-                input(10, "alpha", InputType::Stalker),
+                input(10, "alpha", InputType::XtreamBatch),
                 input(40, "without-targets", InputType::Xtream),
-                input(50, "m3u", InputType::M3u),
+                input(50, "jellyfin", InputType::Jellyfin),
             ],
             sources: vec![
                 ConfigSourceDto {
@@ -253,7 +253,7 @@ mod tests {
                     targets: vec![target(2, "duplicate-id"), target(4, "shared-name")],
                 },
                 ConfigSourceDto { inputs: vec!["without-targets".intern()], targets: Vec::new() },
-                ConfigSourceDto { inputs: vec!["m3u".intern()], targets: vec![target(5, "m3u-target")] },
+                ConfigSourceDto { inputs: vec!["jellyfin".intern()], targets: vec![target(5, "jellyfin-target")] },
             ],
             ..SourcesConfigDto::default()
         };
@@ -286,8 +286,8 @@ mod tests {
         assert_eq!(cards.iter().map(|card| card.input_id).collect::<Vec<_>>(), vec![30, 10, 40, 50]);
         assert_eq!(cards[1].targets.iter().map(|target| target.id).collect::<Vec<_>>(), vec![2, 1, 4]);
         assert_eq!(cards[0].input_type, InputType::Xtream);
-        assert_eq!(cards[1].input_type, InputType::Stalker);
-        assert_eq!(cards[3].input_type, InputType::M3u);
+        assert_eq!(cards[1].input_type, InputType::XtreamBatch);
+        assert_eq!(cards[3].input_type, InputType::Jellyfin);
         assert_eq!(cards[3].targets.iter().map(|target| target.id).collect::<Vec<_>>(), vec![5]);
     }
 
@@ -339,16 +339,8 @@ mod tests {
                 input(1, "xtream", InputType::Xtream),
                 disabled,
                 input(3, "xtream-batch", InputType::XtreamBatch),
-                input(4, "stalker-batch", InputType::StalkerBatch),
-                input(5, "m3u", InputType::M3u),
-                input(6, "stalker", InputType::Stalker),
-                input(7, "m3u-batch", InputType::M3uBatch),
-                input(8, "staged", InputType::Staged),
-                input(9, "library", InputType::Library),
-                input(10, "plex", InputType::Plex),
-                input(11, "jellyfin", InputType::Jellyfin),
-                input(12, "silo", InputType::Silo),
-                input(13, "emby", InputType::Emby),
+                input(4, "jellyfin", InputType::Jellyfin),
+                input(5, "emby", InputType::Emby),
             ],
             sources: Vec::new(),
             ..SourcesConfigDto::default()
@@ -360,7 +352,7 @@ mod tests {
 
         let cards = build_input_update_card_models(&sources, &PlaylistUpdateStatusDto::default());
 
-        assert_eq!(cards.iter().map(|card| card.input_id).collect::<Vec<_>>(), (1..=13).collect::<Vec<_>>());
+        assert_eq!(cards.iter().map(|card| card.input_id).collect::<Vec<_>>(), (1..=5).collect::<Vec<_>>());
         assert_eq!(cards[1].capabilities, InputUpdateCapabilities::Disabled);
         for card in &cards {
             assert_eq!(card.targets.iter().map(|target| target.id).collect::<Vec<_>>(), vec![2, 1]);
@@ -375,7 +367,7 @@ mod tests {
                 .filter(|card| card.capabilities.supports(InputRefreshPolicy::NORMAL))
                 .map(|card| card.input_id)
                 .collect::<Vec<_>>(),
-            vec![1, 3, 4, 5, 6, 7, 10, 11, 12, 13]
+            vec![1, 3, 4, 5]
         );
     }
 
@@ -387,9 +379,9 @@ mod tests {
                 name: "alias".intern(),
                 ..ConfigInputAliasDto::default()
             }]),
-            ..input(42, "same", InputType::M3u)
+            ..input(42, "same", InputType::Jellyfin)
         };
-        let second = input(7, "same", InputType::Plex);
+        let second = input(7, "same", InputType::Emby);
         let duplicate = ConfigInputDto { name: "repeat".intern(), ..first.clone() };
         let sources = SourcesConfigDto {
             inputs: vec![first, second, duplicate],
@@ -481,8 +473,8 @@ mod tests {
         let second = InputUpdateCardModel {
             input_id: 2,
             input_name: "second".intern(),
-            input_type: InputType::Stalker,
-            capabilities: InputUpdateCapabilities::for_input(&input(2, "second", InputType::Stalker)),
+            input_type: InputType::XtreamBatch,
+            capabilities: InputUpdateCapabilities::for_input(&input(2, "second", InputType::XtreamBatch)),
             targets: Vec::new(),
             last_update_at: Some(940),
         };

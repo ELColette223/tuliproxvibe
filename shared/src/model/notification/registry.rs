@@ -37,8 +37,6 @@ pub const CONFIG_CHANGED: EventId = EventId::new("config.changed");
 pub const CONFIG_RELOAD_FAILED: EventId = EventId::new("config.reload_failed");
 
 // ---- library --------------------------------------------------------
-pub const LIBRARY_SCAN_COMPLETED: EventId = EventId::new("library.scan.completed");
-pub const LIBRARY_SCAN_FAILED: EventId = EventId::new("library.scan.failed");
 
 // ---- metadata -------------------------------------------------------
 pub const METADATA_UPDATE_STARTED: EventId = EventId::new("metadata.update.started");
@@ -172,16 +170,6 @@ pub const ALL: &[EventDescriptor] = &[
             id: CONFIG_RELOAD_FAILED,
             severity: Severity::Error,
             description: "A configuration file changed but could not be reloaded.",
-        },
-        EventDescriptor {
-            id: LIBRARY_SCAN_COMPLETED,
-            severity: Severity::Info,
-            description: "A local library scan finished.",
-        },
-        EventDescriptor {
-            id: LIBRARY_SCAN_FAILED,
-            severity: Severity::Error,
-            description: "A local library scan could not complete.",
         },
         EventDescriptor {
             id: METADATA_UPDATE_STARTED,

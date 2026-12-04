@@ -271,11 +271,38 @@ pub fn read_config_file_with_options(config_file: &str, opts: ReadConfigOptions)
 fn renamed_config_block(config_file: &str) -> Option<&'static str> {
     let file = open_file(&std::path::PathBuf::from(config_file)).ok()?;
     let raw: serde_json::Value = shared::utils::yaml_from_reader(config_file_reader(file, false)).ok()?;
-    raw.get("video").and_then(|video| video.get("download")).map(|_| {
-        "`video.download` is now `video.recording`: rename the block, move the keys of its nested `recording` \
-         block up into it, and replace `download_priority` / `recording_priority` with `priority` (see the \
-         CHANGELOG)"
-    })
+    if raw.get("video").and_then(|video| video.get("download")).is_some() {
+        return Some(
+            "`video.download` is now `video.recording`: rename the block, move the keys of its nested `recording` \
+             block up into it, and replace `download_priority` / `recording_priority` with `priority` (see the \
+             CHANGELOG)",
+        );
+    }
+    if raw.get("library").is_some() {
+        return Some(
+            "local library inputs are no longer supported: remove the top-level `library` block from `config.yml` \
+             (use `jellyfin` or `emby` inputs instead)",
+        );
+    }
+    let has_library_scan_schedule =
+        raw.get("schedules").and_then(serde_json::Value::as_array).is_some_and(|schedules| {
+            schedules.iter().any(|entry| {
+                entry.get("type").or_else(|| entry.get("task_type")).and_then(serde_json::Value::as_str).is_some_and(
+                    |value| {
+                        matches!(
+                            value.trim().to_ascii_lowercase().as_str(),
+                            "libraryscan" | "library_scan" | "library-scan" | "scan"
+                        )
+                    },
+                )
+            })
+        });
+    if has_library_scan_schedule {
+        return Some(
+            "local library scans are no longer supported: remove the `LibraryScan` schedule from `config.yml`",
+        );
+    }
+    None
 }
 
 pub fn read_config_file(
@@ -519,9 +546,7 @@ pub async fn get_batch_aliases(
     url: &str,
 ) -> Result<Option<(PathBuf, Vec<ConfigInputAliasDto>)>, TuliproxError> {
     // An inline batch has no CSV; its aliases are in the source file.
-    if matches!(input_type, InputType::M3uBatch | InputType::XtreamBatch | InputType::StalkerBatch)
-        && !url.trim().is_empty()
-    {
+    if input_type.is_batch() && !url.trim().is_empty() {
         if url.starts_with(PROVIDER_SCHEME_PREFIX) {
             return Err(TuliproxError::Config(format!(
                 "Batch input type '{input_type}' does not support provider:// URLs. \
@@ -1184,9 +1209,7 @@ pub async fn sanitize_sources_for_persist(mut source_config: SourcesConfigDto) -
                 });
             }
         }
-        if matches!(input.input_type, InputType::XtreamBatch | InputType::M3uBatch | InputType::StalkerBatch)
-            && is_csv_file(input.url.as_str())
-        {
+        if input.input_type.is_batch() && is_csv_file(input.url.as_str()) {
             if let Some(aliases) = &input.aliases {
                 if let Err(err) = csv_write_inputs(input.url.as_str(), aliases).await {
                     error!("Could not persist aliases to csv {}: {}", input.url, err);
@@ -1429,7 +1452,7 @@ mod tests {
         write_config_text_file,
     };
     use shared::{
-        model::{ConfigInputAliasDto, ConfigInputDto, ConfigPaths, InputType, SourcesConfigDto},
+        model::{ConfigInputDto, ConfigPaths, InputType, SourcesConfigDto},
         utils::Internable,
     };
     use std::path::Path;
@@ -1450,6 +1473,22 @@ mod tests {
             .to_string();
 
         assert!(error.contains("`video.download` is now `video.recording`"), "{error}");
+    }
+
+    #[test]
+    fn removed_library_settings_explain_the_upgrade() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("config.yml");
+        for (yaml, expected) in [
+            ("library:\n  enabled: false\n", "remove the top-level `library` block"),
+            ("schedules:\n  - type: LibraryScan\n    schedule: '0 0 * * * * *'\n", "remove the `LibraryScan` schedule"),
+        ] {
+            std::fs::write(&path, yaml).expect("write config");
+            let error = read_config_file(path.to_str().expect("utf-8 path"), false, false)
+                .expect_err("retired library settings must not load")
+                .to_string();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     #[tokio::test]
@@ -1666,30 +1705,38 @@ sources:
     }
 
     #[tokio::test]
-    async fn stalker_batch_loads_and_persists_csv_aliases() {
+    async fn xtream_batch_loads_and_persists_csv_aliases() {
         let dir = tempdir().expect("temp dir");
-        let path = dir.path().join("stalker.csv");
+        let path = dir.path().join("xtream.csv");
         std::fs::write(&path, "#name;username;password;url;max_connections\nalias;user;pass;http://portal.example;1\n")
             .expect("write csv");
 
-        let (_, aliases) = get_batch_aliases(InputType::StalkerBatch, path.to_string_lossy().as_ref())
-            .await
-            .expect("read batch")
-            .expect("stalker batch aliases");
+        let batch_url = format!("batch://{}", path.display());
+        let source_file = dir.path().join("source.yml");
+        let document =
+            format!("inputs:\n  - name: batch\n    type: xtream_batch\n    url: '{batch_url}'\nsources: []\n");
+        std::fs::write(&source_file, document).expect("write source.yml");
+        let mut sources =
+            super::read_sources_file_from_path(&source_file, true, true, None).await.expect("read Xtream batch source");
+        prepare_sources_batch(&mut sources, true).await.expect("load CSV batch aliases");
+        assert_eq!(sources.inputs[0].input_type, InputType::XtreamBatch);
+        let aliases = sources.inputs[0].aliases.as_mut().expect("resolve CSV aliases");
         assert_eq!(aliases.len(), 1);
-
-        let sources = SourcesConfigDto {
-            inputs: vec![ConfigInputDto {
-                input_type: InputType::StalkerBatch,
-                url: path.to_string_lossy().into_owned(),
-                aliases: Some(vec![ConfigInputAliasDto { name: "updated".intern(), ..Default::default() }]),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
+        aliases[0].name = "updated".intern();
         let sanitized = sanitize_sources_for_persist(sources).await;
         assert!(sanitized.inputs[0].aliases.is_none());
-        assert!(std::fs::read_to_string(path).expect("read persisted csv").contains("updated"));
+        assert!(std::fs::read_to_string(&path).expect("read persisted csv").contains("updated"));
+
+        let mut reloaded =
+            super::read_sources_file_from_path(&source_file, true, true, None).await.expect("reload persisted batch");
+        prepare_sources_batch(&mut reloaded, true).await.expect("reload CSV batch aliases");
+        let runtime = tuliprox_core::model::SourcesConfig::try_from(&reloaded).expect("promote batch account");
+        assert_eq!(runtime.inputs[0].input_type, InputType::Xtream);
+        assert_eq!(runtime.inputs[0].name.as_ref(), "batch");
+        assert_eq!(runtime.inputs[0].url, "http://portal.example");
+        assert_eq!(runtime.inputs[0].username.as_deref(), Some("user"));
+        assert_eq!(runtime.inputs[0].password.as_deref(), Some("pass"));
+        assert_eq!(runtime.inputs[0].max_connections, 1);
     }
 
     #[tokio::test]
@@ -1952,8 +1999,10 @@ api:
         let source_yml = r#"
 inputs:
   - name: demo
-    type: m3u
-    url: http://provider.example/test.m3u
+    type: xtream
+    url: http://provider.example
+    username: fixture
+    password: fixture
 sources:
   - inputs: [demo]
     targets:

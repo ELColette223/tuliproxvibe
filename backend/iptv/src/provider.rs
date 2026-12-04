@@ -1,21 +1,4 @@
-//! One shape for "fetch this input's playlist", whatever kind of provider it is.
-//!
-//! The three provider families in this crate were modelled three different ways — M3U as
-//! free functions, Xtream as free functions with a different arity, Stalker as a struct
-//! client whose orchestration lives in `tuliprox-processing` — and each returned a
-//! differently-shaped tuple. The dispatcher paid for that: a ninety-line `match` whose
-//! arms each hand-assembled a six-element tuple, padding the fields their provider did not
-//! produce with literal zeros and `false`s, and then destructured the lot positionally.
-//! Two of those six elements were dead on arrival.
-//!
-//! [`PlaylistFetch`] is that result with names, and [`PlaylistProvider`] is the one method
-//! every family can implement. Providers are constructed per-input with whatever they
-//! individually need — an event sink, a refresh mode — so `fetch` takes only what all of
-//! them take.
-//!
-//! Dispatch stays a `match` and stays statically dispatched: the win is that each arm now
-//! names one type instead of assembling a tuple by position.
-
+//! Common acquisition interface and outcomes for playlist providers.
 use crate::error::ProviderErrorKind;
 use shared::{
     error::TuliproxError,
@@ -23,7 +6,7 @@ use shared::{
 };
 use std::{future::Future, sync::Arc};
 use tuliprox_core::model::{
-    AppConfig, ClusterForceUpdate, ClusterUpdateAcceptance, ClusterUpdateRejection, Config, ConfigInput,
+    AppConfig, ClusterForceUpdate, ClusterUpdateAcceptance, ClusterUpdateRejection, ConfigInput,
 };
 
 /// What a provider produced for one input.
@@ -48,9 +31,6 @@ pub struct PlaylistFetch {
     pub force_updates: Vec<ClusterForceUpdate>,
     /// The provider wrote the playlist to disk itself, so the caller must not.
     pub persisted: bool,
-    /// The fetch stopped part-way and should be resumed rather than treated as a result.
-    /// Only the resumable Stalker refresh sets this.
-    pub partial: bool,
 }
 
 impl PlaylistFetch {
@@ -70,7 +50,7 @@ impl PlaylistFetch {
     #[must_use]
     pub fn failed(error: TuliproxError) -> Self { Self { errors: vec![error], ..Self::default() } }
 
-    /// A provider that has nothing to do for this input — a batch input whose members are
+    /// A provider that has nothing to do for this input - a batch input whose members are
     /// fetched individually, say. Distinct from a failure.
     #[must_use]
     pub fn nothing_to_do() -> Self { Self::default() }
@@ -111,17 +91,11 @@ impl PlaylistFetch {
         self
     }
 
-    #[must_use]
-    pub fn partial(mut self, partial: bool) -> Self {
-        self.partial = partial;
-        self
-    }
-
     /// Whether the fetch completed without technical errors. A fetch that produced no groups
-    /// and no errors counts as successful — an empty catalog is a legitimate answer. Quality
+    /// and no errors counts as successful - an empty catalog is a legitimate answer. Quality
     /// rejections are completed, nonfatal decisions and therefore do not make this false.
     #[must_use]
-    pub fn is_ok(&self) -> bool { self.errors.is_empty() && !self.partial }
+    pub fn is_ok(&self) -> bool { self.errors.is_empty() }
 
     /// The failure that most deserves attention, or `None` when there was none.
     ///
@@ -143,11 +117,9 @@ impl PlaylistFetch {
 
 /// Everything every provider needs, and nothing that only one of them does.
 ///
-/// Provider-specific inputs — the event sink, the Stalker refresh mode — belong to the
-/// provider value, which the dispatcher builds per input.
+/// Provider-specific parameters such as the event sink belong to the provider value.
 pub struct PlaylistFetchRequest<'a> {
     pub app_config: &'a Arc<AppConfig>,
-    pub config: &'a Arc<Config>,
     pub client: &'a reqwest::Client,
     pub input: &'a ConfigInput,
     /// Which Xtream clusters still need fetching. `None` means "whatever the input
@@ -166,27 +138,8 @@ pub trait PlaylistProvider {
     fn fetch(&self, request: &PlaylistFetchRequest<'_>) -> impl Future<Output = PlaylistFetch> + Send;
 }
 
-/// Plain M3U playlist over HTTP or from a file.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct M3uProvider;
-
-impl PlaylistProvider for M3uProvider {
-    fn name(&self) -> &'static str { "m3u" }
-
-    async fn fetch(&self, request: &PlaylistFetchRequest<'_>) -> PlaylistFetch {
-        let (groups, errors) = crate::m3u::download_m3u_playlist_for_update(
-            request.app_config,
-            request.client,
-            request.config,
-            request.input,
-        )
-        .await;
-        PlaylistFetch::groups(groups).with_errors(errors)
-    }
-}
-
-/// Xtream Codes player API. Carries the event sink because account state — expiry,
-/// suspension — is discovered during login and published as it is found.
+/// Xtream Codes player API. Carries the event sink to publish account expiry and suspension
+/// state discovered during login.
 pub struct XtreamProvider<'e, E> {
     events: &'e E,
 }
@@ -208,29 +161,6 @@ impl<E: shared::model::EventSink> PlaylistProvider for XtreamProvider<'_, E> {
             request.update_quality,
         )
         .await
-    }
-}
-
-/// A provider that is configured but cannot fetch — a catalog importer that does not exist
-/// yet, or a staged input that reached the dispatcher without being resolved.
-///
-/// Modelled as a provider rather than as a `match` arm returning a hand-built error so
-/// that "this input type produces nothing, and here is why" is one thing with one shape.
-pub struct UnsupportedProvider {
-    name: &'static str,
-    reason: String,
-}
-
-impl UnsupportedProvider {
-    #[must_use]
-    pub fn new(name: &'static str, reason: impl Into<String>) -> Self { Self { name, reason: reason.into() } }
-}
-
-impl PlaylistProvider for UnsupportedProvider {
-    fn name(&self) -> &'static str { self.name }
-
-    fn fetch(&self, _request: &PlaylistFetchRequest<'_>) -> impl Future<Output = PlaylistFetch> {
-        std::future::ready(PlaylistFetch::failed(TuliproxError::Download(self.reason.clone())))
     }
 }
 
@@ -258,13 +188,6 @@ mod tests {
         let fetch = PlaylistFetch::groups(Vec::new());
         assert!(fetch.is_ok());
         assert!(fetch.groups.is_empty());
-    }
-
-    #[test]
-    fn a_partial_fetch_is_not_reported_as_ok_even_without_errors() {
-        // The resumable Stalker refresh returns rows it has, with more to come; treating
-        // that as a complete result would cache a half-catalog.
-        assert!(!PlaylistFetch::groups(Vec::new()).partial(true).is_ok());
     }
 
     #[test]
@@ -316,7 +239,6 @@ mod tests {
 
         assert!(fetch.is_ok());
         assert!(fetch.errors.is_empty());
-        assert!(!fetch.partial);
         assert_eq!(fetch.quality_rejections, vec![rejection]);
     }
 }

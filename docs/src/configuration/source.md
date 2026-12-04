@@ -1,10 +1,12 @@
 # 🔌 Pillar 2: `source.yml` (Inputs, Panel API & Targets)
 
+> Findable terms: supported inputs, unsupported inputs, migration, Xtream Codes, Xtream batch CSV, Jellyfin, Emby, M3U output, STRM, HDHomeRun.
+
 The `source.yml` serves as the central orchestration hub for all data flows within Tuliprox.
 It defines the lifecycle of a stream—from the upstream provider to the end-user device—through three primary
 architectural layers:
 
-* **`providers` (Resilience Layer):** Defines backend endpoints and failover logic.
+* **`provider` (Resilience Layer):** Defines backend endpoints and failover logic.
   Use this to implement intelligent URL rotation and ensure high availability across multiple mirrors.
 * **`inputs` (Ingestion Layer):** Manages upstream data sources. This layer handles credential management, connection
   pooling via **Aliases**,
@@ -22,10 +24,10 @@ sources:
 ```
 
 | Block       | Description                                                           | Link                                                       |
-|:------------|:----------------------------------------------------------------------|:-----------------------------------------------------------|
+| :---------- | :-------------------------------------------------------------------- | :--------------------------------------------------------- |
 | `templates` | *(Legacy)* Inline templates for filter macros. Prefer `template.yml`. |                                                            |
 | `provider`  | Provider Failover & DNS Rotation definitions.                         | [See section](#1-provider-failover--dns-rotation-provider) |
-| `inputs`    | Data Sources (Providers, Files, Batches, Library).                    | [See section](#2-inputs-data-sources-inputs)               |
+| `inputs`    | Data Sources (Xtream, Xtream Batch, Jellyfin, Emby).                  | [See section](#2-inputs-data-sources-inputs)               |
 | `sources`   | Routing logic combining inputs to output targets.                     | [See section](#3-routing--targets-sources)                 |
 
 ---
@@ -61,7 +63,7 @@ provider:
 ### Provider Parameters (`provider[]`)
 
 | Parameter                       | Type   | Default               | Technical Impact                                                                                                                                                                                             |
-|:--------------------------------|:-------|:----------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :------------------------------ | :----- | :-------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                          | String | required              | Internal provider identifier referenced by `provider://<name>` URLs. Must be unique within the provider list.                                                                                                |
 | `urls`                          | List   | required              | Ordered failover URL list for this provider. Tuliprox rotates through these URLs within a request when failover is triggered.                                                                                |
 | `provider_url_selection_policy` | Enum   | `resume_last_working` | Controls how a new request chooses its starting URL. `resume_last_working` starts at the last successful URL. `restart_from_first` always begins again at `urls[0]` and only fails over within that request. |
@@ -70,7 +72,7 @@ provider:
 ### DNS Rotation Parameters (`provider.dns`)
 
 | Parameter          | Type | Default          | Technical Impact                                                                                                                                                                              |
-|:-------------------|:-----|:-----------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :----------------- | :--- | :--------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `refresh_secs`     | Int  | `300`            | The interval in seconds the background task resolves the hostnames. (Minimum effective value is 10).                                                                                          |
 | `prefer`           | Enum | `system`         | Which IP protocol to prefer during DNS resolution. Options: `system`, `ipv4`, `ipv6`.                                                                                                         |
 | `max_addrs`        | Int  | `None`           | Hard limit on the number of resolved IPs to retain per host.                                                                                                                                  |
@@ -101,12 +103,14 @@ Failover **DOES NOT** trigger on:
 
 * HTTP 401 / 403 (Authentication errors, to avoid rotating due to a banned account).
 
-### Binding a provider to an independent playlist
+<a id="binding-a-provider-to-an-independent-playlist"></a>
+
+### Binding a provider to mapped playback URLs
 
 A `provider://<name>` URL only resolves on an input that knows the profile `<name>`. An input learns it when its own
 `url` or one of its alias `url` values starts with `provider://`.
 
-If the playlist is fetched from a plain `http(s)://` URL (for example an independent playlist host) while the media
+If the Xtream catalog is fetched from a plain `http(s)://` URL while the media
 streams live on CDN hosts, a mapping can rewrite the channel URLs to `provider://cdn/...`. Without a binding, playback
 fails before the master playlist with `Provider config for 'cdn' not found in input '<input>'` (HTTP 503).
 
@@ -122,8 +126,10 @@ provider:
 
 inputs:
   - name: Provider
-    type: m3u
-    url: http://playlist.example.com/list.m3u?access_key=...
+    type: xtream
+    url: http://catalog.example.com:4000
+    username: "${env:PROVIDER_USER}"
+    password: "${env:PROVIDER_PASS}"
     playback_provider: cdn
 
 sources:
@@ -155,10 +161,6 @@ URLs resolvable and enables profile-aware failover and recovery across playback:
 
 * **HLS entry resolution**: Mapped `provider://<profile>/...` media URLs retain their profile; unknown profiles fail
   closed. Plain HTTP URLs remain unchanged.
-* **M3U catchup and archive**: Stream URLs maintain the `provider://` scheme and encoded query parameters through
-  playback resolution.
-* **Alias token lookup**: M3U alias accounts resolve upstream tokens from their own indexed streams rather than
-  spending root account credentials.
 * **Pinned session recovery**: Live HLS outage recovery cycles across alternative profile URLs within the active
   attempt without consuming duplicate retry budget.
 
@@ -166,19 +168,35 @@ Aliases inherit the binding.
 
 ## 2. Inputs (Data Sources) (`inputs`)
 
-An `input` represents an upstream provider or a local media library.
+Only four input types are supported: `xtream`, `xtream_batch`, `jellyfin`, and `emby`. These are the allowed values of
+`inputs[].type`; omitted values default to `xtream`, while explicit removed input types are rejected.
+
+<a id="25-staged-sources-staged"></a>
+
+### Migrating from a removed input type
+
+Explicit `m3u`, `m3u_batch`, `stalker`, `stalker_batch`, `library`, `staged`, `plex`, `silo`, and `plugin` inputs are
+rejected, even if disabled. They are not converted. Remove the old definition and any routing references to it, or set
+up a new supported connection with its own URL, credentials and settings. Merely changing the `type` does not turn an
+M3U playlist URL, a portal URL, a local path, or a plugin into an Xtream API. Move local media into a Jellyfin or Emby
+library if you want to import it, and remove the old `library:` block from `config.yml` and any `LibraryScan` schedule.
+
+This restriction does **not** change `sources[].targets[].output`. M3U is an independent output, alongside Xtream, STRM,
+HDHomeRun and [plugin outputs](../plugins/events-notifications-inputs.md#output-providers). Keep your output and user
+settings if they still point to the targets you want. HLS (`.m3u8`) remains a playback protocol; removing M3U playlist
+inputs does not remove HLS streaming or proxying.
 
 ```yaml
 inputs:
   - name: my_provider
     type: xtream
     url: provider://my_failover_provider
-    username: my_user
-    password: my_password
+    username: "${env:PROVIDER_USER}"
+    password: "${env:PROVIDER_PASS}"
     enabled: true
     sequential_group: 1
     cache_duration: 1d
-    persist: playlist_{}.m3u
+    persist: ./playlist_
     playback_provider: my_failover_provider # optional, see below
     method: GET
     exp_date: "2028-11-30 12:34:12"
@@ -186,64 +204,31 @@ inputs:
     options: { }
     epg: { }
     aliases: [ ]
-    panel_api: { }
 ```
+
+`provider://my_failover_provider` uses the named profile from the [provider section](#1-provider-failover--dns-rotation-provider).
+For a single server, use its HTTP(S) base URL instead, and omit `playback_provider` unless mapped playback URLs need it.
 
 ### Input Base Parameters
 
-| Parameter               | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                                                                                                                                                                                                                                                            |
-|:------------------------|:-------|:--------:|:--------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `name`                  | String | Yes      |         | Internal reference ID for Tuliprox. Must be strictly unique. Critical for persistent UUID generation!                                                                                                                                                                                                                                                                                                                                    |
-| `type`                  | Enum   | No       | `m3u`   | Allowed: `m3u`, `xtream`, `stalker`, `library`, `staged`, `emby`, `jellyfin`, `silo`, `plex` (see [Media server inputs](#27-media-server-inputs-plex-emby-jellyfin-silo)), [`plugin`](../plugins/events-notifications-inputs.md#input-providers), and `m3u_batch` / `xtream_batch` / `stalker_batch` (CSV offloading). Stalker inputs use the portal handshake/catalog flow instead of a plain playlist download.                        |
-| `url`                   | String | Yes      |         | The Provider URL. Tuliprox supports magic scheme prefixes: `http(s)://`, `file://`, `batch://`, and **`provider://my_failover_provider`** (for the Failover System above).                                                                                                                                                                                                                                                               |
-| `username` / `password` | String | Often    |         | Mandatory for `xtream` and for Stalker inputs using `credentials_only` or `mac_plus_credentials`. Stalker inputs using `mac_only` do not need them. `emby`, `jellyfin` and `silo` inputs may use them instead of a token (login bootstrap).                                                                                                                                                                                              |
-| `enabled`               | Bool   | No       | `true`  | If `false`, this input is completely ignored in all processing.                                                                                                                                                                                                                                                                                                                                                                          |
-| `sequential_group`      | Int    | No       |         | Optional non-zero process-wide group ID. With `process_parallel: true`, complete refreshes of inputs sharing an ID run one after another, including all Stalker page slices. Different groups and ungrouped inputs may overlap. Not valid for `staged` inputs; a staged overlay inherits its provider job.                                                                                                                               |
-| `cache_duration`        | String | No       | `0`     | **Crucial:** Determines how often Tuliprox actually downloads the raw list from the provider. At `1d` (1 day), Tuliprox serves from its local `.db` for 24 hours, even if you trigger hourly updates. This heavily protects against provider bans! Supported units are `s`, `m`, `h`, and `d`. If `cache_duration` is set, the cached provider playlist stored on disk is reused for subsequent updates instead of downloading it again. |
-| `persist`               | String | No       |         | Optional path template (e.g., `./playlist_{}.m3u`) to permanently store the downloaded raw provider list locally on your disk. The `{}` in the filename is filled with the current timestamp. For `m3u` use a full filename. For `xtream` use a prefix like `./playlist_`.                                                                                                                                                               |
-| `playback_provider`     | String | No       |         | Name of a global `provider` profile bound to this input for `provider://` URLs created by a mapping. Only needed when input and alias `url` values are plain `http(s)://`; see [Binding a provider to an independent playlist](#binding-a-provider-to-an-independent-playlist). Startup fails for unknown names.                                                                                                                         |
-| `method`                | Enum   | No       | `GET`   | HTTP Request method for playlist downloads (`GET` or `POST`).                                                                                                                                                                                                                                                                                                                                                                            |
-| `exp_date`              | Mixed  | No       |         | Expiration date as `"YYYY-MM-DD HH:MM:SS"` or Unix timestamp. In server mode, Tuliprox refreshes missing or soon-expiring Xtream account dates through the account's `player_api.php` credentials; see [Automatic Xtream Expiration Refresh](#automatic-xtream-expiration-refresh).                                                                                                                                                      |
-| `headers`               | Dict   | No       |         | Custom HTTP headers for the download (e.g., `User-Agent: My-Player`).                                                                                                                                                                                                                                                                                                                                                                    |
-| `epg`                   | Object | No       |         | Allows mapping of external XMLTV files (see [below](#input-subsections-object-keys)).                                                                                                                                                                                                                                                                                                                                                    |
-| `aliases`               | List   | No       |         | Connection pooling / Sub-accounts (see [below](#input-subsections-object-keys)).                                                                                                                                                                                                                                                                                                                                                         |
-| `staged`                | Object | No       |         | Staged overlay settings. Only valid when `type: staged` (see [below](#input-subsections-object-keys)).                                                                                                                                                                                                                                                                                                                                   |
-| `panel_api`             | Object | No       |         | Automated reseller account generation (see [below](#input-subsections-object-keys)).                                                                                                                                                                                                                                                                                                                                                     |
-| `media_server`          | Object | Yes*     |         | Settings of `plex`, `emby`, `jellyfin` and `silo` inputs: library selection, credentials and catalog options. *Mandatory for these input types only; see [Media server inputs](#27-media-server-inputs-plex-emby-jellyfin-silo).                                                                                                                                                                                                         |
-
-#### Minimal Stalker Input Example
-
-```yaml
-inputs:
-  - name: stalker_main
-    type: stalker
-    url: http://portal.example.com/c/
-    stalker:
-      auth_mode: mac_only
-      mag_preset: generic_safe
-      endpoint_preference: auto
-      device:
-        mac_address: '00:1A:79:12:34:56'
-    enabled: true
-```
-
-Stalker refreshes write pages into an unpublished generation. Live, VOD, series, and EPG selected for one refresh
-become active together only after the complete selection is durable. Until then, Tuliprox continues serving the
-previous complete snapshot; a first import exposes no partial catalog. A saved checkpoint resumes after restart.
-
-When `process_parallel` is enabled, progress messages include the input name. Targets wait for every enabled input in
-their source and begin as soon as that source is ready, without waiting for unrelated sources.
-
-Stalker playback is resolved on demand: the catalog is imported without materializing stream URLs, and a playback
-request runs `create_link` against the portal when the item has no usable URL yet. A stale portal session is
-re-handshaken once and the request is retried.
-
-Stalker supports four authentication modes:
-
-* `auto`: requires either a MAC address or a complete username/password pair.
-* `mac_only`: requires `stalker.device.mac_address`; username/password are ignored.
-* `credentials_only`: requires username and password; no MAC address is required.
-* `mac_plus_credentials`: requires both a MAC address and username/password.
+| Parameter               | Type   | Required        | Default  | Technical Impact & Background                                                                                                                                                                                                                                                                                                                                                                                                            |
+| :---------------------- | :----- | :-------------: | :------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                  | String | Yes             |          | Internal reference ID for Tuliprox. Must be strictly unique. Critical for persistent UUID generation!                                                                                                                                                                                                                                                                                                                                    |
+| `type`                  | Enum   | No              | `xtream` | Allowed: `xtream`, `xtream_batch` (local account CSV or inline aliases), `jellyfin` and `emby`.                                                                                                                                                                                                                                                                                                                                          |
+| `url`                   | String | Yes*            |          | Server base URL (`http://` or `https://`), `provider://<name>` for Xtream failover, or `batch://` for a local Xtream account CSV. *Omit only for an inline Xtream batch.*                                                                                                                                                                                                                                                                |
+| `username` / `password` | String | Depends on type |          | Required for an Xtream account. For CSV-backed batch inputs, set credentials in the CSV rows, not the parent input. Jellyfin and Emby can use a login instead of a token or API key.                                                                                                                                                                                                                                                     |
+| `enabled`               | Bool   | No              | `true`   | If `false`, this input is completely ignored in all processing.                                                                                                                                                                                                                                                                                                                                                                          |
+| `sequential_group`      | Int    | No              |          | Non-zero process-wide group ID. With `process_parallel: true`, complete refreshes of inputs sharing an ID run one after another. Different groups and ungrouped inputs may overlap.                                                                                                                                                                                                                                                      |
+| `cache_duration`        | String | No              | `0`      | **Crucial:** Determines how often Tuliprox actually downloads the raw list from the provider. At `1d` (1 day), Tuliprox serves from its local `.db` for 24 hours, even if you trigger hourly updates. This heavily protects against provider bans! Supported units are `s`, `m`, `h`, and `d`. If `cache_duration` is set, the cached provider playlist stored on disk is reused for subsequent updates instead of downloading it again. |
+| `persist`               | String | No              |          | Optional prefix (e.g., `./playlist_`) for persisting downloaded raw Xtream lists.                                                                                                                                                                                                                                                                                                                                                        |
+| `playback_provider`     | String | No              |          | Name of a global `provider` profile bound to this input for `provider://` URLs created by a mapping. Only needed when input and alias `url` values are plain `http(s)://`; see [Binding a provider to mapped playback URLs](#binding-a-provider-to-mapped-playback-urls). Startup fails for unknown names.                                                                                                                               |
+| `method`                | Enum   | No              | `GET`    | HTTP Request method for playlist downloads (`GET` or `POST`).                                                                                                                                                                                                                                                                                                                                                                            |
+| `exp_date`              | Mixed  | No              |          | Expiration date as `"YYYY-MM-DD HH:MM:SS"` or Unix timestamp. In server mode, Tuliprox refreshes missing or soon-expiring Xtream account dates through the account's `player_api.php` credentials; see [Automatic Xtream Expiration Refresh](#automatic-xtream-expiration-refresh).                                                                                                                                                      |
+| `headers`               | Dict   | No              |          | Custom HTTP headers for the download (e.g., `User-Agent: My-Player`).                                                                                                                                                                                                                                                                                                                                                                    |
+| `epg`                   | Object | No              |          | Allows mapping of external XMLTV files (see [below](#input-subsections-object-keys)).                                                                                                                                                                                                                                                                                                                                                    |
+| `aliases`               | List   | No              |          | Connection pooling / Sub-accounts (see [below](#input-subsections-object-keys)).                                                                                                                                                                                                                                                                                                                                                         |
+| `panel_api`             | Object | No              |          | Automated reseller account generation (see [below](#input-subsections-object-keys)).                                                                                                                                                                                                                                                                                                                                                     |
+| `media_server`          | Object | Yes*            |          | Library selection and credentials. *Mandatory for `jellyfin` and `emby` only.* See [Media server inputs](#27-media-server-inputs-jellyfin-emby).                                                                                                                                                                                                                                                                                         |
 
 #### Input URL Schemes (`inputs[].url`)
 
@@ -252,33 +237,24 @@ Depending on the prefix used, the engine switches between remote downloads, loca
 logic.
 
 | Scheme            | Target Type     | Technical Impact & Background                                                                                                                                                                                                                                                                                                 |
-|:------------------|:----------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :---------------- | :-------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`http(s)://`**  | Remote Server   | Standard method for downloading playlists from provider endpoints.                                                                                                                                                                                                                                                            |
-| **`file://`**     | Local Storage   | Reads a playlist directly from the host filesystem. Useful for manual backups or pre-processed files.                                                                                                                                                                                                                         |
 | **`provider://`** | Failover System | Resolves the URL via internal `provider` definitions. **Pro-Tip:** Use this to implement automatic rotation or failover between multiple mirrors/gateways of the same provider. New requests honor `provider_url_selection_policy`, so they can either resume from the last healthy URL or always restart from the first URL. |
 | **`batch://`**    | CSV File        | Dedicated scheme for bulk alias management. Points to a local `;` separated CSV file (e.g., `batch://./aliases.csv`).                                                                                                                                                                                                         |
 
-### Additional Notes
-
-* **Automatic Type Conversion:** If the input `type` is set to `m3u` or `xtream` but the `url` starts with the
-  `batch://` prefix,
-  Tuliprox automatically upgrades the input to `m3u_batch` or `xtream_batch` respectively.
-* **Batch Constraints:** For `m3u_batch` and `xtream_batch`, only **local** CSV sources are permitted.
-  You must use either the `batch://` scheme or a plain absolute/relative filesystem path.
-* **Protocol Restrictions:** To ensure stability in batch processing, URI schemes such as `provider://`, `http(s)://`,
-  or `file://` are strictly rejected when used within a batch context.
+For local Xtream CSVs, use a `batch://` URL. The same prefix on a supported `type: xtream` definition selects Xtream
+batch processing; it never converts a removed input type. See [Batch CSV Offloading](#batch-csv-offloading-batch).
 
 ### Input Subsections (Object Keys)
 
-| Block          | Description                                                                                 | Link                                                                       |
-|:---------------|:--------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------|
-| `headers`      | Custom HTTP request headers for playlist and EPG downloads.                                 | [See Headers](#21-headers-headers)                                         |
-| `options`      | Behavior controls for metadata resolution, stream probing, and skip logic.                  | [See Options](#22-input-options-options)                                   |
-| `epg`          | XMLTV source management and Smart Match fuzzy logic settings.                               | [See EPG](#23-epg-assignment--smart-match-epg)                             |
-| `aliases`      | Connection pooling for multiple subscriptions from the same provider.                       | [See Aliases](#24-provider-aliases-aliases--batch)                         |
-| `staged`       | Overlay settings for first-class staged inputs.                                             | [See Staged](#25-staged-sources-staged)                                    |
-| `panel_api`    | Automated reseller panel integration (provisioning/renewal).                                | [See Panel API](#26-provider-panel-api-panel_api)                          |
-| `media_server` | Library selection, credentials and catalog options of Plex, Emby, Jellyfin and Silo inputs. | [See Media server inputs](#27-media-server-inputs-plex-emby-jellyfin-silo) |
+| Block          | Description                                                                | Link                                                             |
+| :------------- | :------------------------------------------------------------------------- | :--------------------------------------------------------------- |
+| `headers`      | Custom HTTP request headers for playlist and EPG downloads.                | [See Headers](#21-headers-headers)                               |
+| `options`      | Behavior controls for metadata resolution, stream probing, and skip logic. | [See Options](#22-input-options-options)                         |
+| `epg`          | XMLTV source management and Smart Match fuzzy logic settings.              | [See EPG](#23-epg-assignment--smart-match-epg)                   |
+| `aliases`      | Connection pooling for multiple subscriptions from the same provider.      | [See Aliases](#24-provider-aliases-aliases--batch)               |
+| `panel_api`    | Automated reseller panel integration (provisioning/renewal).               | [See Panel API](#26-provider-panel-api-panel_api)                |
+| `media_server` | Library selection, credentials and catalog options for Jellyfin and Emby.  | [See Media server inputs](#27-media-server-inputs-jellyfin-emby) |
 
 ---
 
@@ -288,7 +264,7 @@ Allows the injection of custom HTTP headers into outgoing requests for this spec
 This is often required for providers that enforce `User-Agent` whitelisting or specific authorization tokens.
 
 | Parameter       | Type   | Technical Impact & Background                                        |
-|:----------------|:-------|:---------------------------------------------------------------------|
+| :-------------- | :----- | :------------------------------------------------------------------- |
 | `User-Agent`    | String | Mimics a specific player or browser to prevent 403 Forbidden errors. |
 | `Authorization` | String | Manual token injection if required by the upstream API.              |
 | `Referer`       | String | Can be used to bypass basic hotlink protections.                     |
@@ -296,7 +272,7 @@ This is often required for providers that enforce `User-Agent` whitelisting or s
 ```yaml
 headers:
   User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Tuliprox/3.0"
-  X-Custom-Auth: "my-secret-token"
+  X-Custom-Auth: "${env:PROVIDER_HEADER_TOKEN}"
 ```
 
 > **Note:** Some Flussonic providers select the catch-up format by `User-Agent`. With a VLC User-Agent (for example
@@ -305,12 +281,6 @@ headers:
 > (`Lavf/…`) receives a combined MPEG-TS rendition that plays. If catch-up stops at the fMP4 initialization
 > object, set a non-VLC `User-Agent` for this input. Then check that live and VOD playback still work, because
 > some providers require a specific User-Agent.
->
-> A per-channel `#EXTVLCOPT:http-user-agent` directive in the provider playlist overrides the input `User-Agent`
-> on catch-up HLS requests. If a channel sets this directive to a VLC User-Agent, the input header has no effect
-> for that channel. Change the directive to a non-VLC User-Agent as well, for example in a local copy of the
-> playlist.
-
 ---
 
 ### 2.2 Input Options (`options`)
@@ -318,86 +288,33 @@ headers:
 Controls the behavior during download and asynchronous metadata resolution (see the *Metadata Update* chapter) for this
 specific provider.
 
-| Parameter                                  | Type     | Default | Technical Impact & Background                                                                                                                                                                                                          |
-|:-------------------------------------------|:---------|:--------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `skip_live` / `skip_vod` / `skip_series`   | Bool     | `false` | Immediately ignores entire categories during Xtream or Stalker ingestion. Saves massive amounts of RAM and runtime if you only want specific clusters from a provider.                                                                 |
-| `update_quality.live` / `.vod` / `.series` | Int      | `0`     | Rejects an Xtream, Stalker, or parsed M3U cluster when its item count differs too much from the last accepted cluster. Values are percentages from `0` through `100`; `0` disables the guard.                                          |
-| `xtream_live_stream_without_extension`     | Bool     | `false` | Strips `.ts` from generated stream URLs.                                                                                                                                                                                               |
-| `xtream_live_stream_use_prefix`            | Bool     | `true`  | Injects the `/live/` prefix into URLs.                                                                                                                                                                                                 |
-| `disable_hls_streaming`                    | Bool     | `false` | Rewrites live `.m3u8` requests to `.ts` and bypasses Tuliprox HLS handling.                                                                                                                                                            |
-| `flussonic_hls_catchup`                    | String   | `native`| M3U Flussonic HLS catch-up mode: `native` or `bounded_archive`. See below.                                                                                                                                                             |
-| `flussonic_hls_catchup_max_duration_secs`  | Int      | `14400` | Maximum origin window in seconds for generated `bounded_archive` sources (1–604800). Longer player ranges are capped; explicit sources and native streams are unaffected.                                                              |
-| `user_agent_stream_index`                  | Bool     | `false` | Appends a process-local stream index to upstream `User-Agent` requests (e.g. `VLC/3.0 42`), keeping it stable for the session.                                                                                                         |
-| `flussonic_hls_audio_tracks`               | Bool     | `false` | Labels fragmented-MP4 HLS objects below Flussonic `tracks-a<N>` paths as `audio/mp4` when the provider sends no specific `Content-Type`. Enable only for Flussonic sources.                                                            |
-| `resolve_tmdb`                             | Bool     | `false` | Enables TMDB queries for this specific input based on parsed titles to fill missing posters and release years.                                                                                                                         |
-| `resolve_background`                       | Bool     | `true`  | Metadata scans run asynchronously in the background so the general playlist update (which blocks clients) finishes instantly.                                                                                                          |
-| `resolve_series` / `resolve_vod`           | Bool     | `false` | Fetches missing details like Plot or Cast via the Provider's API (`get_vod_info` / `get_series_info`).                                                                                                                                 |
-| `probe_series` / `probe_vod`               | Bool     | `false` | Allows explicit FFprobe analysis of movies or entire TV show seasons.                                                                                                                                                                  |
-| `probe_live`                               | Bool     | `false` | Allows FFprobe to periodically tap into Live-TV streams in the background.                                                                                                                                                             |
-| `probe_live_interval_hours`                | Int      | `120`   | Interval after which a Live stream is re-analyzed (Important as backup streams often change resolutions).                                                                                                                              |
-| `resolve_delay` / `probe_delay`            | Int      | `2`     | **Ban Protection:** Hard wait time (in seconds) between API or Probe requests to the *same* provider! Prevents API spamming.                                                                                                           |
-| `resolve_filter`                           | String   | -       | Filter expression to selectively resolve only entries matching the condition. Uses the same Filter syntax.                                                                                                                             |
-| `probe_filter`                             | String   | -       | Filter expression to selectively probe only entries matching the condition. Uses the same Filter syntax.                                                                                                                               |
-| `default_container_extension`              | String   | `mp4`   | Extension published when neither the provider nor the stream URL states one (default `mp4`). Applied at delivery, never stored; a configured value replaces the default but never overrides a provider value. Needed for Stalker VOD.  |
-| `container_extension_sampling`             | Object   | off     | Opt-in Stalker-only sampling of the portal's playback answer to learn VOD container extensions. See below.                                                                                                                             |
-
-For M3U inputs, `flussonic_hls_catchup: bounded_archive` generates a `catchup-source` for live entries with
-`catchup="fs"`, no existing source, and a `/CHANNEL/mono.m3u8` URL. The generated URL uses
-`/CHANNEL/archive-{utc}-{duration}.m3u8` and preserves the scheme, host, and query string, including tokens.
-When the live entry is mapped to a playback provider and the generated template matches one of its URLs, archive
-requests use that provider with its selection policy and failover; explicit sources keep their destination.
-The live URL, explicit sources, other URL forms, and native TS entries remain unchanged. Archive requests use
-a validated start and positive duration, capped to `flussonic_hls_catchup_max_duration_secs` (four hours by default).
-Shorter requests retain their duration. The seven-day safety limit and HLS session identity use the capped range,
-so selecting an older programme with `lutc` set to the current timestamp does not request the entire archive.
-Changes to this option take effect after a playlist refresh. Missing archives are unavailable without a
-fallback to live playback or moving timeshift playlists. Omit the option or set `native` to retain native behavior.
+| Parameter                                  | Type   | Default | Technical Impact & Background                                                                                                                                                                                 |
+| :----------------------------------------- | :----- | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `skip_live` / `skip_vod` / `skip_series`   | Bool   | `false` | Immediately ignores entire categories during Xtream ingestion. Saves massive amounts of RAM and runtime if you only want specific clusters from a provider.                                                   |
+| `update_quality.live` / `.vod` / `.series` | Int    | `0`     | Rejects an Xtream cluster when its item count differs too much from the last accepted cluster. Values are percentages from `0` through `100`; `0` disables the guard.                                         |
+| `xtream_live_stream_without_extension`     | Bool   | `false` | Strips `.ts` from generated stream URLs.                                                                                                                                                                      |
+| `xtream_live_stream_use_prefix`            | Bool   | `true`  | Injects the `/live/` prefix into URLs.                                                                                                                                                                        |
+| `disable_hls_streaming`                    | Bool   | `false` | Rewrites live `.m3u8` requests to `.ts` and bypasses Tuliprox HLS handling.                                                                                                                                   |
+| `user_agent_stream_index`                  | Bool   | `false` | Appends a process-local stream index to upstream `User-Agent` requests (e.g. `VLC/3.0 42`), keeping it stable for the session.                                                                                |
+| `flussonic_hls_audio_tracks`               | Bool   | `false` | Labels fragmented-MP4 HLS objects below Flussonic `tracks-a<N>` paths as `audio/mp4` when the provider sends no specific `Content-Type`. Enable only for Flussonic sources.                                   |
+| `resolve_tmdb`                             | Bool   | `false` | Enables TMDB queries for this specific input based on parsed titles to fill missing posters and release years.                                                                                                |
+| `resolve_background`                       | Bool   | `true`  | Metadata scans run asynchronously in the background so the general playlist update (which blocks clients) finishes instantly.                                                                                 |
+| `resolve_series` / `resolve_vod`           | Bool   | `false` | Fetches missing details like Plot or Cast via the Provider's API (`get_vod_info` / `get_series_info`).                                                                                                        |
+| `probe_series` / `probe_vod`               | Bool   | `false` | Allows explicit FFprobe analysis of movies or entire TV show seasons.                                                                                                                                         |
+| `probe_live`                               | Bool   | `false` | Allows FFprobe to periodically tap into Live-TV streams in the background.                                                                                                                                    |
+| `probe_live_interval_hours`                | Int    | `120`   | Interval after which a Live stream is re-analyzed (Important as backup streams often change resolutions).                                                                                                     |
+| `resolve_delay` / `probe_delay`            | Int    | `2`     | **Ban Protection:** Hard wait time (in seconds) between API or Probe requests to the *same* provider! Prevents API spamming.                                                                                  |
+| `resolve_filter`                           | String | -       | Filter expression to selectively resolve only entries matching the condition. Uses the same Filter syntax.                                                                                                    |
+| `probe_filter`                             | String | -       | Filter expression to selectively probe only entries matching the condition. Uses the same Filter syntax.                                                                                                      |
+| `default_container_extension`              | String | `mp4`   | Extension published when neither the provider nor the stream URL states one (default `mp4`). Applied at delivery, never stored; a configured value replaces the default but never overrides a provider value. |
 
 > **Note:** For `resolve_vod` and `resolve_series`, data is cached per input and only new or changed entries are
 > updated.
 
-#### Stalker container extension sampling
-
-A Stalker portal names a movie's container only in its playback answer (`create_link`), so the playlist serves the
-configured `default_container_extension` until something asks the portal. This opt-in block asks for the movies that
-still have no extension and publishes what the portal answers.
-
-```yaml
-inputs:
-  - name: stalker-portal
-    type: stalker
-    url: http://portal.example/stalker_portal/c/
-    options:
-      container_extension_sampling:
-        enabled: true            # default false
-        max_calls_per_update: 20 # default 20, maximum 200
-        min_interval_secs: 3     # default 3, minimum 1
-        stop_after_refusals: 2   # default 2, minimum 1
-```
-
-The run starts after a playlist update of that input, in the background, and never inside a client request. It:
-
-* samples only movies whose provider value and URL state no extension and that have no sampled value yet,
-* calls `create_link` through the input's Stalker account, never opening a media stream,
-* makes at most `max_calls_per_update` calls, waits at least `min_interval_secs` between two calls, and stops the run
-  after `stop_after_refusals` consecutive auth or rate refusals (401/403/429),
-* does not run while the input is in maintenance or when its update failed, and never retries inside a run.
-
-Learned values are stored in a per-input ledger file, `container_extension_ledger.json` beside the published Stalker
-catalog, independent of the import, and are pruned when their items disappear from the catalog. Delivery order becomes:
-provider value, URL extension, sampled value, configured `default_container_extension`, built-in `mp4`. Every published
-token is canonical. Delete the ledger file to forget all sampled values; set `enabled: false` to stop sampling
-altogether.
-
-> **Note:** This is the only option that sends Stalker requests beyond the playlist import. Leave it off unless the
-> provider tolerates the extra calls; the answers are also what makes `default_container_extension` unnecessary.
-
 #### Update quality guard
 
 `update_quality` protects Live, VOD, and Series clusters from unexpectedly small or large provider responses. It is
-available for Xtream, expanded Xtream batch inputs, staged Xtream inputs, Stalker, expanded Stalker batch inputs, and
-M3U inputs. For M3U, the downloaded document is partitioned by the parsed content cluster before the guard is evaluated;
-accepted candidate clusters and retained previous clusters are combined before persistence.
+available for Xtream and expanded Xtream batch inputs.
 
 ```yaml
 inputs:
@@ -420,11 +337,9 @@ Each value is a minimum percentage of similarity between the previous and candid
 * `100` accepts only an identical item count.
 
 With no previous cluster, the first non-empty candidate is accepted as the baseline; an empty candidate is not. A
-rejected Xtream cluster retains its active cluster database and associated categories. A rejected Stalker cluster keeps
-its previous active manifest entry and generation. Accepted clusters from the same update continue to publication, so
-target processing receives newly accepted clusters together with retained clusters. The input remains usable and the
-overall update is reported as partial. For Xtream, only the rejected cluster is marked for retry in the input cache;
-Stalker continues to use its existing requested selection and refresh lifecycle.
+rejected Xtream cluster retains its active cluster database and associated categories. Accepted clusters from the same
+update continue to publication, so targets receive newly accepted clusters together with retained clusters. The input
+remains usable and the update is reported as partial. Only the rejected cluster is marked for retry in the input cache.
 
 #### Minimal Xtream MPEG-TS Example
 
@@ -457,30 +372,6 @@ inputs:
 The resulting upstream requests use a value such as `User-Agent: VLC/3.0 42`. The counter is global to the running
 Tuliprox process and uses a 64-bit value to avoid reusing an index while an older session is still active. It starts
 again when the process restarts. Shared playback uses the identity of the shared upstream session.
-
-#### Stalker playback notes
-
-* Stalker playlist preview in the Web UI now works through the same protected playlist endpoints used for other input types.
-* Stalker items are imported with their portal metadata and playback descriptor but without a materialized stream URL, so the
-  exported playlist never exposes the raw portal `cmd`.
-* Playback resolves the item on demand: the reverse-proxy path runs `create_link` for the item's descriptor candidates and
-  falls back to the item's stored `cmd` when no descriptor candidate is usable.
-* Temp-link variants (`nginx_secure_link`, `flussonic_tmp_link`, `wowza_tmp_link`) are persisted as explicit playback modes
-  and reused during runtime refresh, instead of being flattened into a generic direct-URL path.
-* Runtime refresh reuses a cached Stalker client per input configuration and treats the session TTL as a soft re-handshake boundary.
-  A portal that rejects the session (HTTP 401/403/204/456, or a `code` 44 / 440..449 body) triggers one re-handshake and retry;
-  a portal that refuses the request again is reported with the portal's reason in the log.
-* A playback request only ever reads the published catalog generation. If the input has no published catalog for the configured
-  portal identity, playback fails with a log line naming that input instead of starting or discarding a refresh.
-* Stalker EPG import also consumes the portal bulk-EPG endpoint during processing.
-* The bulk-EPG path is streamed and batch-persisted to reduce peak memory pressure on large portals, but portal-specific
-  tuning for pathological datasets is still a separate follow-up topic.
-* Supported Stalker playback transports are currently `http` and `https` only. `rtmp://` / `rtsp://` commands are rejected
-  explicitly because Tuliprox's reverse-proxy path does not relay those schemes.
-* Fresh temp-link resolution is implemented. The still-open edge case is whether a specific portal also requires extra forwarded
-  cookies or headers on the final media request after temp-link resolution.
-
----
 
 ### 2.3 EPG Assignment & Smart Match (`epg`)
 
@@ -517,9 +408,9 @@ sources:
               cine-plus-festival.test: 7
 ```
 
-`festival-live` is an ordinary live input: set its M3U `tvg-id` to `cine-plus-festival.test`, give it a playable live
-URL, and set `epg.sources[].url` to the XMLTV file. `movies` can be a [local library](local-library.md) or an existing
-VOD input. Use the published guide ID as the key. Empty IDs and IDs with surrounding whitespace are rejected.
+`festival-live` is an Xtream input. Match the live channel to `cine-plus-festival.test` in the XMLTV guide from
+`epg.sources[].url`. `movies` can be an Xtream VOD input or a Jellyfin or Emby input. Use the published guide ID as the key.
+Empty IDs and IDs with surrounding whitespace are rejected.
 With `lowercase_ids: true`, write ASCII letters in lowercase. With `adopt_guide_id_case: false`, a playlist ID of
 `festival.mix` still matches a guide key of `Festival.Mix`; neither output changes spelling. In this mode, do not
 configure two keys differing only in ASCII case: the playlist alias would be ambiguous.
@@ -615,13 +506,13 @@ epg:
 
 | Parameter           | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                                          |
 | :------------------ | :----- | :------: | :------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`type`**          | Enum   |    No    | `xmltv` | Defines the source format. Supported values are `xmltv` and `ics`. Existing configurations without `type` are treated as `xmltv`.                                                                                      |
-| **`url`**           | String |   Yes    |         | The EPG source URL or local path. For XMLTV sources, use **`auto`** with Xtream inputs to automatically generate the native XMLTV URL using your credentials. For ICS sources, this points to an `.ics` calendar file. |
-| **`priority`**      | Int    |    No    | `0`     | Determines the lookup order. **Lower numbers have higher priority.** For example, `-2` is processed before `0`. Use negative numbers for primary sources.                                                              |
-| **`logo_override`** | Bool   |    No    | `false` | If set to `true`, channel logos from the provider are replaced by icons found in the EPG source. This mainly applies to XMLTV sources.                                                                                 |
+| **`type`**          | Enum   | No       | `xmltv` | Defines the source format. Supported values are `xmltv` and `ics`. Existing configurations without `type` are treated as `xmltv`.                                                                                      |
+| **`url`**           | String | Yes      |         | The EPG source URL or local path. For XMLTV sources, use **`auto`** with Xtream inputs to automatically generate the native XMLTV URL using your credentials. For ICS sources, this points to an `.ics` calendar file. |
+| **`priority`**      | Int    | No       | `0`     | Determines the lookup order. **Lower numbers have higher priority.** For example, `-2` is processed before `0`. Use negative numbers for primary sources.                                                              |
+| **`logo_override`** | Bool   | No       | `false` | If set to `true`, channel logos from the provider are replaced by icons found in the EPG source. This mainly applies to XMLTV sources.                                                                                 |
 | **`channel_id`**    | String | ICS only |         | Required for `type: ics`. Defines the generated XMLTV channel ID for the imported calendar. Playlist entries can reference this value through their EPG ID or receive it through Smart Match.                          |
-| **`channel_title`** | String |    No    |         | Optional display name for the generated ICS EPG channel. If omitted, `channel_id` is used as fallback. This value is also used as a Smart Match candidate.                                                             |
-| **`match_names`**   | List   |    No    | `[]`    | Optional additional names for matching the generated ICS channel to playlist entries. Useful when the playlist channel name differs from the calendar title, for example `F1`, `Formula One`, or `Formel 1`.           |
+| **`channel_title`** | String | No       |         | Optional display name for the generated ICS EPG channel. If omitted, `channel_id` is used as fallback. This value is also used as a Smart Match candidate.                                                             |
+| **`match_names`**   | List   | No       | `[]`    | Optional additional names for matching the generated ICS channel to playlist entries. Useful when the playlist channel name differs from the calendar title, for example `F1`, `Formula One`, or `Formel 1`.           |
 | **`ics`**           | Object | ICS only |         | Additional configuration for `type: ics`. See [ICS Calendar Source Parameters](#ics-calendar-source-parameters-ics).                                                                                                   |
 
 #### Shared EPG downloads
@@ -676,7 +567,7 @@ An ICS source creates exactly one virtual EPG channel. It does **not** create a 
 * Smart Match matches the playlist channel name against `channel_id`, `channel_title`, or `match_names`.
 
 The generated programmes are written into the regular XMLTV output. M3U and Xtream use the same internal
-`epg_channel_id` assignment, so the same `channel_id` works for both input types. If an Xtream provider supplies a valid
+`epg_channel_id` assignment, so the same `channel_id` works for both output formats. If an Xtream provider supplies a valid
 but unwanted EPG ID, use a mapping rule to overwrite the stream's EPG ID with the ICS `channel_id`.
 
 Example using the public Formula 1 calendar:
@@ -710,7 +601,8 @@ epg:
           min_gap_minutes: 1
 ```
 
-A playlist channel can then be linked explicitly by using the generated EPG channel ID:
+Match the input channel to the generated EPG channel ID (`f1.calendar`). If the target publishes M3U, the generated
+playlist entry shows that ID as `tvg-id`:
 
 ```m3u
 #EXTINF:-1 tvg-id="f1.calendar" tvg-name="Formula 1",Formula 1
@@ -722,15 +614,15 @@ values are configured through `channel_title` or `match_names`.
 
 #### ICS Calendar Source Parameters (`ics`)
 
-| Parameter                    | Type   | Required | Default    | Technical Impact & Background                                                                                                                                    |
-| :--------------------------- | :----- | :------: | :--------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`timezone`**               | String |    No    | `UTC`      | Fallback timezone for floating ICS timestamps and the local dummy block calculation. Use an IANA zone such as `Europe/Budapest`, `UTC`, or `America/New_York`.   |
-| **`event`**                  | Object |    No    |            | Controls how calendar events are mapped to programme title and description. See [ICS Event Mapping](#ics-event-mapping-event).                                   |
-| **`dummy`**                  | Object |    No    |            | Controls optional gap filling with generated dummy programme entries. See [ICS Dummy Gap Filling](#ics-dummy-gap-filling-dummy).                                 |
-| **`include_cancelled`**      | Bool   |    No    | `false`    | If set to `true`, calendar events with `STATUS:CANCELLED` are imported. By default, cancelled events are skipped.                                                |
-| **`max_events`**             | Int    |    No    | `50000`    | Safety budget for encountered `VEVENT` blocks, including invalid or skipped events. Parsing stops when the budget is exhausted. Hard cap: `200000`.              |
-| **`max_download_bytes`**     | Int    |    No    | `10485760` | Maximum downloaded ICS size in bytes. The default is 10 MiB. Hard cap: `52428800` (50 MiB).                                                                      |
-| **`max_decompressed_bytes`** | Int    |    No    | `20971520` | Maximum decompressed ICS size in bytes. The default is 20 MiB. Hard cap: `104857600` (100 MiB).                                                                  |
+| Parameter                    | Type   | Required | Default    | Technical Impact & Background                                                                                                                                  |
+| :--------------------------- | :----- | :------: | :--------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`timezone`**               | String | No       | `UTC`      | Fallback timezone for floating ICS timestamps and the local dummy block calculation. Use an IANA zone such as `Europe/Budapest`, `UTC`, or `America/New_York`. |
+| **`event`**                  | Object | No       |            | Controls how calendar events are mapped to programme title and description. See [ICS Event Mapping](#ics-event-mapping-event).                                 |
+| **`dummy`**                  | Object | No       |            | Controls optional gap filling with generated dummy programme entries. See [ICS Dummy Gap Filling](#ics-dummy-gap-filling-dummy).                               |
+| **`include_cancelled`**      | Bool   | No       | `false`    | If set to `true`, calendar events with `STATUS:CANCELLED` are imported. By default, cancelled events are skipped.                                              |
+| **`max_events`**             | Int    | No       | `50000`    | Safety budget for encountered `VEVENT` blocks, including invalid or skipped events. Parsing stops when the budget is exhausted. Hard cap: `200000`.            |
+| **`max_download_bytes`**     | Int    | No       | `10485760` | Maximum downloaded ICS size in bytes. The default is 10 MiB. Hard cap: `52428800` (50 MiB).                                                                    |
+| **`max_decompressed_bytes`** | Int    | No       | `20971520` | Maximum decompressed ICS size in bytes. The default is 20 MiB. Hard cap: `104857600` (100 MiB).                                                                |
 
 `timezone` must be a valid IANA timezone known to Tuliprox, for example `UTC`, `Europe/Budapest`, or
 `America/New_York`.
@@ -750,10 +642,10 @@ ics:
 
 | Parameter                | Type   | Required | Default         | Technical Impact & Background                                                           |
 | :----------------------- | :----- | :------: | :-------------- | :-------------------------------------------------------------------------------------- |
-| **`title`**              | String |    No    | `{summary}`     | Template used for the generated programme title.                                        |
-| **`description`**        | String |    No    | `{description}` | Template used for the generated programme description.                                  |
-| **`include_location`**   | Bool   |    No    | `false`         | Appends the ICS `LOCATION` value to the generated programme description when available. |
-| **`include_categories`** | Bool   |    No    | `false`         | Appends ICS `CATEGORIES` to the generated programme description when available.         |
+| **`title`**              | String | No       | `{summary}`     | Template used for the generated programme title.                                        |
+| **`description`**        | String | No       | `{description}` | Template used for the generated programme description.                                  |
+| **`include_location`**   | Bool   | No       | `false`         | Appends the ICS `LOCATION` value to the generated programme description when available. |
+| **`include_categories`** | Bool   | No       | `false`         | Appends ICS `CATEGORIES` to the generated programme description when available.         |
 
 Supported template variables:
 
@@ -784,12 +676,12 @@ Tuliprox converts all imported calendar events into the internal EPG time format
 
 Supported ICS time forms:
 
-| ICS Time Form                                  | Behavior                                                                 |
-| :--------------------------------------------- | :----------------------------------------------------------------------- |
-| `DTSTART:20260306T123000Z`                     | Treated as UTC.                                                          |
-| `DTSTART;TZID=Europe/Berlin:20260306T1230`     | Interpreted in the specified `TZID` timezone and converted internally.   |
-| `DTSTART:20260306T123000`                      | Treated as a floating timestamp and interpreted using `ics.timezone`.    |
-| `DTSTART;VALUE=DATE:20260306`                  | All-day events. These are ignored.                                       |
+| ICS Time Form                              | Behavior                                                               |
+| :----------------------------------------- | :--------------------------------------------------------------------- |
+| `DTSTART:20260306T123000Z`                 | Treated as UTC.                                                        |
+| `DTSTART;TZID=Europe/Berlin:20260306T1230` | Interpreted in the specified `TZID` timezone and converted internally. |
+| `DTSTART:20260306T123000`                  | Treated as a floating timestamp and interpreted using `ics.timezone`.  |
+| `DTSTART;VALUE=DATE:20260306`              | All-day events. These are ignored.                                     |
 
 For regular programme entries, an ICS event must provide a valid start and end time. `DTEND` is preferred. If `DTEND`
 is missing, Tuliprox may use `DURATION` when present. Events without a usable end time are skipped. For template
@@ -829,13 +721,13 @@ ics:
 
 | Parameter             | Type   | Required | Default              | Technical Impact & Background                                                                                                                                      |
 | :-------------------- | :----- | :------: | :------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`enabled`**         | Bool   |    No    | `false`              | Enables generation of dummy programme entries for gaps without real events.                                                                                        |
-| **`title`**           | String |    No    | `No programme entry` | Programme title for generated dummy entries.                                                                                                                       |
-| **`description`**     | String |    No    | empty                | Programme description for generated dummy entries.                                                                                                                 |
-| **`days_past`**       | Int    |    No    | `1`                  | Number of days before the current day for which dummy entries are generated.                                                                                       |
-| **`days_future`**     | Int    |    No    | `14`                 | Number of days after the current day for which dummy entries are generated.                                                                                        |
-| **`block_hours`**     | Int    |    No    | `4`                  | Size of the local dummy blocks in hours. The value must divide 24 evenly. For example: `1`, `2`, `3`, `4`, `6`, `8`, or `12`.                                      |
-| **`min_gap_minutes`** | Int    |    No    | `1`                  | Minimum gap length required to generate a dummy entry. Smaller gaps are ignored to avoid tiny placeholder programmes caused by second-level timestamp differences. |
+| **`enabled`**         | Bool   | No       | `false`              | Enables generation of dummy programme entries for gaps without real events.                                                                                        |
+| **`title`**           | String | No       | `No programme entry` | Programme title for generated dummy entries.                                                                                                                       |
+| **`description`**     | String | No       | empty                | Programme description for generated dummy entries.                                                                                                                 |
+| **`days_past`**       | Int    | No       | `1`                  | Number of days before the current day for which dummy entries are generated.                                                                                       |
+| **`days_future`**     | Int    | No       | `14`                 | Number of days after the current day for which dummy entries are generated.                                                                                        |
+| **`block_hours`**     | Int    | No       | `4`                  | Size of the local dummy blocks in hours. The value must divide 24 evenly. For example: `1`, `2`, `3`, `4`, `6`, `8`, or `12`.                                      |
+| **`min_gap_minutes`** | Int    | No       | `1`                  | Minimum gap length required to generate a dummy entry. Smaller gaps are ignored to avoid tiny placeholder programmes caused by second-level timestamp differences. |
 
 Dummy entries never replace real programme entries. They only fill uncovered time ranges.
 
@@ -904,12 +796,12 @@ Sensitive request data, such as credentials and authorization headers, is saniti
 
 Additional parser limits are enforced regardless of the configured values:
 
-| Limit | Hard Cap |
-| :---- | :------- |
-| Physical or unfolded ICS line length | 128 KiB |
-| Properties per `VEVENT` | 256 |
-| Imported `SUMMARY` text | 4 KiB, truncated at a UTF-8 boundary |
-| Imported `DESCRIPTION` text | 64 KiB, truncated at a UTF-8 boundary |
+| Limit                                | Hard Cap                              |
+| :----------------------------------- | :------------------------------------ |
+| Physical or unfolded ICS line length | 128 KiB                               |
+| Properties per `VEVENT`              | 256                                   |
+| Imported `SUMMARY` text              | 4 KiB, truncated at a UTF-8 boundary  |
+| Imported `DESCRIPTION` text          | 64 KiB, truncated at a UTF-8 boundary |
 
 If the file itself is unreadable, too large, not valid UTF-8, violates the line-length limit, or does not contain one
 complete, correctly nested `VCALENDAR` envelope, the source fails. A correctly wrapped calendar without events is
@@ -1060,17 +952,17 @@ Alias entries use the same effective connection attributes as a normal input acc
 `epg`, `options`, `persist`, `method`, `panel_api`, `cache_duration`, and provider failover settings remain inherited
 from the parent input; the alias fields below override the concrete account/connection identity.
 
-| Parameter             | Type   | Required | Default | Technical Impact & Details                                                                                                                                                                                                                         |
-|:----------------------|:-------|:--------:|:--------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `id`                  | Int    |    No    |         | Internal/generated alias ID. Normally omit this; Tuliprox assigns IDs from the input/alias order during config preparation.                                                                                                                        |
-| `name`                | String |   Yes    |         | Unique alias name. Used for stable playlist UUID generation and consistent channel numbering across updates.                                                                                                                                       |
-| `url`                 | String |   Yes    |         | Provider base URL, playlist URL, or `provider://<name>` reference. For M3U aliases, credentials can also be extracted from the URL query parameters.                                                                                               |
-| `username`            | String |  Xtream  |         | Account username. Mandatory for regular Xtream YAML aliases. Optional for M3U aliases when credentials are embedded in the playlist URL.                                                                                                           |
-| `password`            | String |  Xtream  |         | Account password. Mandatory for regular Xtream YAML aliases. Optional for M3U aliases when credentials are embedded in the playlist URL.                                                                                                           |
-| `priority`            | Int    |    No    | `0`     | Connection selection priority for this alias. Lower numbers have higher priority; negative numbers are allowed.                                                                                                                                    |
-| `max_connections`     | Int    |    No    | `0`     | Allowed concurrent streams for this alias. In YAML, `0` means unlimited/no explicit limit.                                                                                                                                                         |
-| `exp_date`            | Mixed  |    No    |         | Account expiration. Supports `"YYYY-MM-DD HH:MM:SS"` interpreted as UTC or Unix timestamps in seconds. Xtream dates participate in the automatic refresh described below.                                                                          |
-| `enabled`             | Bool   |    No    | `true`  | If `false`, this alias is ignored when Tuliprox builds the usable connection pool.                                                                                                                                                                 |
+| Parameter         | Type   | Required | Default | Technical Impact & Details                                                                                                                                                |
+| :---------------- | :----- | :------: | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`              | Int    | No       |         | Internal/generated alias ID. Normally omit this; Tuliprox assigns IDs from the input/alias order during config preparation.                                               |
+| `name`            | String | Yes      |         | Unique alias name. Used for stable playlist UUID generation and consistent channel numbering across updates.                                                              |
+| `url`             | String | Yes      |         | Xtream provider base URL or `provider://<name>` reference.                                                                                                                |
+| `username`        | String | Yes      |         | Xtream account username.                                                                                                                                                  |
+| `password`        | String | Yes      |         | Xtream account password.                                                                                                                                                  |
+| `priority`        | Int    | No       | `0`     | Connection selection priority for this alias. Lower numbers have higher priority; negative numbers are allowed.                                                           |
+| `max_connections` | Int    | No       | `0`     | Allowed concurrent streams for this alias. In YAML, `0` means unlimited/no explicit limit.                                                                                |
+| `exp_date`        | Mixed  | No       |         | Account expiration. Supports `"YYYY-MM-DD HH:MM:SS"` interpreted as UTC or Unix timestamps in seconds. Xtream dates participate in the automatic refresh described below. |
+| `enabled`         | Bool   | No       | `true`  | If `false`, this alias is ignored when Tuliprox builds the usable connection pool.                                                                                        |
 
 #### Playlist Account Selection
 
@@ -1119,13 +1011,13 @@ For managing dozens or hundreds of accounts, Tuliprox supports offloading alias 
 `batch://` scheme.
 
 | Scheme                   | Description                    |
-|:-------------------------|:-------------------------------|
+| :----------------------- | :----------------------------- |
 | `batch://./file.csv`     | Relative path to the CSV file. |
 | `batch:///path/file.csv` | Absolute path to the CSV file. |
 
-> **Note:** Batch inputs only support local filesystem paths. Schemes like `http(s)://`, `file://`, or `provider://`
-> are rejected for batch URL definitions. If an input `url` starts with `batch://`,
-> Tuliprox automatically sets the corresponding batch type for `xtream`, `m3u`, or `stalker` inputs.
+> A `batch://` URL points to a local file, not an HTTP endpoint or a `file://` or `provider://` URI. Do not set
+> `username` or `password` on the parent of a CSV-backed batch. To use YAML instead of a CSV, leave the parent URL
+> and credentials empty and list the accounts under `aliases`.
 
 #### Batch CSV Formats
 
@@ -1140,196 +1032,48 @@ Used for Xtream Codes API accounts.
 inputs:
   - type: xtream_batch
     name: my_provider
-    url: 'batch://./xtream_aliases.csv'
+    url: 'batch://./config/xtream_aliases.csv'
 ```
 
-**CSV Structure:**
+**CSV structure** (see the shipped `config/xtream_aliases.csv`; use a private copy for real credentials):
 
 ```csv
 #name;username;password;url;max_connections;priority;exp_date;enabled
-my_provider_1;user1;password1;http://p1.com:80;1;0;2028-11-23 12:34:23;true
-my_provider_2;user2;password2;http://p2.com:8080;1;1;1732365263;true
+example_account_1;example_user_1;example_password_1;https://provider.example.invalid:8443;1;0;;true
+example_account_2;example_user_2;example_password_2;https://provider.example.invalid:8443;1;1;;true
 ```
-
-##### `M3uBatch`
-
-Used for plain M3U playlist URLs.
-
-```yaml
-inputs:
-  - type: m3u_batch
-    name: m3u_pool
-    url: 'batch:///etc/tuliprox/m3u_aliases.csv'
-```
-
-**CSV Structure:**
-
-```csv
-#url;max_connections;priority;enabled
-http://p1.com/get.php?username=u1&password=p1;1;0;true
-http://p2.com/get.php?username=u2&password=p2;1;5;true
-```
-
-##### `StalkerBatch`
-
-Used for Stalker/Ministra portals. The complete portal path is retained, so URLs such as `/c/` must be included in
-the CSV. The following credentials-based example uses [`config/stalker_aliases.csv`](../../../config/stalker_aliases.csv):
-
-```yaml
-inputs:
-  - type: stalker_batch
-    name: stalker_pool
-    url: 'batch://./config/stalker_aliases.csv'
-    stalker:
-      catalog_max_pages: 1000
-```
-
-**CSV Structure:**
-
-```csv
-#name;url;username;password;mac_address;auth_mode;mag_preset;endpoint_preference;max_connections;priority;exp_date;enabled
-portal_primary;http://portal.example/c/;account1;secret1;00:1A:79:12:34:56;mac_plus_credentials;mag254_strict;portal;1;0;;true
-portal_backup;https://backup.example/stalker_portal/c/;account2;secret2;;credentials_only;generic_safe;auto;1;10;;true
-```
-
-Columns are selected by the header and may appear in any order. `mac_address`, `auth_mode`, `mag_preset`, and
-`endpoint_preference` are optional per-alias Stalker fields. An alias with no Stalker-specific values inherits the
-complete parent configuration; otherwise empty enum fields use their normal defaults. Other device fields, size caps,
-and the catalog page limit are configured on the parent input in the Web UI or YAML and inherited by every CSV alias.
 
 #### Field Specifications
 
-| Parameter                 | Technical Impact & Details                                                                                                                                                                                                                          |
-|:--------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **`url`**                 | Provider base URL or full M3U playlist URL. Required in CSV rows.                                                                                                                                                                                   |
-| **`name`**                | **Crucial:** The first alias is automatically renamed with the `name` from the input definition (e.g., `my_provider_1` gets `my_provider`). This is necessary for stable playlist UUID generation and consistent channel numbering across updates.  |
-| **`username`**            | Xtream or Stalker account username. For M3U CSV rows, Tuliprox can also extract credentials from the URL query parameters.                                                                                                                          |
-| **`password`**            | Xtream or Stalker account password. For M3U CSV rows, Tuliprox can also extract credentials from the URL query parameters.                                                                                                                          |
-| **`mac_address`**         | Stalker alias MAC address. Required by `mac_only` and `mac_plus_credentials`; optional for credentials-only authentication.                                                                                                                         |
-| **`auth_mode`**           | Stalker alias authentication mode: `auto`, `mac_only`, `credentials_only`, or `mac_plus_credentials`.                                                                                                                                               |
-| **`mag_preset`**          | Stalker alias MAG profile: `generic_safe`, `mag250_legacy`, `mag254_strict`, or `ministra_modern`.                                                                                                                                                  |
-| **`endpoint_preference`** | Stalker portal endpoint selection: `auto`, `server_load`, or `portal`.                                                                                                                                                                              |
-| **`max_connections`**     | Defines allowed concurrent streams. Default in CSV is **1**.                                                                                                                                                                                        |
-| **`priority`**            | Lower numbers = higher priority. `0` is higher than `1`. Negative numbers (e.g., `-1`) are allowed for top-tier priority. Items with the lowest values are processed first.                                                                         |
-| **`exp_date`**            | Account expiration. Supports `"YYYY-MM-DD HH:MM:SS"` interpreted as UTC or Unix timestamps in seconds. Used for auto-cleanup or Panel API sync.                                                                                                     |
-| **`enabled`**             | Enables/disables a CSV alias row. Empty values, `1`, `t`, and `true` are treated as enabled; `0`, `f`, or `false` disable the alias.                                                                                                                |
-
----
-
-### 2.5 Staged Sources (`staged`)
-
-The **staged input** is a first-class input type for pre-formatted playlists. Tuliprox overlays the selected clusters
-of the linked provider with the staged groups, then stores the merged result in that provider input. Stream delivery
-and API requests continue to use the provider input.
-
-This is useful when an external playlist editor already has the desired channel order, groups, and original stream IDs.
-A staged playlist is typically a restructured copy of the provider playlist: the streams stay the same, while group
-names, channel names, and their order may differ. For example, an IPTV editor can provide the Live playlist layout while
-the actual streams are still opened against the Xtream or M3U provider.
-
-**Data flow:**
-
-* `staged input -> provider input`: the staged input is an overlay for that provider. Inside the clusters listed in
-  `staged.clusters`, an `m3u` staged playlist determines all groups and channels. An `xtream` staged playlist replaces
-  matching provider categories and keeps unmatched provider categories. Clusters not listed are loaded from the provider
-  input itself.
-  The merged playlist is persisted under the provider input, and streaming/API requests still target the provider input.
-* `staged input -> target` is not supported. Use a normal `m3u` or `xtream` input if the source should be connected
-  directly to a target.
-
-**Overlay matching (`xtream` providers):**
-
-* Matching is ID-driven. A staged group overlays the provider category that owns its staged stream IDs, strongest overlap
-  first; when that category is already claimed by a stronger overlap, the group's next-ranked category is used. A group
-  with known provider stream IDs that loses the assignment is added as a new category. When none of its stream IDs are
-  known, an `xtream` staged group is resolved by category ID; an `m3u` staged group skips that step because its category
-  IDs are positional. The group title acts as a last resort. A group title therefore never overrides a stream ID match,
-  so a renamed or split group cannot take over an unrelated category by accident.
-* The overlaid category keeps its own category ID; the staged playlist supplies the group name and channel order.
-  With `staged_type: m3u`, it also supplies the group order.
-* Known streams keep their provider playback URL, including a direct source URL. New streams use the provider address and
-  credentials; for VOD, the staged stream's container metadata supplies the extension when available.
-* Every staged channel needs a numeric provider stream ID in its `header.id`, either from an `xui-id` / `cuid`
-  attribute or from the numeric last URL segment. Rows without one are skipped, a single warning per group reports how
-  many rows were dropped. A group with no usable channels is omitted for `m3u` staged input; for `xtream` staged input,
-  a matching provider category stays in place.
-* A staged group that matches no provider category is added as a new category. Its category ID is reused when it is
-  still free, otherwise Tuliprox assigns an unused ID, so two groups of one cluster never share an ID.
-
-For every other provider type the staged groups of a listed cluster are taken as they are: their group IDs, URLs, and
-channel IDs stay unchanged, and the clusters they cover are replaced completely.
-
-#### Configuration Example (Provider With Staged Live Overlay)
-
-In this setup, Live-TV comes from the external staged playlist, while VOD and Series come from the original Xtream
-provider.
-
-```yaml
-inputs:
-  - name: provider_main
-    type: xtream
-    url: http://provider-a.example:8080
-    username: main_user
-    password: main_pass
-  - name: provider_main_editor_live
-    type: staged
-    url: http://editor.example/provider-main-live.m3u
-    staged:
-      for_input: provider_main
-      clusters: [live]
-```
-
-#### Parameters
-
-| Parameter               | Type   | Required | Default | Technical Impact & Background                                                                         |
-|:------------------------|:-------|:--------:|:--------|:------------------------------------------------------------------------------------------------------|
-| `type`                  | Enum   |   Yes    |         | Must be `staged`.                                                                                     |
-| `staged_type`           | Enum   |    No    | `m3u`   | Format of the staged source. Allowed: `m3u`, `xtream`.                                                |
-| `url`                   | String |   Yes    |         | Download URL (HTTP/HTTPS) or local file path. For `staged_type: xtream`, use the base hostname:port.  |
-| `username` / `password` | String |   Yes    |         | Mandatory only if `staged_type: xtream`. Not inherited from the provider input.                       |
-| `method`                | Enum   |    No    | `GET`   | HTTP request method (`GET` or `POST`). Not inherited from the provider input.                         |
-| `headers`               | Dict   |    No    |         | Custom HTTP headers for the staged download. Not inherited from the provider input.                   |
-| `staged.for_input`      | String |   Yes    |         | Provider input name. Must reference a non-staged `m3u` or `xtream` input.                             |
-| `staged.clusters`       | List   |    No    | all     | Clusters whose categories are overlaid from the staged input: `live`, `vod`, `series`.                |
-
-#### Staged Cluster Behavior & Validation
-
-`staged.clusters` names the clusters whose categories are overlaid from the staged input.
-
-* The referenced provider supplies all clusters not listed in `staged.clusters`.
-* Inside a listed cluster of an `xtream` provider, an `m3u` staged playlist determines which groups and channels appear.
-  Provider categories without an `m3u` staged counterpart are omitted. With `staged_type: xtream`, unmatched provider
-  categories remain available. For any other provider type the listed clusters are replaced entirely.
-* `staged.for_input` must reference an existing non-staged `m3u` or `xtream` input.
-* Each provider input can have at most one staged overlay.
-* `staged.clusters` must not be empty.
-* Source definitions must reference the provider input, not the staged input.
-* Staged inputs do not use `priority`, `max_connections`, or `cache_duration`. The linked provider input controls
-  stream limits and refresh cadence. If the provider input is still cached, Tuliprox does not query the staged input.
-
-#### File Persistence (`persist`)
-
-When using `persist` to save the staged data, follow these filename conventions:
-
-* **For `m3u`:** Use a full filename template like `./staged_playlist_{}.m3u`.
-* **For `xtream`:** Use a prefix template like `./staged_playlist_`.
+| Parameter             | Technical Impact & Details                                                                                                                                                                                                                         |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`url`**             | Xtream provider base URL. Required in CSV rows.                                                                                                                                                                                                    |
+| **`name`**            | **Crucial:** The first alias is automatically renamed with the `name` from the input definition (e.g., `my_provider_1` gets `my_provider`). This is necessary for stable playlist UUID generation and consistent channel numbering across updates. |
+| **`username`**        | Xtream account username.                                                                                                                                                                                                                           |
+| **`password`**        | Xtream account password.                                                                                                                                                                                                                           |
+| **`max_connections`** | Defines allowed concurrent streams. Default in CSV is **1**.                                                                                                                                                                                       |
+| **`priority`**        | Lower numbers = higher priority. `0` is higher than `1`. Negative numbers (e.g., `-1`) are allowed for top-tier priority. Items with the lowest values are processed first.                                                                        |
+| **`exp_date`**        | Account expiration. Supports `"YYYY-MM-DD HH:MM:SS"` interpreted as UTC or Unix timestamps in seconds. Used for auto-cleanup or Panel API sync.                                                                                                    |
+| **`enabled`**         | Enables/disables a CSV alias row. Empty values, `1`, `t`, and `true` are treated as enabled; `0`, `f`, or `false` disable the alias.                                                                                                               |
 
 ---
 
 ### 2.6 Provider Panel API (`panel_api`)
 
-Tuliprox can optionally interface with a provider's reseller panel API to automate account lifecycle management.
+An Xtream input can optionally interface with its provider's reseller panel API to automate account lifecycle management.
 This allows the system to fetch credit balances, sync expiration dates, and automatically provision or renew alias
 accounts based on demand.
 
-> **Important:** Panel API accounts are managed as individual connections/aliases.
+> **Important:** Panel API accounts are managed as individual connections/aliases. The example `type` query parameter
+> is reseller-specific, not an input or output type. Set it to your reseller's Xtream account parameter value, or remove
+> it if your reseller does not require it.
 > Tuliprox does **not** assume unlimited provider access; each alias consumes a slot or credit according to your
 > provider's rules.
 
 ```yaml
     panel_api:
-      url: '[https://panel.provider.com/api.php](https://panel.provider.com/api.php)'
-      api_key: 'YOUR_ADMIN_KEY'
+      url: https://panel.example.invalid/api.php
+      api_key: "${env:PANEL_API_KEY}"
       credits: "0.0" # Persisted credit balance, updated via account_info
       provisioning:
         timeout_sec: 65
@@ -1349,14 +1093,14 @@ accounts based on demand.
           - { key: username, value: auto }
           - { key: password, value: auto }
           - { key: api_key, value: auto }
-        client_new: # Create new account (type: m3u only)
+        client_new: # Create an account
           - { key: action, value: new }
-          - { key: type, value: m3u }
+          - { key: type, value: "${env:PANEL_ACCOUNT_TYPE}" }
           - { key: sub, value: '1' }
           - { key: api_key, value: auto }
-        client_renew: # Renew existing account (type: m3u only)
+        client_renew: # Renew an account
           - { key: action, value: renew }
-          - { key: type, value: m3u }
+          - { key: type, value: "${env:PANEL_ACCOUNT_TYPE}" }
           - { key: username, value: auto }
           - { key: password, value: auto }
           - { key: sub, value: '1' }
@@ -1373,7 +1117,7 @@ accounts based on demand.
 #### Configuration Parameters
 
 | Block / Parameter  | Type   | Default | Technical Impact & Background                                                                                                                                |
-|:-------------------|:-------|:--------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| :----------------- | :----- | :------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `url`              | String |         | The base endpoint for the provider's reseller API.                                                                                                           |
 | `api_key`          | String |         | Your reseller administrative key.                                                                                                                            |
 | **`alias_pool`**   | Object |         | Controls the lifecycle of active aliases.                                                                                                                    |
@@ -1412,13 +1156,15 @@ Tuliprox processes all Panel API responses as JSON and strictly requires `status
 
 ---
 
-### 2.7 Media server inputs (`plex`, `emby`, `jellyfin`, `silo`)
+<a id="27-media-server-inputs-plex-emby-jellyfin-silo"></a>
 
-Inputs of `type: plex`, `type: emby`, `type: jellyfin` and `type: silo` import the movie and TV libraries you select from a media
+### 2.7 Media server inputs (`jellyfin`, `emby`)
+
+Inputs of `type: jellyfin` or `type: emby` import the movie and TV libraries you select from a media
 server into the playlist, so they can be mapped, filtered and published through targets like any other input. The
 server stays the owner of the files: Tuliprox does not copy media, it proxies **direct play** on demand.
 
-All four types share the `media_server` block and the rules below. A media server input must not use `aliases`,
+Both types share the `media_server` block and the rules below. A media server input must not use `aliases`,
 `epg`, `panel_api` or `provider` failover definitions, and its `url` must not use the `batch://` or `provider://`
 schemes. The `media_server` block and at least one entry in `media_server.libraries` are mandatory.
 
@@ -1426,31 +1172,19 @@ schemes. The `media_server` block and at least one entry in `media_server.librar
 
 Unknown keys inside `media_server` are rejected while loading the configuration.
 
-| Field                           | Type   | Required       | Default | Description                                                                                                                                                           |
-|:--------------------------------|:-------|:---------------|:--------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `libraries`                     | List   | Yes            |         | Libraries to import. Each entry is a library name or an object (see [Library selectors](#library-selectors)). Empty entries are rejected.                             |
-| `token`                         | String | See below      |         | Plex: PMS token for direct access. Emby/Jellyfin/Silo: access token sent as `X-Emby-Token` (Emby) or in the `Authorization: MediaBrowser` header (Jellyfin/Silo).     |
-| `api_key`                       | String | See below      |         | Emby/Jellyfin/Silo only: server API key. It is sent exactly like `token` (never as a `?api_key=` query parameter). Ignored when `token` is set.                       |
-| `user_id`                       | String | No             |         | Emby/Jellyfin/Silo only: user whose library views and items are listed. Required for non-admin tokens on Emby/Jellyfin (see [Emby and Jellyfin](#emby-and-jellyfin)). |
-| `account_token`                 | String | Plex, no `url` |         | Plex only: plex.tv account token used to discover the server when `url` is omitted.                                                                                   |
-| `server_id`                     | String | No             |         | Plex only: machine identifier of the server. With `url` it is verified against the server; without `url` it selects the server.                                       |
-| `server_name`                   | String | No             |         | Plex only: friendly name of the server, used like `server_id`.                                                                                                        |
-| `prefer_https`                  | Bool   | No             | `true`  | Plex only: with account discovery, try `https` connections before `http` ones.                                                                                        |
-| `allow_relay`                   | Bool   | No             | `false` | Plex only: with account discovery, allow plex.tv relay connections (tried last).                                                                                      |
-| `catalog.page_size`             | Int    | No             | `100`   | Items requested per page. Must be greater than `0`.                                                                                                                   |
-| `catalog.request_delay_ms`      | Int    | No             | `250`   | Pause in milliseconds between two catalog page requests, to keep the load on the server low.                                                                          |
-| `catalog.include_media_sources` | Bool   | No             | `true`  | Emby/Jellyfin/Silo: request `MediaSources` to pick the file to play and to fill container, codec, bitrate and duration. See [Playback](#media-server-playback).       |
+| Field                           | Type   | Required  | Default | Description                                                                                                                                  |
+| :------------------------------ | :----- | :-------- | :------ | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| `libraries`                     | List   | Yes       |         | Libraries to import. Each entry is a library name or an object (see [Library selectors](#library-selectors)). Empty entries are rejected.    |
+| `token`                         | String | See below |         | Access token sent as `X-Emby-Token` for Emby or in the `Authorization: MediaBrowser` header for Jellyfin.                                    |
+| `api_key`                       | String | See below |         | Server API key. It is sent exactly like `token` (never as a `?api_key=` query parameter). Ignored when `token` is set.                       |
+| `user_id`                       | String | No        |         | User whose library views and items are listed. Required for non-admin tokens on Emby/Jellyfin (see [Emby and Jellyfin](#emby-and-jellyfin)). |
+| `catalog.page_size`             | Int    | No        | `100`   | Items requested per page. Must be greater than `0`.                                                                                          |
+| `catalog.request_delay_ms`      | Int    | No        | `250`   | Pause in milliseconds between two catalog page requests, to keep the load on the server low.                                                 |
+| `catalog.include_media_sources` | Bool   | No        | `true`  | Request `MediaSources` to pick the file to play and to fill container, codec, bitrate and duration. See [Playback](#media-server-playback).  |
 
 #### Credentials per server type
 
 Input-level `url`, `username` and `password` sit next to `media_server`, not inside it.
-
-##### Plex
-
-* **Direct access:** set `url` to the Plex Media Server and `media_server.token`. `server_id` and `server_name`
-  are optional checks against the server identity.
-* **Account discovery:** omit `url` and set `media_server.account_token` plus `server_id` or `server_name`. The
-  server is looked up on plex.tv; `prefer_https` and `allow_relay` steer the connection choice.
 
 ##### Emby and Jellyfin
 
@@ -1471,7 +1205,7 @@ retried. The device identity sent to the server is derived from the input name a
 Tuliprox replaces its previous session on the server instead of adding a new device.
 
 | Server   | How the token is sent                                                                              |
-|:---------|:---------------------------------------------------------------------------------------------------|
+| :------- | :------------------------------------------------------------------------------------------------- |
 | Emby     | `X-Emby-Token` header, with the client identity in `X-Emby-Authorization`.                         |
 | Jellyfin | Only `Authorization: MediaBrowser Client=..., Device=..., DeviceId=..., Version=..., Token="..."`. |
 
@@ -1488,23 +1222,6 @@ imports keep working there. The token is never placed in a URL.
   (`/Library/VirtualFolders`) is used. This requires an administrator token or API key. A non-admin token fails
   with an authentication error; set `user_id` to the user that owns the token in that case.
 
-##### Silo
-
-`url` is mandatory and points at Silo's Jellyfin compatibility interface.
-
-* **Compatibility port:** Jellyfin compatibility must be enabled in Silo. By default, the compatibility listener
-  runs on port `8096`, which is separate from the main Silo web application port. Point `url` at the compatibility
-  port (for example `http://192.0.2.10:8096` or `https://silo.example.invalid:8096`). If discovery receives an HTML
-  response, the input was pointed at the main web UI port rather than the compatibility port.
-* **Authentication:** Logging in with `username` and `password` is the recommended mode. Use a dedicated non-admin
-  household user rather than the server administrator account.
-* **API key mode:** When `api_key` or `token` is configured without `user_id`, Tuliprox resolves the user automatically
-  via `GET /Users/Me` and queries `/UserViews`. Silo compat accepts only unscoped admin-owned API keys and does not
-  support `/Library/VirtualFolders`.
-* **Season synthesis:** Silo carries season identifiers (`SeasonId`, `ParentIndexNumber`) directly on episodes rather
-  than publishing standalone season catalog entries. When a library season query returns an empty list, Tuliprox
-  synthesizes the season hierarchy automatically from episode metadata without additional HTTP round-trips.
-
 #### Library selectors
 
 `libraries` lists what to import. Each entry is either a plain library name or an object:
@@ -1512,10 +1229,8 @@ imports keep working there. The token is never placed in a URL.
 ```yaml
 libraries:
   - Movies                       # by name
-  - id: LIBRARY_ID               # by library id (Emby/Jellyfin) ...
+  - id: LIBRARY_ID               # by stable library ID
     kind: tvshows
-  - key: "2"                     # ... or by section key (Plex)
-    kind: movies
 ```
 
 * A plain string, or `name`, matches the library title exactly (case-sensitive, surrounding spaces ignored).
@@ -1526,10 +1241,9 @@ libraries:
 * Every selector must resolve to exactly one library: no match fails the update (`selected library was not
   visible`), several matches fail it (`selected library name was ambiguous`). Use `id` to disambiguate.
 
-Only libraries of the types **movies** (`movies` on Emby/Jellyfin, `movie` on Plex) and **TV shows** (`tvshows`,
-`show`) are imported. A selected library of any other type, such as `mixed`, `boxsets`, `music` or `homevideos`, is
-skipped and nothing is imported from it. Emby/Jellyfin collections (BoxSets) are not imported as collections; their
-members appear through their own library.
+Only **movies** (`movies`) and **TV shows** (`tvshows`) libraries are imported. A selected library of any other type,
+such as `mixed`, `boxsets`, `music` or `homevideos`, is skipped and nothing is imported from it. Emby/Jellyfin collections
+(BoxSets) are not imported as collections; their members appear through their own library.
 
 #### What is imported
 
@@ -1562,7 +1276,7 @@ fails the input update instead of producing a partial catalog.
 
 #### Updating
 
-The input card in the **Update** tab of the Web UI offers **Update** and **Refresh** for Plex, Emby and Jellyfin
+The input card in the **Update** tab of the Web UI offers **Update** and **Refresh** for Emby and Jellyfin
 inputs. There is no **Force Update** for these inputs. An update contacts the server and reads all selected
 libraries; to keep the load low, requests are paged by `catalog.page_size` with `catalog.request_delay_ms` between
 pages.
@@ -1586,22 +1300,6 @@ Playlist entries of a media server input point to Tuliprox, never to the media s
 
 #### Examples
 
-Plex, direct access:
-
-```yaml
-inputs:
-  - name: plex_home
-    type: plex
-    url: http://192.0.2.20:32400
-    enabled: true
-    media_server:
-      token: YOUR_PMS_TOKEN
-      libraries:
-        - Movies
-        - name: TV Shows
-          kind: tvshows
-```
-
 Emby with an API key (server-wide library list, requires an administrator key):
 
 ```yaml
@@ -1611,7 +1309,7 @@ inputs:
     url: http://192.0.2.10:8096/emby
     enabled: true
     media_server:
-      api_key: YOUR_EMBY_API_KEY
+      api_key: "${env:EMBY_API_KEY}"
       libraries:
         - Movies
         - Series
@@ -1625,7 +1323,7 @@ inputs:
     type: jellyfin
     url: https://media.example.invalid/jellyfin
     username: tuliprox
-    password: YOUR_PASSWORD
+    password: "${env:JELLYFIN_PASSWORD}"
     enabled: true
     media_server:
       libraries:
@@ -1637,22 +1335,6 @@ inputs:
 ```
 
 The login bootstraps the token and the user id; use a dedicated Jellyfin user that can see the selected libraries.
-
-Silo with username/password login on the Jellyfin compatibility port:
-
-```yaml
-inputs:
-  - name: silo_main
-    type: silo
-    url: http://192.0.2.10:8096
-    username: household_user
-    password: YOUR_PASSWORD
-    enabled: true
-    media_server:
-      libraries:
-        - Movies
-        - Series
-```
 
 ---
 
@@ -1739,20 +1421,20 @@ sources:
 #### Target Parameters
 
 | Parameter          | Type          | Required | Default   | Technical Impact & Background                                                                                                                                                                                                |
-|:-------------------|:--------------|:--------:|:----------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `enabled`          | Bool          |    No    | `true`    | If set to `false`, Tuliprox skips building this target during normal processing. This reduces CPU, disk, and upstream workload, but the target can still be selected explicitly via CLI target execution if matched by `-t`. |
-| `name`             | String        |    No    | `default` | Logical target name. If not `default`, it must be unique. Unique names are important for selective execution (`-t <target_name>`) and for clearly separating output identities in Tuliprox's processing pipeline.            |
-| `processing_order` | Enum          |    No    | `frm`     | Defines execution order for **F**ilter, **R**ename, and **M**ap. This directly changes which intermediate state downstream steps operate on and can therefore materially alter the final playlist result.                    |
-| `filter`           | String or Map |    No    |           | Optional target filter. A string is the backward-compatible `processing` filter. A map can define optional `processing` and `persist` stages.                                                                                |
-| `rename`           | List          |    No    |           | Regex-based transformations applied to selected fields. This is commonly used to normalize channel/group labels before sorting, mapping, or export.                                                                          |
-| `mapping`          | List          |    No    |           | References mapping IDs from `mapping.yml` for advanced transformation logic. This is where deep structural rewriting and metadata normalization can be applied.                                                              |
-| `sort`             | Object        |    No    |           | Defines ordering for groups and channels after transformations. This affects the final playlist structure seen by clients and can significantly improve navigation quality in IPTV players.                                  |
-| `options`          | Object        |    No    |           | Target-level behavior switches such as logo suppression, duplicate removal, and shared live-stream handling. These options influence memory usage, playlist cleanliness, and reverse-proxy behavior.                         |
-| `output`           | List          |   Yes    |           | Mandatory list of output formats. A single target can generate multiple output representations (e.g., `xtream`, `m3u`, `strm`, `hdhomerun`) from the same transformed result set.                                            |
-| `curation`         | Object        |    No    |           | Optional target-wide catalog policy with Trakt and/or TMDB Trending sources. Mutually exclusive with legacy `output[].trakt`; see [target-wide curation](#target-wide-curation-curation).                                    |
-| `favourites`       | List          |    No    |           | Duplicates final transformed channels into dedicated favorite groups after processing is complete. This adds curated views without changing the original group structure.                                                    |
-| `watch`            | List          |    No    |           | Watch entries for this target: channel changes in matching groups and/or matching groups that appear or disappear. Changes are reported as Messaging events; see [Watch](#329-watch-watch).                                  |
-| `use_memory_cache` | Bool          |    No    | `false`   | If enabled, the final playlist is cached in RAM to speed up M3U downloads and Xtream lists (in sorted-index order). Series season and episode details remain on disk to keep RAM usage lean.                                 |
+| :----------------- | :------------ | :------: | :-------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`          | Bool          | No       | `true`    | If set to `false`, Tuliprox skips building this target during normal processing. This reduces CPU, disk, and upstream workload, but the target can still be selected explicitly via CLI target execution if matched by `-t`. |
+| `name`             | String        | No       | `default` | Logical target name. If not `default`, it must be unique. Unique names are important for selective execution (`-t <target_name>`) and for clearly separating output identities in Tuliprox's processing pipeline.            |
+| `processing_order` | Enum          | No       | `frm`     | Defines execution order for **F**ilter, **R**ename, and **M**ap. This directly changes which intermediate state downstream steps operate on and can therefore materially alter the final playlist result.                    |
+| `filter`           | String or Map | No       |           | Optional target filter. A string is the backward-compatible `processing` filter. A map can define optional `processing` and `persist` stages.                                                                                |
+| `rename`           | List          | No       |           | Regex-based transformations applied to selected fields. This is commonly used to normalize channel/group labels before sorting, mapping, or export.                                                                          |
+| `mapping`          | List          | No       |           | References mapping IDs from `mapping.yml` for advanced transformation logic. This is where deep structural rewriting and metadata normalization can be applied.                                                              |
+| `sort`             | Object        | No       |           | Defines ordering for groups and channels after transformations. This affects the final playlist structure seen by clients and can significantly improve navigation quality in IPTV players.                                  |
+| `options`          | Object        | No       |           | Target-level behavior switches such as logo suppression, duplicate removal, and shared live-stream handling. These options influence memory usage, playlist cleanliness, and reverse-proxy behavior.                         |
+| `output`           | List          | Yes      |           | Mandatory list of output formats. A single target can generate multiple output representations (e.g., `xtream`, `m3u`, `strm`, `hdhomerun`) from the same transformed result set.                                            |
+| `curation`         | Object        | No       |           | Optional target-wide catalog policy with Trakt and/or TMDB Trending sources. Mutually exclusive with legacy `output[].trakt`; see [target-wide curation](#target-wide-curation-curation).                                    |
+| `favourites`       | List          | No       |           | Duplicates final transformed channels into dedicated favorite groups after processing is complete. This adds curated views without changing the original group structure.                                                    |
+| `watch`            | List          | No       |           | Watch entries for this target: channel changes in matching groups and/or matching groups that appear or disappear. Changes are reported as Messaging events; see [Watch](#329-watch-watch).                                  |
+| `use_memory_cache` | Bool          | No       | `false`   | If enabled, the final playlist is cached in RAM to speed up M3U downloads and Xtream lists (in sorted-index order). Series season and episode details remain on disk to keep RAM usage lean.                                 |
 
 ---
 
@@ -1930,10 +1612,10 @@ Each rule performs regex-based search and replace using capture groups where nee
 #### Rename Parameters
 
 | Parameter  | Type           | Required | Default | Technical Impact & Background                                                                                                                                                                    |
-|:-----------|:---------------|:--------:|:--------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `field`    | Enum           |   Yes    |         | Field to transform, can be `group`, `title`, `name`, `caption` or `url`. This determines which part of the playlist entry Tuliprox rewrites before later stages such as sorting or final export. |
-| `pattern`  | String (Regex) |   Yes    |         | Regular expression used to match the current value of the selected field. This enables structural normalization of inconsistent source naming schemes.                                           |
-| `new_name` | String         |   Yes    |         | Replacement string. It can reference regex capture groups via `$1`, `$2`, and so on. This allows Tuliprox to preserve selected original content while reformatting labels.                       |
+| :--------- | :------------- | :------: | :------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `field`    | Enum           | Yes      |         | Field to transform, can be `group`, `title`, `name`, `caption` or `url`. This determines which part of the playlist entry Tuliprox rewrites before later stages such as sorting or final export. |
+| `pattern`  | String (Regex) | Yes      |         | Regular expression used to match the current value of the selected field. This enables structural normalization of inconsistent source naming schemes.                                           |
+| `new_name` | String         | Yes      |         | Replacement string. It can reference regex capture groups via `$1`, `$2`, and so on. This allows Tuliprox to preserve selected original content while reformatting labels.                       |
 
 #### Rename Example
 
@@ -1974,8 +1656,8 @@ mapping:
 #### Mapping Parameters
 
 | Parameter | Type            | Required | Default | Technical Impact & Background                                                                                                                                                                                                             |
-|:----------|:----------------|:--------:|:--------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `mapping` | List of Strings |    No    |         | Ordered list of mapping IDs to apply. Each referenced mapping can perform deep transformations on the playlist structure, metadata, grouping, or labels, making this one of the most powerful target-level processing stages in Tuliprox. |
+| :-------- | :-------------- | :------: | :------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mapping` | List of Strings | No       |         | Ordered list of mapping IDs to apply. Each referenced mapping can perform deep transformations on the playlist structure, metadata, grouping, or labels, making this one of the most powerful target-level processing stages in Tuliprox. |
 
 To define a new mapping IDs see details in chapter [Mapper DSL & Logic](./mapping-dsl.md).
 
@@ -1993,22 +1675,22 @@ It has the following top-level attributes:
 #### Sort Parameters
 
 | Parameter        | Type | Required | Default | Technical Impact & Background                                                                                                                                                                            |
-|:-----------------|:-----|:--------:|:--------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `match_as_ascii` | Bool |    No    | `false` | If enabled, Tuliprox normalizes accented characters during sorting comparisons. This improves deterministic ordering across multilingual playlists without modifying the original visible channel names. |
-| `rules`          | List |   Yes    |         | Ordered list of sort rules. Each rule is evaluated against the playlist after transformation, and directly shapes the browsing order clients see in the final target.                                    |
+| :--------------- | :--- | :------: | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `match_as_ascii` | Bool | No       | `false` | If enabled, Tuliprox normalizes accented characters during sorting comparisons. This improves deterministic ordering across multilingual playlists without modifying the original visible channel names. |
+| `rules`          | List | Yes      |         | Ordered list of sort rules. Each rule is evaluated against the playlist after transformation, and directly shapes the browsing order clients see in the final target.                                    |
 
 #### `rules`
 
 Each sort rule supports the following entries:
 
 | Parameter  | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                                               |
-|:-----------|:-------|:--------:|:--------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `target`   | Enum   |   Yes    |         | Defines whether the rule sorts `group` or `channel` entries. This changes whether Tuliprox reorders category containers or items within those categories.                                                                   |
-| `field`    | String |   Yes    |         | Sort field. For `channel`: `title`, `name`, `caption`, `url`, or `quality` (detected quality tier, best used with `order: desc`). For `group`: `group`. This determines which final-state value Tuliprox uses for ordering. |
-| `filter`   | String |   Yes    |         | Filter expression defining which entries the rule applies to. This makes it possible to sort only selected subsets of the playlist instead of the entire target uniformly.                                                  |
-| `order`    | Enum   |   Yes    |         | `asc`, `desc`, or `none`. `none` preserves source order for matched entries and is useful when provider order should remain untouched.                                                                                      |
-| `natural`  | Bool   |    No    | `false` | Natural sort: numbers embedded in values compare numerically instead of lexicographically, so `Channel 2` sorts before `Channel 10`. Applies to the rule's value and sequence capture comparisons.                          |
-| `sequence` | List   |    No    |         | Ordered regex list used for index-based sorting. When present, Tuliprox prioritizes regex sequence position over `order`, enabling explicit semantic ordering such as quality tiers or curated group precedence.            |
+| :--------- | :----- | :------: | :------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `target`   | Enum   | Yes      |         | Defines whether the rule sorts `group` or `channel` entries. This changes whether Tuliprox reorders category containers or items within those categories.                                                                   |
+| `field`    | String | Yes      |         | Sort field. For `channel`: `title`, `name`, `caption`, `url`, or `quality` (detected quality tier, best used with `order: desc`). For `group`: `group`. This determines which final-state value Tuliprox uses for ordering. |
+| `filter`   | String | Yes      |         | Filter expression defining which entries the rule applies to. This makes it possible to sort only selected subsets of the playlist instead of the entire target uniformly.                                                  |
+| `order`    | Enum   | Yes      |         | `asc`, `desc`, or `none`. `none` preserves source order for matched entries and is useful when provider order should remain untouched.                                                                                      |
+| `natural`  | Bool   | No       | `false` | Natural sort: numbers embedded in values compare numerically instead of lexicographically, so `Channel 2` sorts before `Channel 10`. Applies to the rule's value and sequence capture comparisons.                          |
+| `sequence` | List   | No       |         | Ordered regex list used for index-based sorting. When present, Tuliprox prioritizes regex sequence position over `order`, enabling explicit semantic ordering such as quality tiers or curated group precedence.            |
 
 > **Note:** Sort rules must be written with the configured `processing_order` in mind,
 > because sorting operates on the transformed state that exists at that point in the pipeline.
@@ -2107,19 +1789,19 @@ targets:
 
 #### Target Option Parameters
 
-| Parameter                                  | Type | Required | Default | Technical Impact & Background                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-|:-------------------------------------------|:-----|:--------:|:--------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ignore_logo`                              | Bool | No       | `false` | Ignores `tvg-logo` and `tvg-logo-small` attributes. This reduces downstream device-side logo caching and can keep generated M3U playlists leaner for clients with limited storage or poor cache invalidation behavior.                                                                                                                                                                                                                                                                                                                                                                            |
-| `share_live_streams.hls`                   | Bool | No       | `false` | Enables HLS live sharing for the new HLS cache proxy path. This is a configuration switch for the HLS cache feature and is independent from MPEG-TS stream sharing.                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `share_live_streams.mpeg_ts`               | Bool | No       | `false` | Allows Tuliprox to share MPEG-TS live stream connections in reverse proxy mode. This can reduce upstream provider connection usage when multiple clients watch the same channel, but it increases memory usage per shared channel.                                                                                                                                                                                                                                                                                                                                                                |
-| `remove_duplicates`                        | Bool | No       | `false` | Legacy pre-transform identity deduplication. It runs independently for each input before the F/R/M pipe and removes repeated source identities before mapping can emit additional items. The field remains supported for backward compatibility.                                                                                                                                                                                                                                                                                                                                                  |
-| `deduplicate`                              | Map  | No       | -       | Post-merge, quality-aware content deduplication. See [Quality-Aware Deduplication](#quality-aware-deduplication-example).                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `epg_output.clear_invalid_ids`             | Bool | No       | `false` | Clears an EPG ID when it does not resolve to the processed EPG data. Playlist entries are never removed. Smart matching runs first, and IDs introduced or changed by later mappings are validated again before the `persist` filter.                                                                                                                                                                                                                                                                                                                                                              |
-| `epg_output.adopt_guide_id_case`           | Bool | No       | `true`  | Rewrites a live channel EPG id that matches a guide channel only case-insensitively (for example `usa4k.us` against `<channel id="USA4K.us">`) to the guide's exact spelling, so the M3U `tvg-id`, Xtream `epg_channel_id`, XMLTV `<channel id>` and EPG API lookups use the same id. Set `false` to keep the playlist's original spelling. Changing this option requires a full target refresh.                                                                                                                                                                                                  |
-| `epg_output.lowercase_ids`                 | Bool | No       | `false` | Canonicalizes visible technical EPG IDs with ASCII lowercase across M3U `tvg-id`, Xtream `epg_channel_id`, XMLTV channel/programme references, and EPG API responses. Changing this option requires a full target refresh.                                                                                                                                                                                                                                                                                                                                                                        |
-| `epg_output.lowercase_xmltv_display_names` | Bool | No       | `false` | Applies Unicode lowercase exclusively to XMLTV `<display-name>` values during serialization. Playlist names, Xtream names, programme titles, and programme descriptions remain unchanged; persisted target data does not require rebuilding.                                                                                                                                                                                                                                                                                                                                                      |
-| `failover_groups`                          | Map  | No       | -       | Turns failover groups on for this target (`enabled`) and overrides single global settings of `config.yml` `failover_groups`. See [Failover Groups & Stream Failover](./failover-groups.md).                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `force_redirect`                           | Bool | No       | `false` | Optional redirect-related behavior switch. This influences how Tuliprox serves final stream delivery where redirect-style output handling is required by the deployment model.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Parameter                                  | Type | Required | Default | Technical Impact & Background                                                                                                                                                                                                                                                                                                                                                                    |
+| :----------------------------------------- | :--- | :------: | :------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ignore_logo`                              | Bool | No       | `false` | Ignores `tvg-logo` and `tvg-logo-small` attributes. This reduces downstream device-side logo caching and can keep generated M3U playlists leaner for clients with limited storage or poor cache invalidation behavior.                                                                                                                                                                           |
+| `share_live_streams.hls`                   | Bool | No       | `false` | Enables HLS live sharing for the new HLS cache proxy path. This is a configuration switch for the HLS cache feature and is independent from MPEG-TS stream sharing.                                                                                                                                                                                                                              |
+| `share_live_streams.mpeg_ts`               | Bool | No       | `false` | Allows Tuliprox to share MPEG-TS live stream connections in reverse proxy mode. This can reduce upstream provider connection usage when multiple clients watch the same channel, but it increases memory usage per shared channel.                                                                                                                                                               |
+| `remove_duplicates`                        | Bool | No       | `false` | Legacy pre-transform identity deduplication. It runs independently for each input before the F/R/M pipe and removes repeated source identities before mapping can emit additional items. The field remains supported for backward compatibility.                                                                                                                                                 |
+| `deduplicate`                              | Map  | No       | -       | Post-merge, quality-aware content deduplication. See [Quality-Aware Deduplication](#quality-aware-deduplication-example).                                                                                                                                                                                                                                                                        |
+| `epg_output.clear_invalid_ids`             | Bool | No       | `false` | Clears an EPG ID when it does not resolve to the processed EPG data. Playlist entries are never removed. Smart matching runs first, and IDs introduced or changed by later mappings are validated again before the `persist` filter.                                                                                                                                                             |
+| `epg_output.adopt_guide_id_case`           | Bool | No       | `true`  | Rewrites a live channel EPG id that matches a guide channel only case-insensitively (for example `usa4k.us` against `<channel id="USA4K.us">`) to the guide's exact spelling, so the M3U `tvg-id`, Xtream `epg_channel_id`, XMLTV `<channel id>` and EPG API lookups use the same id. Set `false` to keep the playlist's original spelling. Changing this option requires a full target refresh. |
+| `epg_output.lowercase_ids`                 | Bool | No       | `false` | Canonicalizes visible technical EPG IDs with ASCII lowercase across M3U `tvg-id`, Xtream `epg_channel_id`, XMLTV channel/programme references, and EPG API responses. Changing this option requires a full target refresh.                                                                                                                                                                       |
+| `epg_output.lowercase_xmltv_display_names` | Bool | No       | `false` | Applies Unicode lowercase exclusively to XMLTV `<display-name>` values during serialization. Playlist names, Xtream names, programme titles, and programme descriptions remain unchanged; persisted target data does not require rebuilding.                                                                                                                                                     |
+| `failover_groups`                          | Map  | No       | -       | Turns failover groups on for this target (`enabled`) and overrides single global settings of `config.yml` `failover_groups`. See [Failover Groups & Stream Failover](./failover-groups.md).                                                                                                                                                                                                      |
+| `force_redirect`                           | Bool | No       | `false` | Optional redirect-related behavior switch. This influences how Tuliprox serves final stream delivery where redirect-style output handling is required by the deployment model.                                                                                                                                                                                                                   |
 
 > **Shared HLS:** `share_live_streams.hls` requires `reverse_proxy.hls_cache` in `config.yml`.
 > Start with [Shared HLS Sessions](./shared-hls-sessions.md) for the feature overview and
@@ -2263,21 +1945,21 @@ selector unavailable without a request. Rejected/expired credentials also fail t
 
 #### Curation policy and source parameters
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `enabled` | `true` | Enables the whole curation block. |
-| `catalog_selection` | `full` | `full` retains the eligible catalog; `curated` keeps the union of selected VOD/series subjects and series children, plus Live. |
-| `include_xtream_base_categories` | `true` | Includes ordinary VOD/Series groups in Xtream alongside projections. Does not affect Live or M3U/STRM grouping. |
-| `trakt` | absent | Optional source with `enabled`, `api`, `lists`, `charts`; reuses the [Trakt selector parameters](#trakt-parameters). |
-| `tmdb` | absent | Optional TMDB Trending source. |
-| `trakt.enabled`, `tmdb.enabled` | `true` | Disabled sources make no requests and contribute no required selectors. |
-| `tmdb.api.access_token` | empty | Explicit TMDB application Read Access Token, required for an active fetch. |
-| `tmdb.trending` | `[]` | Configured Trending selectors. Each active entry is required. |
-| `tmdb.trending[].kind` | required | `movie` or `tv`; no mixed/person endpoint. |
-| `tmdb.trending[].time_window` | required | `day` or `week`. |
-| `tmdb.trending[].limit` | `100` | Integer **1..=500**: up to this many unique remote references, before local matching. |
-| `tmdb.trending[].create_xtream_category` | `true` | Projects a category in Xtream; false makes the selector selection-only. |
-| `tmdb.trending[].category_name` | absent | Nonblank name required for an active projection; retained but unused for selection-only entries. |
+| Parameter                                | Default  | Meaning                                                                                                                        |
+| ---------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`                                | `true`   | Enables the whole curation block.                                                                                              |
+| `catalog_selection`                      | `full`   | `full` retains the eligible catalog; `curated` keeps the union of selected VOD/series subjects and series children, plus Live. |
+| `include_xtream_base_categories`         | `true`   | Includes ordinary VOD/Series groups in Xtream alongside projections. Does not affect Live or M3U/STRM grouping.                |
+| `trakt`                                  | absent   | Optional source with `enabled`, `api`, `lists`, `charts`; reuses the [Trakt selector parameters](#trakt-parameters).           |
+| `tmdb`                                   | absent   | Optional TMDB Trending source.                                                                                                 |
+| `trakt.enabled`, `tmdb.enabled`          | `true`   | Disabled sources make no requests and contribute no required selectors.                                                        |
+| `tmdb.api.access_token`                  | empty    | Explicit TMDB application Read Access Token, required for an active fetch.                                                     |
+| `tmdb.trending`                          | `[]`     | Configured Trending selectors. Each active entry is required.                                                                  |
+| `tmdb.trending[].kind`                   | required | `movie` or `tv`; no mixed/person endpoint.                                                                                     |
+| `tmdb.trending[].time_window`            | required | `day` or `week`.                                                                                                               |
+| `tmdb.trending[].limit`                  | `100`    | Integer **1..=500**: up to this many unique remote references, before local matching.                                          |
+| `tmdb.trending[].create_xtream_category` | `true`   | Projects a category in Xtream; false makes the selector selection-only.                                                        |
+| `tmdb.trending[].category_name`          | absent   | Nonblank name required for an active projection; retained but unused for selection-only entries.                               |
 
 There is one catalog policy per target, not one per provider or output. `curation.trakt` does not accept its own
 `catalog_selection` or `include_xtream_base_categories`. An active projection, or suppression of Xtream base categories,
@@ -2313,11 +1995,11 @@ query parameter. If its behavior changes, these checks fail closed, not back to 
 
 Internal guards are independent of `limit` and cannot be configured:
 
-| Resource | Per request | Per TMDB selector | Shared TMDB acquisition batch per target/run |
-| --- | --- | --- | --- |
-| Admitted GET attempts | 1 | 32 | 128 |
-| Absolute deadline | 15 seconds | 60 seconds | 180 seconds |
-| Decoded bytes consumed | 1 MiB | 8 MiB | 32 MiB |
+| Resource               | Per request | Per TMDB selector | Shared TMDB acquisition batch per target/run |
+| ---------------------- | ----------- | ----------------- | -------------------------------------------- |
+| Admitted GET attempts  | 1           | 32                | 128                                          |
+| Absolute deadline      | 15 seconds  | 60 seconds        | 180 seconds                                  |
+| Decoded bytes consumed | 1 MiB       | 8 MiB             | 32 MiB                                       |
 
 The dedicated configured HTTP profile preserves proxy/authentication, trusted CAs and connect timeout, but always verifies
 TLS certificates and hostnames, even when `accept_insecure_ssl_certificates: true`. A TLS-inspecting proxy with an untrusted
@@ -2424,7 +2106,9 @@ See the [TMDB FAQ](https://developer.themoviedb.org/docs/faq),
 ### 3.2.7 Output Formats (`output`)
 
 A target can be exported to multiple formats simultaneously. The target-level filter, rename, mapping, and sort
-logic are applied first, and each output then formats the result differently.
+logic are applied first, and each output then formats the result differently. The built-in types are `xtream`, `m3u`,
+`strm`, and `hdhomerun`; [`type: plugin`](../plugins/events-notifications-inputs.md#output-providers) uses a plugin
+renderer. Output types are independent of input types.
 
 > **Note:** Output-specific filters are applied **after all transformations have completed**.
 > Therefore, any filter inside an individual output block must refer to the **final playlist state**.
@@ -2434,9 +2118,9 @@ logic are applied first, and each output then formats the result differently.
 Every output block contains at least:
 
 | Parameter | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                        |
-|:----------|:-------|:--------:|:--------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `type`    | Enum   |   Yes    |         | Output format type. Supported values include `xtream`, `m3u`, `strm`, and `hdhomerun`. This determines how Tuliprox serializes and serves the final playlist to downstream consumers.                |
-| `filter`  | String |    No    |         | Optional output-level filter applied after all target transformations. This allows Tuliprox to derive specialized output subsets from the same target without duplicating upstream processing logic. |
+| :-------- | :----- | :------: | :------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`    | Enum   | Yes      |         | Output format: `xtream`, `m3u`, `strm`, `hdhomerun` or `plugin`. This controls how the final target catalog is served or written.                                                                    |
+| `filter`  | String | No       |         | Optional output-level filter applied after all target transformations. This allows Tuliprox to derive specialized output subsets from the same target without duplicating upstream processing logic. |
 
 **Specific Output Properties** are defined for each type:
 
@@ -2471,14 +2155,14 @@ output:
 #### `xtream` Parameters
 
 | Parameter                   | Type   | Required | Default   | Technical Impact & Background                                                                                                                                                                         |
-|:----------------------------|:-------|:--------:|:----------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `type`                      | Enum   |   Yes    |           | Must be `xtream`. Generates an Xtream-compatible API output backed by Tuliprox's processed data model.                                                                                                |
-| `skip_live_direct_source`   | Bool   |    No    | `true`    | If `true`, Tuliprox ignores provider `direct_source` values for live content. This keeps playback under Tuliprox's delivery logic and avoids client behavior differences caused by bypass URLs.       |
-| `skip_video_direct_source`  | Bool   |    No    | `true`    | If `true`, Tuliprox ignores provider `direct_source` values for movies/VOD. This improves consistency across clients that otherwise may bypass Tuliprox for video playback.                           |
-| `skip_series_direct_source` | Bool   |    No    | `true`    | If `true`, Tuliprox ignores provider `direct_source` values for series entries. This ensures Tuliprox stays in control of series playback URL generation and proxy behavior.                          |
-| `update_strategy`           | Enum   |    No    | `instant` | `instant` writes changes immediately, while `bundled` batches write operations. This directly trades off freshness versus disk I/O load during background metadata enrichment and output maintenance. |
-| `trakt`                     | Object |    No    |           | Trakt.tv target-wide catalog selection and Xtream category-projection block.                                                                                                                          |
-| `filter`                    | String |    No    |           | Optional output-level filter for the Xtream export only. Useful when the same target should expose different subsets to different output formats.                                                     |
+| :-------------------------- | :----- | :------: | :-------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                      | Enum   | Yes      |           | Must be `xtream`. Generates an Xtream-compatible API output backed by Tuliprox's processed data model.                                                                                                |
+| `skip_live_direct_source`   | Bool   | No       | `true`    | If `true`, Tuliprox ignores provider `direct_source` values for live content. This keeps playback under Tuliprox's delivery logic and avoids client behavior differences caused by bypass URLs.       |
+| `skip_video_direct_source`  | Bool   | No       | `true`    | If `true`, Tuliprox ignores provider `direct_source` values for movies/VOD. This improves consistency across clients that otherwise may bypass Tuliprox for video playback.                           |
+| `skip_series_direct_source` | Bool   | No       | `true`    | If `true`, Tuliprox ignores provider `direct_source` values for series entries. This ensures Tuliprox stays in control of series playback URL generation and proxy behavior.                          |
+| `update_strategy`           | Enum   | No       | `instant` | `instant` writes changes immediately, while `bundled` batches write operations. This directly trades off freshness versus disk I/O load during background metadata enrichment and output maintenance. |
+| `trakt`                     | Object | No       |           | Trakt.tv target-wide catalog selection and Xtream category-projection block.                                                                                                                          |
+| `filter`                    | String | No       |           | Optional output-level filter for the Xtream export only. Useful when the same target should expose different subsets to different output formats.                                                     |
 
 > **Note:** IPTV players vary in how they resolve streams: some use the direct-source attribute, while others
 > reconstruct URLs
@@ -2623,12 +2307,12 @@ output:
 #### `m3u` Parameters
 
 | Parameter             | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                                                                               |
-|:----------------------|:-------|:--------:|:--------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `type`                | Enum   |   Yes    |         | Must be `m3u`. Generates a traditional playlist file suitable for IPTV players and related clients.                                                                                                                                                         |
-| `filename`            | String |    No    |         | Optional custom output filename. This affects how Tuliprox writes or exposes the generated playlist artifact.                                                                                                                                               |
-| `include_type_in_url` | Bool   |    No    | `false` | If enabled, Tuliprox adds the stream type (`live`, `movie`, `series`) into generated stream URLs. This can improve downstream routing clarity and compatibility with clients that distinguish path structure by media type.                                 |
-| `mask_redirect_url`   | Bool   |    No    | `false` | If enabled, Tuliprox uses URLs from `api-proxy.yml` for users operating in `redirect` proxy mode. This is important for multi-provider failover or cycling setups where exposing the provider URL directly would bypass Tuliprox's routing logic too early. |
-| `filter`              | String |    No    |         | Optional M3U-only post-transformation filter. This allows M3U consumers to receive a narrower subset than other output formats derived from the same target.                                                                                                |
+| :-------------------- | :----- | :------: | :------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                | Enum   | Yes      |         | Must be `m3u`. Generates a traditional playlist file suitable for IPTV players and related clients.                                                                                                                                                         |
+| `filename`            | String | No       |         | Optional custom output filename. This affects how Tuliprox writes or exposes the generated playlist artifact.                                                                                                                                               |
+| `include_type_in_url` | Bool   | No       | `false` | If enabled, Tuliprox adds the stream type (`live`, `movie`, `series`) into generated stream URLs. This can improve downstream routing clarity and compatibility with clients that distinguish path structure by media type.                                 |
+| `mask_redirect_url`   | Bool   | No       | `false` | If enabled, Tuliprox uses URLs from `api-proxy.yml` for users operating in `redirect` proxy mode. This is important for multi-provider failover or cycling setups where exposing the provider URL directly would bypass Tuliprox's routing logic too early. |
+| `filter`              | String | No       |         | Optional M3U-only post-transformation filter. This allows M3U consumers to receive a narrower subset than other output formats derived from the same target.                                                                                                |
 
 > **Note:** `mask_redirect_url` should be enabled if you use multiple providers and want Tuliprox to preserve
 > redirect-mode
@@ -2636,7 +2320,8 @@ output:
 
 #### M3U Catchup & Archive Support
 
-Tuliprox preserves the following catchup and archive attributes when it imports and exports M3U playlists:
+M3U output is generated from the target catalog; it does not require or import an upstream M3U playlist. When target
+items carry catchup metadata, the generated playlist can publish the following attributes:
 
 * `catchup`
 * `catchup-days`
@@ -2667,8 +2352,8 @@ already contain one. It does not add archive parameters to media segments, encry
 When API server information is available, the generated `#EXTM3U` header contains `url-tvg` and `x-tvg-url`. Both point
 to the authenticated Tuliprox XMLTV endpoint for the playlist user; a provider-supplied `url-tvg` value is not forwarded.
 
-Tuliprox also reads a per-channel `#EXTVLCOPT:http-user-agent` directive. It writes the directive back when the output
-contains the direct provider URL. For rewritten URLs, the value is kept internal and applied to the upstream HLS or
+Tuliprox can write a per-channel `#EXTVLCOPT:http-user-agent` directive when an item carries that value and the output
+contains a direct provider URL. For rewritten URLs, the value is kept internal and applied to the upstream HLS or
 MPEG-TS request instead of being exposed in the playlist. Disabling the `User-Agent` header through the reverse-proxy
 header settings takes precedence.
 
@@ -2700,18 +2385,18 @@ Generates local `.strm` files for Emby, Jellyfin, or Kodi-based library ingestio
 #### `strm` Parameters
 
 | Parameter                 | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                                                             |
-|:--------------------------|:-------|:--------:|:--------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `type`                    | Enum   |   Yes    |         | Must be `strm`. Generates filesystem-based `.strm` references instead of a network playlist format.                                                                                                                                       |
-| `directory`               | String |   Yes    |         | Target directory where `.strm` files are written. This is the root Tuliprox manages for exported media stubs and must be chosen carefully to avoid overlap with real media directories.                                                   |
-| `username`                | String |    No    |         | Optional username context used when generating stream references. This affects which user-specific URL or access context Tuliprox embeds into the exported `.strm` files.                                                                 |
-| `underscore_whitespace`   | Bool   |    No    | `false` | Replaces whitespace with `_` in paths and filenames. This improves compatibility with environments or scrapers that prefer filesystem-safe, normalized naming.                                                                            |
-| `cleanup`                 | Bool   |    No    | `false` | If enabled, Tuliprox removes orphaned output files from the STRM directory. This keeps the export directory synchronized with the target, but can delete files if the directory points to an existing media folder.                       |
-| `style`                   | Enum   |   Yes    |         | Naming convention for the output structure. Supported values: `kodi`, `emby`, `jellyfin`. This affects scraper compatibility and how downstream media servers identify titles.                                                            |
-| `flat`                    | Bool   |    No    | `false` | If enabled, Tuliprox creates a flatter directory structure. This changes how categories and group information are represented on disk and can simplify some media-server imports.                                                         |
-| `strm_props`              | List   |    No    |         | Stream property lines inserted into `.strm` files, mainly for Kodi player behavior. This allows low-level playback hints to be embedded directly into generated files.                                                                    |
-| `add_quality_to_filename` | Bool   |    No    | `false` | Appends detected media quality tags such as `[1080p 4K HEVC HDR]` to the filename. This improves visibility in library UIs but depends on prior probing/enrichment data being available.                                                  |
-| `use_metadata`            | Bool   |    No    | `false` | Uses the media metadata name for STRM filenames and folders. By default, the target's processed title is used, so rename and mapping rules affect the generated paths. If metadata has no name, the processed title remains the fallback. |
-| `filter`                  | String |    No    |         | Optional STRM-only output filter. Useful when only a subset of the target should be materialized as filesystem entries.                                                                                                                   |
+| :------------------------ | :----- | :------: | :------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                    | Enum   | Yes      |         | Must be `strm`. Generates filesystem-based `.strm` references instead of a network playlist format.                                                                                                                                       |
+| `directory`               | String | Yes      |         | Target directory where `.strm` files are written. This is the root Tuliprox manages for exported media stubs and must be chosen carefully to avoid overlap with real media directories.                                                   |
+| `username`                | String | No       |         | Optional username context used when generating stream references. This affects which user-specific URL or access context Tuliprox embeds into the exported `.strm` files.                                                                 |
+| `underscore_whitespace`   | Bool   | No       | `false` | Replaces whitespace with `_` in paths and filenames. This improves compatibility with environments or scrapers that prefer filesystem-safe, normalized naming.                                                                            |
+| `cleanup`                 | Bool   | No       | `false` | If enabled, Tuliprox removes orphaned output files from the STRM directory. This keeps the export directory synchronized with the target, but can delete files if the directory points to an existing media folder.                       |
+| `style`                   | Enum   | Yes      |         | Naming convention for the output structure. Supported values: `kodi`, `emby`, `jellyfin`. This affects scraper compatibility and how downstream media servers identify titles.                                                            |
+| `flat`                    | Bool   | No       | `false` | If enabled, Tuliprox creates a flatter directory structure. This changes how categories and group information are represented on disk and can simplify some media-server imports.                                                         |
+| `strm_props`              | List   | No       |         | Stream property lines inserted into `.strm` files, mainly for Kodi player behavior. This allows low-level playback hints to be embedded directly into generated files.                                                                    |
+| `add_quality_to_filename` | Bool   | No       | `false` | Appends detected media quality tags such as `[1080p 4K HEVC HDR]` to the filename. This improves visibility in library UIs but depends on prior probing/enrichment data being available.                                                  |
+| `use_metadata`            | Bool   | No       | `false` | Uses the media metadata name for STRM filenames and folders. By default, the target's processed title is used, so rename and mapping rules affect the generated paths. If metadata has no name, the processed title remains the fallback. |
+| `filter`                  | String | No       |         | Optional STRM-only output filter. Useful when only a subset of the target should be materialized as filesystem entries.                                                                                                                   |
 
 #### Supported `style` Conventions
 
@@ -2746,11 +2431,11 @@ This binds the target to a configured HDHomeRun virtual tuner device from `confi
 #### `hdhomerun` Parameters
 
 | Parameter    | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                |
-|:-------------|:-------|:--------:|:--------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `type`       | Enum   |   Yes    |         | Must be `hdhomerun`. Exposes the target through Tuliprox's HDHomeRun emulation layer for tuner-style discovery by clients such as Plex or Jellyfin.                                          |
-| `device`     | String |   Yes    |         | Must match a device name defined in `config.yml`. This links the playlist target to a specific emulated tuner endpoint.                                                                      |
-| `username`   | String |   Yes    |         | Must match a user from `api-proxy.yml`. This determines which account context, access restrictions, and connection limits apply when clients consume the lineup through the tuner interface. |
-| `use_output` | Enum   |    No    |         | Selects whether the HDHomeRun stream URLs are based on `m3u` or `xtream` output behavior. This affects how playback URLs are generated and which delivery semantics back the tuner lineup.   |
+| :----------- | :----- | :------: | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`       | Enum   | Yes      |         | Must be `hdhomerun`. Exposes the target through Tuliprox's HDHomeRun emulation layer for tuner-style discovery by clients such as Plex or Jellyfin.                                          |
+| `device`     | String | Yes      |         | Must match a device name defined in `config.yml`. This links the playlist target to a specific emulated tuner endpoint.                                                                      |
+| `username`   | String | Yes      |         | Must match a user from `api-proxy.yml`. This determines which account context, access restrictions, and connection limits apply when clients consume the lineup through the tuner interface. |
+| `use_output` | Enum   | No       |         | Selects whether the HDHomeRun stream URLs are based on `m3u` or `xtream` output behavior. This affects how playback URLs are generated and which delivery semantics back the tuner lineup.   |
 
 ---
 
@@ -2770,11 +2455,11 @@ favourites:
 #### `favourites` Parameters
 
 | Parameter        | Type   | Required | Default | Technical Impact & Background                                                                                                                                                                  |
-|:-----------------|:-------|:--------:|:--------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cluster`        | String |    No    |         | Optional logical cluster, for example `series`. This influences how Tuliprox groups the duplicated entries internally for output generation.                                                   |
-| `group`          | String |   Yes    |         | Name of the favorite group created in the final playlist. This adds a curated access path without removing the original group membership.                                                      |
-| `filter`         | String |   Yes    |         | Filter expression selecting which final entries should be duplicated into the favorites group. This operates on the transformed end state rather than the original raw input.                  |
-| `match_as_ascii` | Bool   |    No    | `false` | If enabled, Tuliprox normalizes accented characters during matching. This improves filter matching robustness across multilingual names while preserving the original visible title in output. |
+| :--------------- | :----- | :------: | :------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cluster`        | String | No       |         | Optional logical cluster, for example `series`. This influences how Tuliprox groups the duplicated entries internally for output generation.                                                   |
+| `group`          | String | Yes      |         | Name of the favorite group created in the final playlist. This adds a curated access path without removing the original group membership.                                                      |
+| `filter`         | String | Yes      |         | Filter expression selecting which final entries should be duplicated into the favorites group. This operates on the transformed end state rather than the original raw input.                  |
+| `match_as_ascii` | Bool   | No       | `false` | If enabled, Tuliprox normalizes accented characters during matching. This improves filter matching robustness across multilingual names while preserving the original visible title in output. |
 
 ---
 
@@ -2784,7 +2469,7 @@ For each target with a *unique name*, you can define watch entries. Each entry i
 names and says which changes to report:
 
 | `on` value      | Reported change                                                |
-|:----------------|:---------------------------------------------------------------|
+| :-------------- | :------------------------------------------------------------- |
 | `channels`      | Channels added to or removed from a matching group.            |
 | `group_added`   | A matching group appeared that was not in the previous update. |
 | `group_removed` | A group that matched in the previous update is gone.           |
@@ -2815,9 +2500,9 @@ group. Entries waiting for a group to appear, or reporting only removals, never 
 #### `watch` Parameters
 
 | Parameter | Type           | Required | Default      | Technical Impact & Background                                         |
-|:----------|:---------------|:--------:|:-------------|:----------------------------------------------------------------------|
-| `pattern` | String (Regex) |   Yes    |              | Regex matched against final group names.                              |
-| `on`      | List           |    No    | `[channels]` | Any of `channels`, `group_added`, `group_removed`. Must not be empty. |
+| :-------- | :------------- | :------: | :----------- | :-------------------------------------------------------------------- |
+| `pattern` | String (Regex) | Yes      |              | Regex matched against final group names.                              |
+| `on`      | List           | No       | `[channels]` | Any of `channels`, `group_added`, `group_removed`. Must not be empty. |
 
 > **Note:** `watch` is especially useful for monitoring premium groups, VOD collections,
 > or unstable provider segments where additions and removals should generate operational alerts.

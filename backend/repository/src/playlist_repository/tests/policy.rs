@@ -655,7 +655,7 @@ fn materializes_media_server_series_info_episodes_after_target_virtual_ids_are_a
         header: PlaylistItemHeader {
             id: "media-server:server:shows:episode:malformed".intern(),
             parent_code: series_parent_code.clone().intern(),
-            url: "media-server://plex/server/malformed?part_key=%2Flibrary%2Fparts%2Fredacted".intern(),
+            url: "media-server://emby/server/malformed".intern(),
             item_type: PlaylistItemType::Series,
             xtream_cluster: XtreamCluster::Series,
             virtual_id: VirtualId::new(7003),
@@ -711,7 +711,7 @@ fn materializes_media_server_series_info_episodes_after_target_virtual_ids_are_a
     assert_eq!(episodes[0].direct_source.as_ref(), "");
     assert_eq!(
         episodes[0].movie_image.as_ref(),
-        "media-server://image/plex/server/episode?image_path=%2Flibrary%2Fmetadata%2Fredacted%2Fthumb"
+        "media-server://image/emby/media-server/server/episode?image_kind=Primary"
     );
     assert!(episodes[0].video.as_deref().is_some_and(|video| video.contains("h264")));
     assert!(episodes[0].audio.as_deref().is_some_and(|audio| audio.contains("aac")));

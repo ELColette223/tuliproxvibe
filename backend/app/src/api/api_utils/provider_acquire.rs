@@ -1,7 +1,7 @@
 use super::{
-    accepts_requested_stream_url, activate_session_before_stream_open_with_playback_id, admission_failure_response,
-    blocks_new_playback, cleanup_failed_detected_catchup_hls, connection_priority_for_kind,
-    create_stream_response_details, detected_catchup_hls_response,
+    activate_session_before_stream_open_with_playback_id, admission_failure_response, blocks_new_playback,
+    cleanup_failed_detected_catchup_hls, connection_priority_for_kind, create_stream_response_details,
+    detected_catchup_hls_response,
     failover_group::{
         acquire_group_member, group_playback_settings, group_representative, group_shared_key, open_failure_class,
         open_group_member, wait_for_user_capacity, GroupOpenRequest, GroupSelectionFailure, GroupSelectionRequest,
@@ -11,11 +11,10 @@ use super::{
     get_session_reservation_ttl_secs, get_stream_options, is_socket_bound_playback_session, is_stream_share_enabled,
     mark_response_as_uncompressed, no_custom_video_fallback_status, prepare_body_stream, prepare_stream_metering,
     probe_catchup_payload, record_connect_failed_attempt, reentry_suppressed_response, resolve_request_url_for_logging,
-    resolve_stalker_stream_for_account, resolve_xtream_vod_provider_url, select_provider_stream_url,
-    should_pin_provider_for_session, stalker_stream_kind, stream_admission_rejected_response,
-    try_shared_stream_response_if_any, try_unwrap_body, CatchupPayload, ConnectFailedAttempt,
-    DetectedCatchupHlsResponseParams, ExactProviderAcquire, PlaybackRequestClass, SessionActivationRequest,
-    StreamResponseMode, StreamingAcquireOptions, LEASE_EXPIRY_RECHECK_FLOOR,
+    resolve_xtream_vod_provider_url, select_provider_stream_url, should_pin_provider_for_session,
+    stream_admission_rejected_response, try_shared_stream_response_if_any, try_unwrap_body, CatchupPayload,
+    ConnectFailedAttempt, DetectedCatchupHlsResponseParams, ExactProviderAcquire, PlaybackRequestClass,
+    SessionActivationRequest, StreamResponseMode, StreamingAcquireOptions, LEASE_EXPIRY_RECHECK_FLOOR,
 };
 use crate::{
     api::model::{
@@ -202,8 +201,7 @@ pub(super) fn allows_provider_pool_failover(item_type: PlaylistItemType) -> bool
     )
 }
 
-/// Allocates (or takes over) a provider connection and selects the stream URL for the allocated account. A Stalker
-/// URL owned by another account is replaced by a freshly resolved link for the allocated account.
+/// Allocates (or takes over) a provider connection and selects the stream URL for the allocated account.
 pub(super) async fn resolve_streaming_strategy_with_provider_handle(
     app_state: &Arc<AppState>,
     stream_url: &str,
@@ -238,30 +236,9 @@ pub(super) async fn resolve_streaming_strategy_with_provider_handle(
                 // it must be resolved or rewritten for the newly allocated provider account.
                 // Media-server stream refs of media-server inputs are accepted by `select_provider_stream_url`
                 // itself; native media-server URLs are no longer accepted unchecked and must match the provider.
-                let accept_requested_stream_url = accepts_requested_stream_url(
-                    input,
-                    options.force_provider,
-                    options.stream_url_owner,
-                    options.accept_requested_stream_url,
-                    &provider_cfg.name,
-                );
-                let selected_stream = if input.input_type.is_stalker() && !accept_requested_stream_url {
-                    // A Stalker URL is account-bound (MAC/session): resolve a fresh link for the allocated account.
-                    match stream_channel {
-                        Some(channel) => {
-                            resolve_stalker_stream_for_account(
-                                app_state,
-                                input,
-                                &provider_cfg.name,
-                                channel.provider_id,
-                                stalker_stream_kind(channel.cluster, channel.item_type),
-                                false,
-                            )
-                            .await
-                        }
-                        None => None,
-                    }
-                } else {
+                let accept_requested_stream_url = options.accept_requested_stream_url
+                    && options.force_provider.is_none_or(|forced| forced == &provider_cfg.name);
+                let selected_stream =
                     // Keep the URL only when it already targets the selected provider account. Hot reload can leave
                     // old alias URLs in persisted playlists until the next processing run.
                     select_provider_stream_url(
@@ -275,8 +252,7 @@ pub(super) async fn resolve_streaming_strategy_with_provider_handle(
                     .or_else(|| {
                         let url = resolve_xtream_vod_provider_url(stream_url, input, provider_cfg, stream_channel?)?;
                         Some((Arc::clone(&provider_cfg.name), url))
-                    })
-                };
+                    });
                 if let Some((selected_provider_name, url)) = selected_stream {
                     debug_if_enabled!(
                         "provider session: input={} provider_cfg={} user={} allocation={} stream_url={}",

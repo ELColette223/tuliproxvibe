@@ -9,16 +9,13 @@ use shared::{
     error::TuliproxError,
     foundation::Filter,
     model::{
-        ClusterFlags, ConfigInputAliasDto, ConfigInputDto, ConfigInputOptionsDto, ConfigInputStagedDto,
-        ContainerExtensionSamplingDto, EpgConfigDto, EpgSourceTypeDto, FlussonicHlsCatchup, InputFetchMethod,
-        InputPersistence, InputType, MediaServerCatalogConfigDto, MediaServerInputConfigDto,
-        MediaServerLibrarySelector, PluginHook, PluginHost, ProviderAccountIdentity, StagedInputType, StalkerAuthMode,
-        StalkerDeviceProfileDto, StalkerEndpointPreference, StalkerInputConfigDto, StalkerMagPreset,
+        ConfigInputAliasDto, ConfigInputDto, ConfigInputOptionsDto, EpgConfigDto, EpgSourceTypeDto,
+        FlussonicHlsCatchup, InputFetchMethod, InputType, MediaServerCatalogConfigDto, MediaServerInputConfigDto,
+        MediaServerLibrarySelector, ProviderAccountIdentity,
     },
     utils::{
-        get_credentials_from_url, get_credentials_from_url_str, is_non_blank_optional_string,
-        parse_provider_scheme_url_parts, sanitize_sensitive_info, Internable, BATCH_SCHEME_PREFIX,
-        PROVIDER_SCHEME_PREFIX,
+        get_credentials_from_url, is_non_blank_optional_string, parse_provider_scheme_url_parts,
+        sanitize_sensitive_info, Internable, BATCH_SCHEME_PREFIX, PROVIDER_SCHEME_PREFIX,
     },
     write_if_some,
 };
@@ -32,8 +29,6 @@ use std::{
 use tuliprox_media_server::{
     emby::{client::EmbyClientSettings, EmbyCatalogClient},
     jellyfin::JellyfinCatalogClient,
-    plex::client::{PlexCatalogClient, PlexClientSettings},
-    silo::SiloCatalogClient,
     AnyMediaServerCatalogClient, MediaServerError, MediaServerErrorKind, MediaServerHttpClient,
 };
 use url::Url;
@@ -55,8 +50,7 @@ create_bitset!(
     ResolveVod,
     ProbeSeries,
     ProbeVod,
-    ProbeLive,
-    StalkerBulkEpg
+    ProbeLive
 );
 
 #[derive(Debug, Clone)]
@@ -74,10 +68,6 @@ pub struct ConfigInputOptions {
     /// stream URL states one. `None` means the built-in default applies. Applied at delivery, never
     /// persisted into a playlist item.
     pub default_container_extension: Option<String>,
-    /// Opt-in sampling of the provider's `create_link` answer for Stalker VOD items that carry no
-    /// container extension. Runs in the background after a playlist update; see
-    /// `ConfigInput::container_extension_sampling`.
-    pub container_extension_sampling: ContainerExtensionSamplingDto,
 }
 
 macros::from_impl!(ConfigInputOptions);
@@ -114,7 +104,6 @@ impl From<&ConfigInputOptionsDto> for ConfigInputOptions {
             (probe_series, ProbeSeries),
             (probe_vod, ProbeVod),
             (probe_live, ProbeLive),
-            (stalker_bulk_epg, StalkerBulkEpg),
         );
 
         Self {
@@ -128,7 +117,6 @@ impl From<&ConfigInputOptionsDto> for ConfigInputOptions {
             resolve_filter: dto.t_resolve_filter.clone(),
             probe_filter: dto.t_probe_filter.clone(),
             default_container_extension: dto.default_container_extension.clone(),
-            container_extension_sampling: dto.container_extension_sampling,
         }
     }
 }
@@ -143,29 +131,6 @@ pub struct MediaServerInputConfig {
     pub token: Option<String>,
     pub api_key: Option<String>,
     pub user_id: Option<String>,
-    pub account_token: Option<String>,
-    pub server_id: Option<String>,
-    pub server_name: Option<String>,
-    pub prefer_https: bool,
-    pub allow_relay: bool,
-}
-
-impl MediaServerInputConfig {
-    /// The subset of this configuration a Plex catalog client actually needs.
-    ///
-    /// The adapter lives here rather than in `media_server` so that the
-    /// media-server module never names the application's configuration model.
-    pub fn plex_client_settings(&self) -> PlexClientSettings {
-        PlexClientSettings {
-            token: self.token.clone(),
-            account_token: self.account_token.clone(),
-            server_id: self.server_id.clone(),
-            server_name: self.server_name.clone(),
-            prefer_https: self.prefer_https,
-            allow_relay: self.allow_relay,
-            libraries: self.libraries.clone(),
-        }
-    }
 }
 
 impl ConfigInput {
@@ -176,15 +141,6 @@ impl ConfigInput {
     #[inline]
     pub fn default_container_extension(&self) -> Option<&str> {
         self.options.as_ref()?.default_container_extension.as_deref()
-    }
-
-    /// Container-extension sampling limits, when the input opted in.
-    ///
-    /// The sampler reads this per run, so enabling or tuning it applies to the next update without a
-    /// restart. Disabled and absent are the same answer: no portal request is ever made.
-    #[inline]
-    pub fn container_extension_sampling(&self) -> Option<&ContainerExtensionSamplingDto> {
-        self.options.as_ref().map(|options| &options.container_extension_sampling).filter(|sampling| sampling.enabled)
     }
 
     /// Re-resolves declared XMLTV `auto` sources using the current account and alias data.
@@ -220,7 +176,6 @@ impl ConfigInput {
                         max_connections: alias.max_connections,
                         exp_date: alias.exp_date,
                         enabled: alias.enabled,
-                        stalker: None,
                     })
                     .collect()
             }),
@@ -243,10 +198,6 @@ impl ConfigInput {
         })
     }
 
-    fn plex_client(&self, media_server: &MediaServerInputConfig, http: MediaServerHttpClient) -> PlexCatalogClient {
-        PlexCatalogClient::new(self.name.clone(), self.url.as_str(), &media_server.plex_client_settings(), http)
-    }
-
     /// The subset of this input an Emby/Jellyfin catalog client actually needs: server credentials from
     /// the `media_server` block, login credentials from the input's own `username`/`password`.
     pub fn emby_client_settings(&self, media_server: &MediaServerInputConfig) -> EmbyClientSettings {
@@ -267,10 +218,6 @@ impl ConfigInput {
         http: MediaServerHttpClient,
     ) -> Result<AnyMediaServerCatalogClient, MediaServerError> {
         match self.input_type {
-            InputType::Plex => {
-                let media_server = self.media_server_config("plex")?;
-                Ok(AnyMediaServerCatalogClient::Plex(self.plex_client(media_server, http)))
-            }
             InputType::Emby => {
                 let settings = self.emby_client_settings(self.media_server_config("emby")?);
                 Ok(AnyMediaServerCatalogClient::Emby(EmbyCatalogClient::new(
@@ -289,29 +236,10 @@ impl ConfigInput {
                     http,
                 )?))
             }
-            InputType::Silo => {
-                let settings = self.emby_client_settings(self.media_server_config("silo")?);
-                Ok(AnyMediaServerCatalogClient::Silo(SiloCatalogClient::new(
-                    self.name.clone(),
-                    self.url.as_str(),
-                    &settings,
-                    http,
-                )?))
-            }
             _ => Err(MediaServerError::new(MediaServerErrorKind::MediaServerDiscoveryFailed)
                 .detail("input is not a media-server input")),
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct ConfigInputStaged {
-    pub for_input: Option<Arc<str>>,
-    pub clusters: ClusterFlags,
-}
-
-impl From<&ConfigInputStagedDto> for ConfigInputStaged {
-    fn from(dto: &ConfigInputStagedDto) -> Self { Self { for_input: dto.for_input.clone(), clusters: dto.clusters } }
 }
 
 impl From<&MediaServerInputConfigDto> for MediaServerInputConfig {
@@ -324,11 +252,6 @@ impl From<&MediaServerInputConfigDto> for MediaServerInputConfig {
             token: normalized.token,
             api_key: normalized.api_key,
             user_id: normalized.user_id,
-            account_token: normalized.account_token,
-            server_id: normalized.server_id,
-            server_name: normalized.server_name,
-            prefer_https: normalized.prefer_https,
-            allow_relay: normalized.allow_relay,
         }
     }
 }
@@ -336,14 +259,6 @@ impl From<&MediaServerInputConfigDto> for MediaServerInputConfig {
 impl MediaServerInputConfig {
     pub fn has_any_emby_jellyfin_auth(&self) -> bool {
         is_non_blank_optional_string(&self.token) || is_non_blank_optional_string(&self.api_key)
-    }
-
-    pub fn has_any_plex_token(&self) -> bool {
-        is_non_blank_optional_string(&self.account_token) || is_non_blank_optional_string(&self.token)
-    }
-
-    pub fn has_plex_server_selector(&self) -> bool {
-        is_non_blank_optional_string(&self.server_id) || is_non_blank_optional_string(&self.server_name)
     }
 }
 
@@ -376,204 +291,6 @@ impl InputUserInfo {
     }
 }
 
-/// Resolved Stalker device identity (MAG profile + derived hashes).
-///
-/// `serial_number`, `device_id`, `device_id2`, `signature` may be `None` at
-/// config time — the network layer fills them lazily during the first
-/// handshake. The runtime never reaches into the raw DTO.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StalkerDeviceProfile {
-    pub mac_address: Option<String>,
-    pub device_profile: Option<String>,
-    pub serial_number: Option<String>,
-    pub device_id: Option<String>,
-    pub device_id2: Option<String>,
-    pub signature: Option<String>,
-    pub timezone: Option<String>,
-    pub locale: Option<String>,
-    pub user_agent: Option<String>,
-    pub x_user_agent: Option<String>,
-}
-
-impl StalkerDeviceProfile {
-    pub fn mac(&self) -> Option<&str> { self.mac_address.as_deref().map(str::trim).filter(|s| !s.is_empty()) }
-
-    fn with_alias_overrides(self, alias: Self) -> Self {
-        Self {
-            mac_address: alias.mac_address.or(self.mac_address),
-            device_profile: alias.device_profile.or(self.device_profile),
-            serial_number: alias.serial_number.or(self.serial_number),
-            device_id: alias.device_id.or(self.device_id),
-            device_id2: alias.device_id2.or(self.device_id2),
-            signature: alias.signature.or(self.signature),
-            timezone: alias.timezone.or(self.timezone),
-            locale: alias.locale.or(self.locale),
-            user_agent: alias.user_agent.or(self.user_agent),
-            x_user_agent: alias.x_user_agent.or(self.x_user_agent),
-        }
-    }
-}
-
-impl From<&StalkerDeviceProfileDto> for StalkerDeviceProfile {
-    fn from(dto: &StalkerDeviceProfileDto) -> Self {
-        Self {
-            mac_address: dto.mac_address.clone(),
-            device_profile: dto.device_profile.clone(),
-            serial_number: dto.serial_number.clone(),
-            device_id: dto.device_id.clone(),
-            device_id2: dto.device_id2.clone(),
-            signature: dto.signature.clone(),
-            timezone: dto.timezone.clone(),
-            locale: dto.locale.clone(),
-            user_agent: dto.user_agent.clone(),
-            x_user_agent: dto.x_user_agent.clone(),
-        }
-    }
-}
-
-/// Resolved Stalker input configuration. Holds the device profile, the
-/// negotiated auth mode, the preferred MAG preset, the body-size caps and
-/// the portal account credentials (copied from the owning input/alias so
-/// the network layer never has to reach back into `ConfigInput`).
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct StalkerInputConfig {
-    pub device: Option<StalkerDeviceProfile>,
-    pub auth_mode: StalkerAuthMode,
-    pub mag_preset: StalkerMagPreset,
-    pub endpoint_preference: StalkerEndpointPreference,
-    pub size_caps: Option<StalkerSizeCaps>,
-    pub catalog_max_pages: Option<u32>,
-    /// Portal account username (from the input/alias `username` field).
-    pub username: Option<String>,
-    /// Portal account password (from the input/alias `password` field).
-    pub password: Option<String>,
-}
-
-impl StalkerInputConfig {
-    fn with_alias_overrides(self, alias: Self) -> Self {
-        let device = match (self.device, alias.device) {
-            (Some(parent), Some(alias)) => Some(parent.with_alias_overrides(alias)),
-            (parent, alias) => alias.or(parent),
-        };
-        Self {
-            device,
-            auth_mode: alias.auth_mode,
-            mag_preset: alias.mag_preset,
-            endpoint_preference: alias.endpoint_preference,
-            size_caps: alias.size_caps.or(self.size_caps),
-            catalog_max_pages: alias.catalog_max_pages.or(self.catalog_max_pages),
-            username: alias.username.or(self.username),
-            password: alias.password.or(self.password),
-        }
-    }
-}
-
-fn merge_stalker_config(
-    parent: Option<StalkerInputConfig>,
-    alias: Option<StalkerInputConfig>,
-) -> Option<StalkerInputConfig> {
-    match (parent, alias) {
-        (Some(parent), Some(alias)) => Some(parent.with_alias_overrides(alias)),
-        (parent, alias) => alias.or(parent),
-    }
-}
-
-impl std::fmt::Debug for StalkerInputConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StalkerInputConfig")
-            .field("device", &self.device.as_ref().map(|_| "[redacted]"))
-            .field("auth_mode", &self.auth_mode)
-            .field("mag_preset", &self.mag_preset)
-            .field("endpoint_preference", &self.endpoint_preference)
-            .field("size_caps", &self.size_caps)
-            .field("catalog_max_pages", &self.catalog_max_pages)
-            .field("username", &self.username.as_ref().map(|_| "[redacted]"))
-            .field("password", &self.password.as_ref().map(|_| "[redacted]"))
-            .finish()
-    }
-}
-
-impl StalkerInputConfig {
-    /// Copy account credentials from the owning input/alias onto the
-    /// stalker config so the network layer can authenticate with them.
-    fn with_credentials(mut self, username: Option<&String>, password: Option<&String>) -> Self {
-        self.username = username.cloned();
-        self.password = password.cloned();
-        self
-    }
-
-    pub fn identity_fingerprint(&self, portal_url: &str) -> u64 {
-        use std::fmt::Write;
-        let mut identity = String::with_capacity(256);
-        let _ = write!(
-            identity,
-            "{portal_url}|auth={:?}|preset={:?}|endpoint={:?}|pages={:?}",
-            self.auth_mode, self.mag_preset, self.endpoint_preference, self.catalog_max_pages
-        );
-        if let Some(caps) = self.size_caps.as_ref() {
-            let _ = write!(identity, "|caps={}:{}:{}", caps.create_link_kb, caps.ordered_list_mb, caps.get_epg_mb);
-        }
-        if let Some(device) = self.device.as_ref() {
-            let _ = write!(
-                identity,
-                "|dev={}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
-                device.mac_address.as_deref().unwrap_or_default(),
-                device.device_profile.as_deref().unwrap_or_default(),
-                device.serial_number.as_deref().unwrap_or_default(),
-                device.device_id.as_deref().unwrap_or_default(),
-                device.device_id2.as_deref().unwrap_or_default(),
-                device.signature.as_deref().unwrap_or_default(),
-                device.timezone.as_deref().unwrap_or_default(),
-                device.locale.as_deref().unwrap_or_default(),
-                device.user_agent.as_deref().unwrap_or_default(),
-                device.x_user_agent.as_deref().unwrap_or_default(),
-            );
-        }
-        let credentials = format!(
-            "{}\n{}",
-            self.username.as_deref().unwrap_or_default(),
-            self.password.as_deref().unwrap_or_default()
-        );
-        let _ = write!(identity, "|credentials={}", shared::utils::short_hash(&credentials));
-        u64::from_str_radix(&shared::utils::short_hash(&identity), 16).unwrap_or_default()
-    }
-}
-
-/// Simple body-size cap struct used at runtime (DTO has the same fields but
-/// uses u32 to allow unbounded `None`; runtime uses concrete limits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StalkerSizeCaps {
-    pub create_link_kb: u32,
-    pub ordered_list_mb: u32,
-    pub get_epg_mb: u32,
-}
-
-impl Default for StalkerSizeCaps {
-    fn default() -> Self { Self { create_link_kb: 64, ordered_list_mb: 8, get_epg_mb: 64 } }
-}
-
-impl From<&StalkerInputConfigDto> for StalkerInputConfig {
-    fn from(dto: &StalkerInputConfigDto) -> Self {
-        Self {
-            device: dto.device.as_ref().map(StalkerDeviceProfile::from),
-            auth_mode: dto.auth_mode,
-            mag_preset: dto.mag_preset,
-            endpoint_preference: dto.endpoint_preference,
-            size_caps: dto.size_caps.as_ref().map(|caps| StalkerSizeCaps {
-                create_link_kb: caps.create_link_kb,
-                ordered_list_mb: caps.ordered_list_mb,
-                get_epg_mb: caps.get_epg_mb,
-            }),
-            catalog_max_pages: dto.catalog_max_pages.filter(|value| *value > 0),
-            // Credentials live on the input/alias DTO, not on the stalker
-            // block — they are filled by the owning conversion via
-            // `with_credentials`.
-            username: None,
-            password: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct ConfigInputAlias {
     pub id: u16,
@@ -585,7 +302,6 @@ pub struct ConfigInputAlias {
     pub max_connections: u16,
     pub exp_date: Option<i64>,
     pub enabled: bool,
-    pub stalker: Option<StalkerInputConfig>,
 }
 
 macros::from_impl!(ConfigInputAlias);
@@ -607,10 +323,6 @@ impl From<&ConfigInputAliasDto> for ConfigInputAlias {
             max_connections: dto.max_connections,
             exp_date: dto.exp_date,
             enabled: dto.enabled,
-            stalker: dto
-                .stalker
-                .as_ref()
-                .map(|s| StalkerInputConfig::from(s).with_credentials(dto.username.as_ref(), dto.password.as_ref())),
         }
     }
 }
@@ -635,8 +347,6 @@ pub struct ConfigInput {
     pub priority: i16,
     pub max_connections: u16,
     pub method: InputFetchMethod,
-    pub staged_type: StagedInputType,
-    pub staged: Option<ConfigInputStaged>,
     pub exp_date: Option<i64>,
     pub t_batch_url: Option<String>,
     /// A configured batch without a CSV, after conversion to its download type.
@@ -645,57 +355,16 @@ pub struct ConfigInput {
     pub cache_duration_seconds: u64,
     pub provider_configs: Option<Vec<Arc<ConfigProvider>>>,
     pub playback_provider: Option<String>,
-    /// Resolved Stalker device identity + portal hints.
-    pub stalker: Option<StalkerInputConfig>,
-    /// Id of the providing plugin; `Some` exactly for `InputType::Plugin`.
-    pub plugin: Option<Arc<str>>,
-    /// The plugin's settings for this input, flattened to the `options` pairs of
-    /// `input-request`. Empty unless `InputType::Plugin`.
-    pub plugin_options: Vec<(String, String)>,
     pub managed_channels: Vec<shared::model::PluginRef>,
 }
 
-/// Storage layout override of a `type: plugin` input served by a media catalog provider:
-/// it is stored like the core media-server inputs. `None` keeps the input type's own layout.
-pub fn plugin_persistence_override<P: PluginHost>(plugins: &P, input: &ConfigInput) -> Option<InputPersistence> {
-    (input.input_type == InputType::Plugin
-        && input.plugin.as_deref().is_some_and(|plugin| plugins.provides(PluginHook::MediaFetch, plugin)))
-    .then_some(InputPersistence::MediaServer)
-}
-
 impl ConfigInput {
-    /// Resolved persistence of the input, taking media-provider plugins into account.
-    #[must_use]
-    pub fn persistence_with_plugins<P: PluginHost>(&self, plugins: &P) -> InputPersistence {
-        plugin_persistence_override(plugins, self).unwrap_or_else(|| self.get_download_input_type().persistence())
-    }
-
-    /// `true` for a core media-server input or a plugin input backed by a media catalog provider.
-    #[must_use]
-    pub fn is_media_server_with_plugins<P: PluginHost>(&self, plugins: &P) -> bool {
-        self.input_type.is_media_server() || plugin_persistence_override(plugins, self).is_some()
-    }
-
     #[must_use]
     pub fn playlist_update_input_type(&self) -> InputType {
         match (self.input_type, self.inline_batch || self.t_batch_url.is_some()) {
-            (_, _) if self.staged.is_some() => InputType::Staged,
-            (InputType::M3u, true) => InputType::M3uBatch,
             (InputType::Xtream, true) => InputType::XtreamBatch,
-            (InputType::Stalker, true) => InputType::StalkerBatch,
             (kind, _) => kind,
         }
-    }
-
-    /// The plugin hook this input needs, for the check against the loaded
-    /// plugins right after plugin load (core does not validate it, plugins load
-    /// after the config). `None` for a disabled input, which never runs.
-    #[must_use]
-    pub fn plugin_ref(&self) -> Option<(PluginHook, &str)> {
-        if !self.enabled || !self.input_type.is_plugin() {
-            return None;
-        }
-        self.plugin.as_deref().map(|plugin| (PluginHook::FetchInput, plugin))
     }
 
     fn resolve_provider_config(
@@ -758,19 +427,6 @@ impl ConfigInput {
 
     #[inline]
     pub fn get_download_input_type(&self) -> InputType { self.input_type }
-
-    pub fn resolve_staged_download_type(&mut self) {
-        self.input_type = self.staged_type.input_type();
-
-        // For m3u inputs credentials may live in the URL itself.
-        let (username, password) = get_credentials_from_url_str(&self.url);
-        if username.is_some() {
-            self.username = username;
-        }
-        if password.is_some() {
-            self.password = password;
-        }
-    }
 
     #[inline]
     pub fn has_flag(&self, flag: ConfigInputFlags) -> bool { self.has_flag_or(flag, false) }
@@ -845,53 +501,19 @@ impl ConfigInput {
         trimmed_url: &str,
         media_server: &MediaServerInputConfig,
     ) -> Result<(), TuliproxError> {
-        match self.input_type {
-            InputType::Emby | InputType::Jellyfin | InputType::Silo => {
-                if trimmed_url.is_empty() {
-                    return Err(TuliproxError::ConfigInput(format!(
-                        "url is mandatory for input type {} (input: {})",
-                        self.input_type, self.name
-                    )));
-                }
-                let has_login = self.username.as_ref().is_some_and(|u| !u.trim().is_empty())
-                    && self.password.as_ref().is_some_and(|p| !p.trim().is_empty());
-                if !media_server.has_any_emby_jellyfin_auth() && !has_login {
-                    return Err(TuliproxError::ConfigInput(format!(
-                        "media-server input type {} requires media_server token/api_key or username/password bootstrap credentials (input: {})",
-                        self.input_type, self.name
-                    )));
-                }
-            }
-            InputType::Plex => {
-                if trimmed_url.is_empty() {
-                    if !is_non_blank_optional_string(&media_server.account_token) {
-                        return Err(TuliproxError::ConfigInput(format!(
-                            "media-server input type plex without input.url requires media_server.account_token for MyPlex discovery (input: {})",
-                            self.name
-                        )));
-                    }
-                    if !media_server.has_plex_server_selector() {
-                        return Err(TuliproxError::ConfigInput(format!(
-                            "media-server input type plex requires a server selector such as media_server.server_id or media_server.server_name when input.url is omitted (input: {})",
-                            self.name
-                        )));
-                    }
-                } else if !is_non_blank_optional_string(&media_server.token) {
-                    return Err(TuliproxError::ConfigInput(format!(
-                        "media-server input type plex with input.url requires media_server.token for direct PMS access (input: {})",
-                        self.name
-                    )));
-                }
-            }
-            InputType::M3u
-            | InputType::Xtream
-            | InputType::M3uBatch
-            | InputType::XtreamBatch
-            | InputType::Stalker
-            | InputType::StalkerBatch
-            | InputType::Library
-            | InputType::Staged
-            | InputType::Plugin => {}
+        if trimmed_url.is_empty() {
+            return Err(TuliproxError::ConfigInput(format!(
+                "url is mandatory for input type {} (input: {})",
+                self.input_type, self.name
+            )));
+        }
+        let has_login = self.username.as_ref().is_some_and(|u| !u.trim().is_empty())
+            && self.password.as_ref().is_some_and(|p| !p.trim().is_empty());
+        if !media_server.has_any_emby_jellyfin_auth() && !has_login {
+            return Err(TuliproxError::ConfigInput(format!(
+                "media-server input type {} requires media_server token/api_key or username/password bootstrap credentials (input: {})",
+                self.input_type, self.name
+            )));
         }
         Ok(())
     }
@@ -1018,14 +640,6 @@ impl ConfigInput {
 
     fn prepare_batch(&mut self) -> Option<PathBuf> {
         if self.input_type.is_batch() {
-            let input_type = if self.input_type == InputType::M3uBatch {
-                InputType::M3u
-            } else if self.input_type == InputType::XtreamBatch {
-                InputType::Xtream
-            } else {
-                InputType::Stalker
-            };
-
             // Only a `batch://` CSV owns its accounts; an inline batch keeps them in the source file.
             self.t_batch_url = self.url.starts_with(BATCH_SCHEME_PREFIX).then(|| self.url.clone());
             self.inline_batch = self.t_batch_url.is_none();
@@ -1046,7 +660,6 @@ impl ConfigInput {
 
                         if let Some(index) = aliases.iter().position(|alias| alias.enabled) {
                             let mut first = aliases.remove(index);
-                            let stalker = merge_stalker_config(self.stalker.take(), first.stalker.take());
                             self.id = first.id;
                             self.username = first.username.take();
                             self.password = first.password.take();
@@ -1055,8 +668,6 @@ impl ConfigInput {
                             self.priority = first.priority;
                             self.enabled = first.enabled;
                             self.exp_date = first.exp_date;
-                            self.stalker =
-                                stalker.map(|cfg| cfg.with_credentials(self.username.as_ref(), self.password.as_ref()));
                             if self.name.is_empty() {
                                 self.name.clone_from(&first.name);
                             }
@@ -1067,7 +678,7 @@ impl ConfigInput {
                 }
             }
 
-            self.input_type = input_type;
+            self.input_type = InputType::Xtream;
             file_path
         } else {
             None
@@ -1095,23 +706,12 @@ impl ConfigInput {
             priority: alias.priority,
             max_connections: alias.max_connections,
             method: self.method,
-            staged_type: self.staged_type,
-            staged: None,
             exp_date: None,
             t_batch_url: None,
             inline_batch: false,
             panel_api: self.panel_api.clone(),
             cache_duration_seconds: self.cache_duration_seconds,
             provider_configs: self.provider_configs.clone(),
-            stalker: merge_stalker_config(self.stalker.clone(), alias.stalker.clone()).map(|cfg| {
-                // The alias' own credentials take precedence; fall back to
-                // whatever the inherited config already carries.
-                let username = alias.username.clone().or_else(|| cfg.username.clone());
-                let password = alias.password.clone().or_else(|| cfg.password.clone());
-                StalkerInputConfig { username, password, ..cfg }
-            }),
-            plugin: self.plugin.clone(),
-            plugin_options: self.plugin_options.clone(),
             managed_channels: Vec::new(),
         }
     }
@@ -1221,21 +821,13 @@ impl From<&ConfigInputDto> for ConfigInput {
             priority: dto.priority,
             max_connections: dto.max_connections,
             method: dto.method,
-            staged_type: dto.staged_type,
             exp_date: dto.exp_date,
-            staged: dto.staged.as_ref().map(ConfigInputStaged::from),
             t_batch_url: None,
             inline_batch: false,
             panel_api: dto.panel_api.as_ref().map(PanelApiConfig::from),
             cache_duration_seconds: dto.cache_duration_seconds,
             provider_configs: None,
             playback_provider: dto.playback_provider.clone(),
-            stalker: dto
-                .stalker
-                .as_ref()
-                .map(|s| StalkerInputConfig::from(s).with_credentials(dto.username.as_ref(), dto.password.as_ref())),
-            plugin: dto.plugin.clone(),
-            plugin_options: shared::model::plugin_options(&dto.plugin_config),
             managed_channels: dto.managed_channels.clone(),
         }
     }
@@ -1330,58 +922,6 @@ fn assemble_provider_url_at_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn plugin_input_carries_its_plugin_and_names_the_fetch_hook() {
-        let mut dto = ConfigInputDto {
-            name: "from-plugin".intern(),
-            input_type: InputType::Plugin,
-            plugin: Some("my-plugin".intern()),
-            ..ConfigInputDto::default()
-        };
-        dto.prepare(0, false, &std::collections::HashSet::new(), None).unwrap();
-        let input = ConfigInput::from(&dto);
-
-        assert_eq!(input.input_type, InputType::Plugin);
-        assert_eq!(input.plugin.as_deref(), Some("my-plugin"));
-        assert_eq!(input.plugin_ref(), Some((PluginHook::FetchInput, "my-plugin")));
-
-        let disabled = ConfigInput { enabled: false, ..input.clone() };
-        assert_eq!(disabled.plugin_ref(), None, "a disabled input never runs, so it needs no plugin");
-        let built_in = ConfigInput { input_type: InputType::M3u, plugin: None, ..input };
-        assert_eq!(built_in.plugin_ref(), None);
-    }
-    #[test]
-    fn a_plugin_input_flattens_its_plugin_config_into_the_request_options() {
-        let mut dto = ConfigInputDto {
-            name: "from-plugin".intern(),
-            input_type: InputType::Plugin,
-            plugin: Some("youtube-input".intern()),
-            plugin_config: serde_json::Map::from_iter([
-                ("mode".to_string(), serde_json::json!("live_only")),
-                ("max_uploads".to_string(), serde_json::json!(5)),
-                ("flag".to_string(), serde_json::json!(true)),
-                ("nested".to_string(), serde_json::json!({"a": "b"})),
-            ]),
-            ..ConfigInputDto::default()
-        };
-        dto.prepare(0, false, &std::collections::HashSet::new(), None).unwrap();
-        let input = ConfigInput::from(&dto);
-
-        let mut options = input.plugin_options.clone();
-        options.sort();
-        assert_eq!(
-            options,
-            [
-                ("flag".to_string(), "true".to_string()),
-                ("max_uploads".to_string(), "5".to_string()),
-                ("mode".to_string(), "live_only".to_string()),
-                ("nested.a".to_string(), "b".to_string()),
-            ],
-            "a string keeps its text, anything else its JSON text, an object flattens with dots"
-        );
-    }
-
     use crate::model::ConfigProvider;
     use shared::model::{
         ConfigInputUpdateQualityDto, ConfigProviderDto, MediaServerInputConfigDto, MediaServerLibrarySelector,
@@ -1422,28 +962,22 @@ mod tests {
             })
         };
 
-        let plex = media_server_input(InputType::Plex, "http://plex.example.invalid:32400", with(Some("t"), None));
-        assert!(matches!(plex.media_server_catalog_client(http()), Ok(AnyMediaServerCatalogClient::Plex(_))));
-
         let emby = media_server_input(InputType::Emby, "http://emby.example.invalid:8096", with(Some("t"), None));
         assert!(matches!(emby.media_server_catalog_client(http()), Ok(AnyMediaServerCatalogClient::Emby(_))));
 
         let jellyfin =
             media_server_input(InputType::Jellyfin, "http://jf.example.invalid:8096", with(None, Some("key")));
         assert!(matches!(jellyfin.media_server_catalog_client(http()), Ok(AnyMediaServerCatalogClient::Jellyfin(_))));
-
-        let silo = media_server_input(InputType::Silo, "http://silo.example.invalid:8096", with(None, Some("key")));
-        assert!(matches!(silo.media_server_catalog_client(http()), Ok(AnyMediaServerCatalogClient::Silo(_))));
     }
 
     #[test]
     fn media_server_catalog_client_rejects_non_media_server_input() {
-        let input = media_server_input(InputType::M3u, "http://example.invalid/list.m3u", None);
+        let input = media_server_input(InputType::Xtream, "http://example.invalid/list.m3u", None);
 
         let err = input
             .media_server_catalog_client(MediaServerHttpClient::new(reqwest::Client::new()))
             .err()
-            .expect("m3u input must be rejected");
+            .expect("Xtream input must be rejected");
 
         assert_eq!(err.kind, MediaServerErrorKind::MediaServerDiscoveryFailed);
         assert!(err.to_string().contains("input is not a media-server input"), "{err}");
@@ -1451,12 +985,7 @@ mod tests {
 
     #[test]
     fn media_server_catalog_client_requires_media_server_block() {
-        for (input_type, provider) in [
-            (InputType::Plex, "plex"),
-            (InputType::Emby, "emby"),
-            (InputType::Jellyfin, "jellyfin"),
-            (InputType::Silo, "silo"),
-        ] {
+        for (input_type, provider) in [(InputType::Emby, "emby"), (InputType::Jellyfin, "jellyfin")] {
             let input = media_server_input(input_type, "http://ms.example.invalid", None);
 
             let err = input
@@ -1495,52 +1024,6 @@ mod tests {
         let mut no_sources = media_server;
         no_sources.catalog.include_media_sources = false;
         assert!(!input.emby_client_settings(&no_sources).include_media_sources);
-    }
-
-    #[test]
-    fn input_container_extension_sampling_is_opt_in() {
-        let sampling = ContainerExtensionSamplingDto {
-            enabled: true,
-            max_calls_per_update: 7,
-            min_interval_secs: 4,
-            stop_after_refusals: 1,
-        };
-        let enabled = ConfigInput {
-            options: Some(ConfigInputOptions {
-                container_extension_sampling: sampling,
-                ..ConfigInputOptions::defaults().clone()
-            }),
-            ..ConfigInput::default()
-        };
-        let configured = enabled.container_extension_sampling().expect("an enabled block is exposed");
-        assert_eq!(configured.max_calls_per_update, 7);
-        assert_eq!(configured.min_interval_secs, 4);
-        assert_eq!(configured.stop_after_refusals, 1);
-
-        let disabled = ConfigInput {
-            options: Some(ConfigInputOptions {
-                container_extension_sampling: ContainerExtensionSamplingDto::default(),
-                ..ConfigInputOptions::defaults().clone()
-            }),
-            ..ConfigInput::default()
-        };
-        assert!(disabled.container_extension_sampling().is_none(), "the default block never samples");
-        assert!(ConfigInput::default().container_extension_sampling().is_none(), "no options means no sampling");
-    }
-
-    #[test]
-    fn input_options_conversion_carries_container_extension_sampling() {
-        let dto = ConfigInputOptionsDto {
-            container_extension_sampling: ContainerExtensionSamplingDto {
-                enabled: true,
-                max_calls_per_update: 9,
-                ..ContainerExtensionSamplingDto::default()
-            },
-            ..ConfigInputOptionsDto::default()
-        };
-
-        assert_eq!(ConfigInputOptions::from(&dto).container_extension_sampling.max_calls_per_update, 9);
-        assert!(!ConfigInputOptions::defaults().container_extension_sampling.enabled);
     }
 
     #[test]
@@ -1618,22 +1101,6 @@ mod tests {
     }
 
     #[test]
-    fn staged_xtream_conversion_preserves_update_quality() {
-        let mut input = ConfigInput::from(&ConfigInputDto {
-            input_type: InputType::Staged,
-            staged_type: StagedInputType::Xtream,
-            options: Some(quality_options_dto()),
-            staged: Some(ConfigInputStagedDto { for_input: Some("provider".into()), clusters: ClusterFlags::all() }),
-            ..ConfigInputDto::default()
-        });
-
-        input.resolve_staged_download_type();
-
-        assert_eq!(input.input_type, InputType::Xtream);
-        assert_update_quality_is_preserved(&input);
-    }
-
-    #[test]
     fn input_options_conversion_sets_user_agent_stream_index_flag() {
         let dto = ConfigInputOptionsDto { user_agent_stream_index: true, ..ConfigInputOptionsDto::default() };
 
@@ -1660,9 +1127,6 @@ mod tests {
                 token: Some(" token ".to_string()),
                 api_key: Some(" api-key ".to_string()),
                 user_id: Some(" user ".to_string()),
-                account_token: Some(" account-token ".to_string()),
-                server_id: Some(" server ".to_string()),
-                server_name: Some(" server-name ".to_string()),
                 ..MediaServerInputConfigDto {
                     libraries: vec![MediaServerLibrarySelector::Name(" Movies ".to_string())],
                     ..MediaServerInputConfigDto::default()
@@ -1679,79 +1143,6 @@ mod tests {
         assert_eq!(media_server.token.as_deref(), Some("token"));
         assert_eq!(media_server.api_key.as_deref(), Some("api-key"));
         assert_eq!(media_server.user_id.as_deref(), Some("user"));
-        assert_eq!(media_server.account_token.as_deref(), Some("account-token"));
-        assert_eq!(media_server.server_id.as_deref(), Some("server"));
-        assert_eq!(media_server.server_name.as_deref(), Some("server-name"));
-    }
-
-    #[test]
-    fn prepare_accepts_plex_media_server_without_input_url() {
-        let mut input = ConfigInput {
-            name: "plex_media_server".into(),
-            input_type: InputType::Plex,
-            media_server: Some(MediaServerInputConfig {
-                account_token: Some("token".to_string()),
-                server_id: Some("server".to_string()),
-                ..media_server_config_with_library()
-            }),
-            enabled: true,
-            ..Default::default()
-        };
-
-        input.prepare(&[]).expect("plex discovery config should prepare without input.url");
-    }
-
-    #[test]
-    fn prepare_accepts_plex_media_server_with_direct_url_without_selector() {
-        let mut input = ConfigInput {
-            name: "plex_media_server".into(),
-            input_type: InputType::Plex,
-            url: "https://plex.example.invalid".to_string(),
-            media_server: Some(MediaServerInputConfig {
-                token: Some("token".to_string()),
-                ..media_server_config_with_library()
-            }),
-            enabled: true,
-            ..Default::default()
-        };
-
-        input.prepare(&[]).expect("direct Plex URL should not require MyPlex server selector");
-    }
-
-    #[test]
-    fn prepare_rejects_plex_direct_url_without_server_token() {
-        let mut input = ConfigInput {
-            name: "plex_media_server".into(),
-            input_type: InputType::Plex,
-            url: "https://plex.example.invalid".to_string(),
-            media_server: Some(MediaServerInputConfig {
-                account_token: Some("account-token".to_string()),
-                ..media_server_config_with_library()
-            }),
-            enabled: true,
-            ..Default::default()
-        };
-
-        let err = input.prepare(&[]).expect_err("direct Plex URL requires the PMS server token");
-        assert!(err.to_string().contains("requires media_server.token"));
-    }
-
-    #[test]
-    fn prepare_rejects_plex_discovery_without_account_token() {
-        let mut input = ConfigInput {
-            name: "plex_media_server".into(),
-            input_type: InputType::Plex,
-            media_server: Some(MediaServerInputConfig {
-                token: Some("server-token".to_string()),
-                server_id: Some("server".to_string()),
-                ..media_server_config_with_library()
-            }),
-            enabled: true,
-            ..Default::default()
-        };
-
-        let err = input.prepare(&[]).expect_err("Plex discovery requires the MyPlex account token");
-        assert!(err.to_string().contains("requires media_server.account_token"));
     }
 
     #[test]
@@ -1772,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn prepare_rejects_blank_media_server_credentials_and_selectors() {
+    fn prepare_rejects_blank_media_server_credentials() {
         let mut emby = ConfigInput {
             name: "emby_media_server".into(),
             input_type: InputType::Emby,
@@ -1787,20 +1178,6 @@ mod tests {
         };
         let err = emby.prepare(&[]).expect_err("blank token/api_key should be rejected");
         assert!(err.to_string().contains("requires media_server token/api_key"));
-
-        let mut plex = ConfigInput {
-            name: "plex_media_server".into(),
-            input_type: InputType::Plex,
-            media_server: Some(MediaServerInputConfig {
-                account_token: Some("   ".to_string()),
-                server_id: Some("   ".to_string()),
-                ..media_server_config_with_library()
-            }),
-            enabled: true,
-            ..Default::default()
-        };
-        let err = plex.prepare(&[]).expect_err("blank plex token should be rejected");
-        assert!(err.to_string().contains("requires media_server.account_token"));
     }
 
     #[test]
@@ -1941,7 +1318,7 @@ mod tests {
     fn test_prepare_fails_on_malformed_provider_url_in_main_input() {
         let mut input = ConfigInput {
             name: "test_input".into(),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             url: "provider:///bad".to_string(),
             enabled: false,
             ..Default::default()
@@ -1961,8 +1338,10 @@ mod tests {
         }));
         let mut input = ConfigInput {
             name: "test_input".into(),
-            input_type: InputType::M3u,
-            url: "http://playlist.example.com/list.m3u".to_string(),
+            input_type: InputType::Xtream,
+            url: "http://playlist.example.com".to_string(),
+            username: Some("user".to_string()),
+            password: Some("pass".to_string()),
             enabled: true,
             playback_provider: Some("cdn".to_string()),
             ..Default::default()
@@ -1979,8 +1358,10 @@ mod tests {
     fn test_prepare_fails_on_unknown_playback_provider() {
         let mut input = ConfigInput {
             name: "test_input".into(),
-            input_type: InputType::M3u,
-            url: "http://playlist.example.com/list.m3u".to_string(),
+            input_type: InputType::Xtream,
+            url: "http://playlist.example.com".to_string(),
+            username: Some("user".to_string()),
+            password: Some("pass".to_string()),
             enabled: true,
             playback_provider: Some("cdn".to_string()),
             ..Default::default()
@@ -1994,8 +1375,10 @@ mod tests {
     fn test_prepare_fails_on_malformed_provider_url_in_alias() {
         let mut input = ConfigInput {
             name: "test_input".into(),
-            input_type: InputType::M3u,
-            url: "http://example.com/playlist.m3u".to_string(),
+            input_type: InputType::Xtream,
+            url: "http://example.com".to_string(),
+            username: Some("user".to_string()),
+            password: Some("pass".to_string()),
             enabled: true,
             aliases: Some(vec![ConfigInputAlias {
                 id: 1,
@@ -2007,7 +1390,6 @@ mod tests {
                 max_connections: 0,
                 exp_date: None,
                 enabled: true,
-                stalker: None,
             }]),
             ..Default::default()
         };
@@ -2028,12 +1410,13 @@ mod tests {
             max_connections: 0,
             exp_date: None,
             enabled,
-            stalker: None,
         };
         let mut input = ConfigInput {
             name: "root".into(),
-            input_type: InputType::M3u,
-            url: "http://example.com/playlist.m3u".to_string(),
+            input_type: InputType::Xtream,
+            url: "http://example.com".to_string(),
+            username: Some("user".to_string()),
+            password: Some("pass".to_string()),
             enabled: true,
             aliases: Some(vec![alias(1, "disabled", false), alias(2, "usable", true)]),
             ..Default::default()
@@ -2059,7 +1442,6 @@ mod tests {
             max_connections: 0,
             exp_date,
             enabled,
-            stalker: None,
         };
         let mut input = ConfigInput {
             name: "root".into(),
@@ -2088,8 +1470,10 @@ mod tests {
     fn expired_root_with_aliases_is_not_persistently_disabled() -> Result<(), TuliproxError> {
         let mut input = ConfigInput {
             name: "root".into(),
-            input_type: InputType::M3u,
-            url: "http://example.com/playlist.m3u".to_string(),
+            input_type: InputType::Xtream,
+            url: "http://example.com".to_string(),
+            username: Some("user".to_string()),
+            password: Some("pass".to_string()),
             enabled: true,
             exp_date: Some(1),
             aliases: Some(vec![ConfigInputAlias {
@@ -2102,7 +1486,6 @@ mod tests {
                 max_connections: 0,
                 exp_date: None,
                 enabled: true,
-                stalker: None,
             }]),
             ..Default::default()
         };
@@ -2121,6 +1504,9 @@ mod tests {
             let mut input = ConfigInput {
                 enabled: true,
                 exp_date: Some(1),
+                url: "http://example.com".to_string(),
+                username: Some("user".to_string()),
+                password: Some("pass".to_string()),
                 aliases: Some(vec![ConfigInputAlias {
                     id: 1,
                     name: Arc::from("alias"),
@@ -2131,7 +1517,6 @@ mod tests {
                     max_connections: 0,
                     exp_date,
                     enabled,
-                    stalker: None,
                 }]),
                 ..ConfigInput::default()
             };
@@ -2145,73 +1530,6 @@ mod tests {
     fn test_get_download_input_type_returns_input_type() {
         let input = ConfigInput { input_type: InputType::Xtream, ..Default::default() };
         assert_eq!(input.get_download_input_type(), InputType::Xtream);
-    }
-
-    #[test]
-    fn test_resolve_staged_download_type_does_not_inherit_provider_connection_profile() {
-        let mut staged = ConfigInput {
-            name: "staged_a".into(),
-            input_type: InputType::Staged,
-            url: "http://staged.example".to_string(),
-            ..Default::default()
-        };
-
-        staged.resolve_staged_download_type();
-
-        assert_eq!(staged.input_type, InputType::M3u);
-        assert_eq!(staged.username, None);
-        assert_eq!(staged.password, None);
-        assert!(staged.headers.is_empty());
-        assert!(InputFetchMethod::is_default(&staged.method));
-        assert_eq!(staged.url, "http://staged.example");
-    }
-
-    #[test]
-    fn test_resolve_staged_download_type_preserves_xtream_staged_type() {
-        let mut staged = ConfigInput {
-            name: "staged_a".into(),
-            input_type: InputType::Staged,
-            staged_type: StagedInputType::Xtream,
-            url: "http://staged.example".to_string(),
-            ..Default::default()
-        };
-
-        staged.resolve_staged_download_type();
-
-        assert_eq!(staged.input_type, InputType::Xtream);
-    }
-
-    #[test]
-    fn test_resolve_staged_download_type_keeps_own_credentials() {
-        let mut staged = ConfigInput {
-            name: "staged_a".into(),
-            input_type: InputType::Staged,
-            url: "http://staged.example".to_string(),
-            username: Some("own_user".to_string()),
-            password: Some("own_pass".to_string()),
-            ..Default::default()
-        };
-
-        staged.resolve_staged_download_type();
-
-        assert_eq!(staged.username.as_deref(), Some("own_user"));
-        assert_eq!(staged.password.as_deref(), Some("own_pass"));
-    }
-
-    #[test]
-    fn test_resolve_staged_download_type_m3u_extracts_url_credentials() {
-        let mut staged = ConfigInput {
-            name: "staged_a".into(),
-            input_type: InputType::Staged,
-            url: "http://staged.example/get.php?username=urluser&password=urlpass".to_string(),
-            ..Default::default()
-        };
-
-        staged.resolve_staged_download_type();
-
-        assert_eq!(staged.input_type, InputType::M3u);
-        assert_eq!(staged.username.as_deref(), Some("urluser"));
-        assert_eq!(staged.password.as_deref(), Some("urlpass"));
     }
 
     #[test]
@@ -2231,7 +1549,6 @@ mod tests {
                 max_connections: 0,
                 exp_date: None,
                 enabled: true,
-                stalker: None,
             }]),
             ..Default::default()
         };
@@ -2263,7 +1580,6 @@ mod tests {
                 max_connections: 0,
                 exp_date: None,
                 enabled: true,
-                stalker: None,
             }]),
             ..Default::default()
         };
@@ -2288,121 +1604,5 @@ mod tests {
         let err = input.prepare(&[]).expect_err("prepare must reject root credentials for batch:// xtream-batch URL");
         assert!(err.to_string().contains("with batch:// URL should not define username or password"), "Error: {err}");
         assert!(err.to_string().contains("xtream_batch_root_creds_not_allowed"), "Error: {err}");
-    }
-
-    #[test]
-    fn stalker_alias_configuration_overrides_parent() {
-        let parent = ConfigInput {
-            input_type: InputType::StalkerBatch,
-            stalker: Some(StalkerInputConfig {
-                auth_mode: StalkerAuthMode::MacOnly,
-                size_caps: Some(StalkerSizeCaps { create_link_kb: 96, ..Default::default() }),
-                catalog_max_pages: Some(200),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let alias = ConfigInputAlias {
-            id: 1,
-            name: "alias".into(),
-            url: "http://portal.example".to_string(),
-            username: Some("user".to_string()),
-            password: Some("password".to_string()),
-            priority: 0,
-            max_connections: 1,
-            exp_date: None,
-            enabled: true,
-            stalker: Some(StalkerInputConfig { auth_mode: StalkerAuthMode::CredentialsOnly, ..Default::default() }),
-        };
-
-        let stalker = parent.as_input(&alias).stalker.expect("stalker config");
-        assert_eq!(stalker.auth_mode, StalkerAuthMode::CredentialsOnly);
-        assert_eq!(stalker.size_caps.map(|caps| caps.create_link_kb), Some(96));
-        assert_eq!(stalker.catalog_max_pages, Some(200));
-    }
-
-    #[test]
-    fn stalker_batch_promotes_first_alias_configuration() -> Result<(), TuliproxError> {
-        let mut input = ConfigInput {
-            input_type: InputType::StalkerBatch,
-            url: "batch:///tmp/stalker.csv".to_string(),
-            enabled: true,
-            stalker: Some(StalkerInputConfig {
-                auth_mode: StalkerAuthMode::MacOnly,
-                device: Some(StalkerDeviceProfile { locale: Some("de_DE".to_string()), ..Default::default() }),
-                size_caps: Some(StalkerSizeCaps { create_link_kb: 96, ..Default::default() }),
-                catalog_max_pages: Some(200),
-                ..Default::default()
-            }),
-            aliases: Some(vec![ConfigInputAlias {
-                id: 7,
-                name: "alias".into(),
-                url: "http://portal.example/c/".to_string(),
-                username: Some("user".to_string()),
-                password: Some("password".to_string()),
-                priority: 0,
-                max_connections: 1,
-                exp_date: None,
-                enabled: true,
-                stalker: Some(StalkerInputConfig {
-                    auth_mode: StalkerAuthMode::CredentialsOnly,
-                    device: Some(StalkerDeviceProfile {
-                        mac_address: Some("00:1a:79:12:34:56".to_string()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            }]),
-            ..Default::default()
-        };
-
-        let _ = input.prepare_batch();
-
-        let stalker = input
-            .stalker
-            .ok_or_else(|| TuliproxError::ConfigInput("missing promoted Stalker configuration".to_string()))?;
-        assert_eq!(stalker.auth_mode, StalkerAuthMode::CredentialsOnly);
-        assert_eq!(stalker.username.as_deref(), Some("user"));
-        assert_eq!(stalker.password.as_deref(), Some("password"));
-        assert_eq!(stalker.size_caps.map(|caps| caps.create_link_kb), Some(96));
-        assert_eq!(stalker.catalog_max_pages, Some(200));
-        let device =
-            stalker.device.ok_or_else(|| TuliproxError::ConfigInput("missing merged Stalker device".to_string()))?;
-        assert_eq!(device.mac_address.as_deref(), Some("00:1a:79:12:34:56"));
-        assert_eq!(device.locale.as_deref(), Some("de_DE"));
-        Ok(())
-    }
-
-    #[test]
-    fn stalker_alias_inherits_parent_config_and_carries_alias_credentials() {
-        let parent = ConfigInput {
-            input_type: InputType::StalkerBatch,
-            username: Some("parent_user".to_string()),
-            password: Some("parent_pass".to_string()),
-            stalker: Some(StalkerInputConfig {
-                auth_mode: StalkerAuthMode::MacPlusCredentials,
-                username: Some("parent_user".to_string()),
-                password: Some("parent_pass".to_string()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let alias = ConfigInputAlias {
-            id: 1,
-            name: "alias".into(),
-            url: "http://portal.example".to_string(),
-            username: Some("alias_user".to_string()),
-            password: Some("alias_pass".to_string()),
-            priority: 0,
-            max_connections: 1,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        };
-
-        let merged = parent.as_input(&alias).stalker.expect("inherited stalker config");
-        assert_eq!(merged.auth_mode, StalkerAuthMode::MacPlusCredentials);
-        assert_eq!(merged.username.as_deref(), Some("alias_user"));
-        assert_eq!(merged.password.as_deref(), Some("alias_pass"));
     }
 }

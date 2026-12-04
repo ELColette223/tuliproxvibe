@@ -27,7 +27,6 @@ shared = { workspace = true }
 tuliprox-core = { workspace = true }
 tuliprox-hls = { workspace = true }
 tuliprox-iptv = { workspace = true }
-tuliprox-library = { workspace = true }
 tuliprox-messaging = { workspace = true }
 tuliprox-processing = { workspace = true }
 tuliprox-plugins = { workspace = true, optional = true }

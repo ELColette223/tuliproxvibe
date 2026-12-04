@@ -4,7 +4,7 @@ mod origin_media;
 
 use axum::{
     body::Body,
-    extract::State,
+    extract::{Query, State},
     http::{header, StatusCode, Uri},
     response::{IntoResponse, Response},
     Router,
@@ -22,9 +22,10 @@ use std::{
 };
 use tuliprox_testkit::{
     bootstrap::{fixture_password, FixtureInputPlan, FixturePaths, IsolatedSut},
-    config::{Channel, FixtureInputType, FixtureStalker, FixtureStreamOptions},
+    config::{Channel, FixtureStreamOptions},
     discovery::VirtualIdMap,
     hls_probe::StartupMode,
+    xtream_origin::{self, CatalogQuery},
     TestkitError,
 };
 
@@ -38,20 +39,12 @@ pub struct Origin {
     pub window_count: AtomicU64,
     pub media_requests: AtomicUsize,
     requests: Mutex<Vec<String>>,
-    address: std::net::SocketAddr,
 }
 
 async fn serve_origin(State(state): State<Arc<Origin>>, uri: Uri) -> Response {
     let head = state.head.load(Ordering::Acquire);
     let count = state.window_count.load(Ordering::Acquire);
     state.requests.lock().unwrap().push(format!("head={head} count={count} {uri}"));
-    if uri.path() == "/catalog/input.m3u" {
-        return format!(
-            "#EXTM3U\n#EXTINF:-1 tvg-id=\"test-17\" group-title=\"Test\",Test 17\nhttp://{}/hls/17/index.m3u8\n",
-            state.address
-        )
-        .into_response();
-    }
     if uri.path().ends_with("index.m3u8") {
         let mut body = format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{head}\n");
         for sequence in head..head + count {
@@ -115,9 +108,16 @@ impl Fixture {
             window_count: AtomicU64::new(count),
             media_requests: AtomicUsize::new(0),
             requests: Mutex::new(Vec::new()),
-            address,
         });
-        let app = Router::new().fallback(serve_origin).with_state(Arc::clone(&origin));
+        let app = Router::new()
+            .route(
+                "/player_api.php",
+                axum::routing::get(|Query(query): Query<CatalogQuery>| async move {
+                    xtream_origin::catalog(&query, [17], "Test", false)
+                }),
+            )
+            .fallback(serve_origin)
+            .with_state(Arc::clone(&origin));
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -137,13 +137,9 @@ impl Fixture {
                 ..Default::default()
             },
             false,
-            &FixtureInputPlan {
-                input_type: FixtureInputType::M3u,
-                stalker: &FixtureStalker::default(),
-                failover_inputs: &[],
-                failover_runtime: None,
-            },
+            &FixtureInputPlan::default(),
         )?;
+        paths.write_live_url_mapping([(17, format!("@Url = \"http://{address}/hls/17/index.m3u8\""))])?;
         let config = std::fs::read_to_string(&paths.config_file)?;
         std::fs::write(&paths.config_file, format!("config_hot_reload: true\n{config}    origin_manifest_timeout_ms: 1000\n    initial_manifest_wait_timeout_secs: 8\n    max_segments_prefetch: {prefetch}\n    segment_repair:\n      max_level: off\n"))?;
         let log = paths.root.join("sut.log");

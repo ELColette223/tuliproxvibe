@@ -1,9 +1,8 @@
-use super::{stalker::prepare_stalker_config, InputType};
+use super::InputType;
 use crate::{
     check_input_connections, check_input_credentials,
     defaults::{default_as_true, is_true, is_zero_i16, is_zero_u16},
     error::TuliproxError,
-    model::StalkerInputConfigDto,
     utils::{arc_str_serde, deserialize_timestamp, is_blank_optional_string, Internable},
 };
 use std::sync::Arc;
@@ -28,8 +27,6 @@ pub struct ConfigInputAliasDto {
     pub exp_date: Option<i64>,
     #[serde(default = "default_as_true", skip_serializing_if = "is_true")]
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stalker: Option<StalkerInputConfigDto>,
 }
 
 impl ConfigInputAliasDto {
@@ -45,15 +42,6 @@ impl ConfigInputAliasDto {
         }
         check_input_credentials!(self, input_type, true, true);
         check_input_connections!(self, input_type, true);
-        prepare_stalker_config(
-            &self.name,
-            input_type,
-            &mut self.stalker,
-            true,
-            self.username.as_deref(),
-            self.password.as_deref(),
-        )?;
-
         Ok(self.id)
     }
 }

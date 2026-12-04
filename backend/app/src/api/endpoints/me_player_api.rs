@@ -3252,8 +3252,8 @@ mod tests {
         let input0 = Arc::new(ConfigInput {
             id: 1,
             name: "input_0".into(),
-            input_type: InputType::M3u,
-            url: "http://127.0.0.1:9/m3u".into(),
+            input_type: InputType::Jellyfin,
+            url: "http://127.0.0.1:9".into(),
             priority: 1,
             max_connections: 10,
             enabled: true,
@@ -3270,7 +3270,7 @@ mod tests {
         let input1 = Arc::new(ConfigInput {
             id: 2,
             name: "input_1".into(),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             url: format!("http://{mock_addr}/m3u"),
             priority: 1,
             max_connections: 10,
@@ -3706,8 +3706,8 @@ mod tests {
         let input0 = Arc::new(ConfigInput {
             id: 1,
             name: "input_0".into(),
-            input_type: InputType::M3u,
-            url: format!("http://{mock_addr}/m3u"),
+            input_type: InputType::Jellyfin,
+            url: format!("http://{mock_addr}"),
             priority: 1,
             max_connections: 10,
             enabled: true,

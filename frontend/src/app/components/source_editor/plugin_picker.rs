@@ -1,9 +1,7 @@
-//! The installed-plugin picker shared by `type: plugin` inputs and outputs.
+//! The installed-plugin picker for plugin target outputs.
 //!
-//! Both forms need the same thing: the id of an installed plugin that declares
-//! one manifest hook. The candidates come from `GET /api/v1/plugins`, so the
-//! picker never offers an id that cannot run and never hides one that is
-//! already configured.
+//! Candidates come from `GET /api/v1/plugins`; only runnable output providers
+//! are offered, while a configured id remains selectable if it is unavailable.
 
 use crate::{
     app::components::{DropDownOption, DropDownSelection, Select},
@@ -15,19 +13,17 @@ use shared::model::{PluginStateDto, PluginSummaryDto};
 use std::rc::Rc;
 use yew::{component, html, platform::spawn_local, use_effect_with, use_state, Callback, Html, Properties};
 
-/// The manifest hook an input provider declares (`hooks: [input.fetch]`).
-pub const INPUT_FETCH_HOOK: &str = "input.fetch";
 /// The manifest hook an output provider declares (`hooks: [output.render]`).
 pub const OUTPUT_RENDER_HOOK: &str = "output.render";
 
-/// Whether a plugin input or output form shows the picker, given the plugin the
+/// Whether a plugin output form shows the picker, given the plugin the
 /// block was opened with. A block from a plugin's own tile, or one already
 /// configured, names its plugin, so the form does not ask again; only the
 /// generic Plugin tile adds a block with no plugin chosen.
 pub fn needs_plugin_picker(opened_with: Option<&str>) -> bool { opened_with.is_none_or(str::is_empty) }
 
 /// A plugin that is enabled and runs now, so `validate_plugin_refs` accepts an
-/// input or output naming it.
+/// output naming it.
 fn is_runnable(plugin: &PluginSummaryDto) -> bool { plugin.enabled && plugin.state == PluginStateDto::Enabled }
 
 /// The installed plugins that declare `hook` and can run.
@@ -192,28 +188,26 @@ mod tests {
     }
 
     #[test]
-    fn only_plugins_declaring_the_requested_hook_are_offered() {
+    fn only_output_providers_are_offered() {
         let plugins = [
             plugin("youtube-input", &["input.fetch"]),
             plugin("csv-writer", &["output.render"]),
             plugin("telegram-notifier", &["notification.send"]),
         ];
 
-        let inputs = plugin_options(&plugins, INPUT_FETCH_HOOK, None);
         let outputs = plugin_options(&plugins, OUTPUT_RENDER_HOOK, None);
 
-        assert_eq!(inputs.iter().map(|option| option.id.as_str()).collect::<Vec<_>>(), ["youtube-input"]);
         assert_eq!(outputs.iter().map(|option| option.id.as_str()).collect::<Vec<_>>(), ["csv-writer"]);
-        assert!(!inputs[0].selected && !outputs[0].selected);
+        assert!(!outputs[0].selected);
     }
 
     #[test]
     fn configured_plugin_stays_selectable_when_the_list_misses_it() {
-        let plugins = [plugin("youtube-input", &["input.fetch"])];
-        let options = plugin_options(&plugins, INPUT_FETCH_HOOK, Some("gone-input"));
+        let plugins = [plugin("csv-writer", &["output.render"])];
+        let options = plugin_options(&plugins, OUTPUT_RENDER_HOOK, Some("gone-output"));
 
         assert_eq!(options.len(), 2);
-        assert_eq!(options[1].id, "gone-input");
+        assert_eq!(options[1].id, "gone-output");
         assert!(options[1].selected);
     }
 
@@ -221,7 +215,7 @@ mod tests {
     fn only_a_block_without_a_plugin_shows_the_picker() {
         assert!(needs_plugin_picker(None), "the generic Plugin tile");
         assert!(needs_plugin_picker(Some("")), "an empty id names no plugin");
-        assert!(!needs_plugin_picker(Some("youtube-input")), "a plugin's own tile or a configured block");
+        assert!(!needs_plugin_picker(Some("csv-writer")), "a plugin's own tile or a configured block");
     }
 
     #[test]

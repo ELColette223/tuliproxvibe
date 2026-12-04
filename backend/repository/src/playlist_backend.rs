@@ -12,7 +12,6 @@
 //! monomorphize into two independent functions: no trait object, no vtable and
 //! no allocation is introduced by the abstraction.
 //!
-//! Stalker is deliberately **not** a [`PlaylistBackend`]. Its store is keyed by
 //! input rather than target, carries no sorted index, and yields bare items
 //! rather than `Result`s. Forcing it into this trait would mean methods that
 //! exist only to return `None` for one of three implementors, which is how an
@@ -237,7 +236,6 @@ mod tests {
     use super::{iter_raw_playlist, M3u, Xtream};
     use crate::{
         bplustree::BPlusTree,
-        persist_input_m3u_playlist,
         test_config::{app_config, xtream_playlist_item},
         LockedReceiverStream,
     };
@@ -284,14 +282,23 @@ mod tests {
         vec![PlaylistGroup { id: 1, title: "Live".intern(), channels, xtream_cluster: XtreamCluster::Live }]
     }
 
+    fn persist_m3u_target_fixture(path: &Path, playlist: &[PlaylistGroup]) {
+        let mut tree = BPlusTree::new();
+        for (index, item) in playlist.iter().flat_map(|group| &group.channels).enumerate() {
+            let id = u32::try_from(index + 1).unwrap();
+            let mut item = M3uPlaylistItem::from(item);
+            item.virtual_id = shared::model::VirtualId::new(id);
+            tree.insert(id, item);
+        }
+        tree.store(path).expect("target playlist database should persist");
+    }
+
     #[tokio::test]
     async fn producer_stops_when_the_receiver_is_dropped_with_a_rejecting_filter() {
         let temp = tempfile::tempdir().expect("temp dir should be created");
-        let path = temp.path().join("input.db");
+        let path = temp.path().join("target.db");
         let app_config = app_config();
-        persist_input_m3u_playlist(&app_config, &path, &live_playlist(ENTRY_COUNT))
-            .await
-            .expect("playlist should persist");
+        persist_m3u_target_fixture(&path, &live_playlist(ENTRY_COUNT));
 
         let calls = Arc::new(AtomicUsize::new(0));
         let (entered_tx, entered_rx) = std_mpsc::channel::<()>();
@@ -308,7 +315,7 @@ mod tests {
         };
 
         let stream =
-            iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, accept).await.expect("playlist database exists");
+            iter_raw_playlist::<M3u, u32, _>(&app_config, &path, accept).await.expect("playlist database exists");
         timeout(Duration::from_secs(5), task::spawn_blocking(move || entered_rx.recv()))
             .await
             .expect("producer should reach the first accept call")
@@ -353,18 +360,18 @@ mod tests {
     #[tokio::test]
     async fn unreadable_records_are_counted_and_the_remaining_records_are_delivered() {
         let temp = tempfile::tempdir().expect("temp dir should be created");
-        let path = temp.path().join("input.db");
+        let path = temp.path().join("target.db");
         let app_config = app_config();
         let playlist = named_live_playlist(10, |index| match index {
             3 => "CORRUPT-MARKER-AAAA".to_string(),
             7 => "CORRUPT-MARKER-BBBB".to_string(),
             _ => format!("Healthy {index}"),
         });
-        persist_input_m3u_playlist(&app_config, &path, &playlist).await.expect("playlist should persist");
+        persist_m3u_target_fixture(&path, &playlist);
         corrupt_value_containing(&path, "CORRUPT-MARKER-AAAA");
         corrupt_value_containing(&path, "CORRUPT-MARKER-BBBB");
 
-        let mut stream = iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
+        let mut stream = iter_raw_playlist::<M3u, u32, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
             .await
             .expect("playlist database exists");
         let mut delivered = Vec::new();
@@ -380,11 +387,11 @@ mod tests {
     #[tokio::test]
     async fn healthy_database_reports_no_skipped_records() {
         let temp = tempfile::tempdir().expect("temp dir should be created");
-        let path = temp.path().join("input.db");
+        let path = temp.path().join("target.db");
         let app_config = app_config();
-        persist_input_m3u_playlist(&app_config, &path, &live_playlist(20)).await.expect("playlist should persist");
+        persist_m3u_target_fixture(&path, &live_playlist(20));
 
-        let mut stream = iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
+        let mut stream = iter_raw_playlist::<M3u, u32, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
             .await
             .expect("playlist database exists");
         let mut delivered = 0usize;
@@ -443,15 +450,13 @@ mod tests {
     #[tokio::test]
     async fn m3u_lock_is_held_until_both_stream_and_producer_are_done() {
         let temp = tempfile::tempdir().expect("temp dir should be created");
-        let path = temp.path().join("input.db");
+        let path = temp.path().join("target.db");
         let app_config = app_config();
-        persist_input_m3u_playlist(&app_config, &path, &live_playlist(ENTRY_COUNT))
-            .await
-            .expect("playlist should persist");
+        persist_m3u_target_fixture(&path, &live_playlist(ENTRY_COUNT));
 
         let (accept, producer) = ParkedProducer::accept_all::<M3uPlaylistItem>();
         let stream =
-            iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, accept).await.expect("playlist database exists");
+            iter_raw_playlist::<M3u, u32, _>(&app_config, &path, accept).await.expect("playlist database exists");
         let producer = producer.wait_entered().await;
 
         let mut write = Box::pin(app_config.file_locks.write_lock(&path));
@@ -470,11 +475,11 @@ mod tests {
     #[tokio::test]
     async fn m3u_lock_is_held_by_the_stream_after_the_producer_finished() {
         let temp = tempfile::tempdir().expect("temp dir should be created");
-        let path = temp.path().join("input.db");
+        let path = temp.path().join("target.db");
         let app_config = app_config();
-        persist_input_m3u_playlist(&app_config, &path, &live_playlist(20)).await.expect("playlist should persist");
+        persist_m3u_target_fixture(&path, &live_playlist(20));
 
-        let mut stream = iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
+        let mut stream = iter_raw_playlist::<M3u, u32, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
             .await
             .expect("playlist database exists");
         let mut delivered = 0usize;
@@ -496,15 +501,13 @@ mod tests {
     #[tokio::test]
     async fn m3u_reader_queued_behind_a_writer_is_served_after_the_writer() {
         let temp = tempfile::tempdir().expect("temp dir should be created");
-        let path = temp.path().join("input.db");
+        let path = temp.path().join("target.db");
         let app_config = app_config();
-        persist_input_m3u_playlist(&app_config, &path, &live_playlist(ENTRY_COUNT))
-            .await
-            .expect("playlist should persist");
+        persist_m3u_target_fixture(&path, &live_playlist(ENTRY_COUNT));
 
         let (accept, producer) = ParkedProducer::accept_all::<M3uPlaylistItem>();
         let stream =
-            iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, accept).await.expect("playlist database exists");
+            iter_raw_playlist::<M3u, u32, _>(&app_config, &path, accept).await.expect("playlist database exists");
         let producer = producer.wait_entered().await;
 
         let mut write = Box::pin(app_config.file_locks.write_lock(&path));
@@ -531,13 +534,11 @@ mod tests {
     #[tokio::test]
     async fn m3u_leaves_no_read_guard_outstanding_after_stream_and_producer_end() {
         let temp = tempfile::tempdir().expect("temp dir should be created");
-        let path = temp.path().join("input.db");
+        let path = temp.path().join("target.db");
         let app_config = app_config();
-        persist_input_m3u_playlist(&app_config, &path, &live_playlist(ENTRY_COUNT))
-            .await
-            .expect("playlist database should persist");
+        persist_m3u_target_fixture(&path, &live_playlist(ENTRY_COUNT));
 
-        let mut stream = iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
+        let mut stream = iter_raw_playlist::<M3u, u32, _>(&app_config, &path, |_: &M3uPlaylistItem| true)
             .await
             .expect("playlist database exists");
         assert!(stream.next().await.is_some());
@@ -562,7 +563,7 @@ mod tests {
         let path = temp.path().join("missing.db");
         let app_config = app_config();
 
-        let m3u = iter_raw_playlist::<M3u, Arc<str>, _>(&app_config, &path, |_: &M3uPlaylistItem| true).await;
+        let m3u = iter_raw_playlist::<M3u, u32, _>(&app_config, &path, |_: &M3uPlaylistItem| true).await;
         assert!(m3u.is_none());
         assert!(app_config.file_locks.try_write_lock(&path).await.is_ok(), "M3U must not keep a lock");
 

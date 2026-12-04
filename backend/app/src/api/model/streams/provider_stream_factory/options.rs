@@ -202,10 +202,6 @@ impl ProviderStreamFactoryOptions {
         crate::utils::request::append_user_agent_stream_index(&mut self.headers, stream_index);
     }
 
-    pub fn require_public_destination(&mut self) {
-        self.flags.set(ProviderStreamFactoryFlags::PublicDestinationRequired);
-    }
-
     /// Applies per-input stream options that the generic factory parameters do not carry.
     pub fn apply_input_options(&mut self, input: &crate::model::ConfigInput) {
         if input.has_flag(crate::model::ConfigInputFlags::FlussonicHlsAudioTracks) {
@@ -246,10 +242,6 @@ impl ProviderStreamFactoryOptions {
     pub fn should_retry_provider_request(&self) -> bool {
         self.flags.contains(ProviderStreamFactoryFlags::RetryEnabled)
             && !self.flags.contains(ProviderStreamFactoryFlags::GroupMember)
-    }
-
-    pub(super) fn requires_public_destination(&self) -> bool {
-        self.flags.contains(ProviderStreamFactoryFlags::PublicDestinationRequired)
     }
 
     #[inline]

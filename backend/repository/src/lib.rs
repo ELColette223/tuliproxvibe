@@ -16,11 +16,11 @@ pub mod failover_group_repository;
 mod failover_repository;
 mod geoip;
 mod imdb;
-mod library_repository;
 mod lineup_guide_index;
 mod live_stream_metadata_repository;
 mod m3u_playlist_iterator;
 mod m3u_repository;
+mod media_server_repository;
 mod metadata_retry_record;
 mod network_access;
 mod playlist_backend;
@@ -36,8 +36,6 @@ mod qos_snapshot_repository;
 pub mod raw_group_catalog_repository;
 pub mod recording_repository;
 pub mod recording_rule_repository;
-pub mod stalker_generation_repository;
-pub mod stalker_repository;
 mod startup_migration;
 pub mod storage_const;
 mod stream_history;
@@ -59,13 +57,13 @@ pub use failover_group_repository::*;
 pub use failover_repository::*;
 pub use geoip::*;
 pub use imdb::*;
-pub use library_repository::*;
 pub use lineup_guide_index::*;
 pub use live_stream_metadata_repository::{
     load_input_live_bitrate_bps, persist_input_live_bitrate_bps, LiveBitratePersistenceOutcome,
 };
 pub use m3u_playlist_iterator::*;
 pub use m3u_repository::*;
+pub use media_server_repository::{load_input_media_server_playlist, persist_input_media_server_playlist};
 pub use metadata_retry_record::*;
 pub use network_access::*;
 pub use playlist_backend::*;
@@ -80,7 +78,6 @@ pub use raw_group_catalog_repository::*;
 pub use recording_repository::{
     PersistedRecordingTask, RecordingPartition, RecordingRepository, RecordingRepositorySnapshot,
 };
-pub use stalker_repository::*;
 pub use startup_migration::*;
 pub use storage::*;
 pub use storage_const::*;

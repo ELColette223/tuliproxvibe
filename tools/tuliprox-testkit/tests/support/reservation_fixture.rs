@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    extract::State,
+    extract::{Query, State},
     http::{header, StatusCode, Uri},
     response::{IntoResponse, Response},
     Router,
@@ -18,11 +18,12 @@ use std::{
 };
 use tokio::{net::TcpListener, sync::watch};
 use tuliprox_testkit::{
-    bootstrap::{fixture_password, FixtureInputPlan, FixturePaths, IsolatedSut},
-    config::{Channel, FixtureInputType, FixtureStalker, FixtureStreamOptions, PolicyContract},
+    bootstrap::{fixture_password, FixtureInputPlan, FixturePaths, IsolatedSut, ORIGIN_PASSWORD, ORIGIN_USERNAME},
+    config::{Channel, FixtureStreamOptions, PolicyContract},
     discovery::VirtualIdMap,
     hls_probe::{segment_parts, StartupMode},
     protocol::RunId,
+    xtream_origin::{self, CatalogQuery},
     TestkitError,
 };
 
@@ -83,7 +84,6 @@ pub struct Origin {
     pub release_retry: watch::Sender<bool>,
     /// 0: initial three units, 1: 407, 2: recovered six units, 3: healthy warmup.
     pub manifest_phase: AtomicU8,
-    address: std::net::SocketAddr,
 }
 
 fn tagged_transport_stream(source: &[u8], marker: &str) -> Vec<u8> {
@@ -196,29 +196,16 @@ impl Origin {
 
 async fn origin(State(state): State<Arc<Origin>>, uri: Uri) -> Response {
     let path = uri.path();
-    if path == "/catalog/input.m3u" {
-        let mut catalog = String::from("#EXTM3U\n");
-        for marker in [SUBJECT, COMPETITOR, 101, 102, 103] {
-            let resource = match marker {
-                103 => "probe/103.ts".to_owned(),
-                101 | 102 => format!("hold/{marker}.ts"),
-                _ => format!("hls/{marker}/index.m3u8"),
-            };
-            writeln!(
-                catalog,
-                "#EXTINF:-1 tvg-id=\"test-{marker}\" group-title=\"Test\",Test {marker}\nhttp://{}/{resource}",
-                state.address
-            )
-            .unwrap();
-        }
-        return ([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")], catalog).into_response();
-    }
-    if path == "/probe/103.ts" {
+    // The fixture's Xtream credentials precede HLS transport markers in mapped manifest URLs.
+    let prefix = format!("/hls/{ORIGIN_USERNAME}/{ORIGIN_PASSWORD}/");
+    let path = path.strip_prefix(&prefix).map_or_else(|| path.to_owned(), |resource| format!("/hls/{resource}"));
+    let path = path.as_str();
+    if path.ends_with("/103.ts") && path.starts_with("/live/") {
         // A finite, distinct owner can verify immediate capacity release and
         // finish before the failed HLS lease is polled again.
         return ([(header::CONTENT_TYPE, "video/mp2t")], vec![0x47; 16_384]).into_response();
     }
-    if path.starts_with("/hold/") {
+    if path.starts_with("/live/") {
         let stream = futures::stream::unfold((), |()| async {
             tokio::time::sleep(Duration::from_millis(25)).await;
             Some((Ok::<_, std::io::Error>(vec![0x47; 16_384]), ()))
@@ -346,9 +333,16 @@ impl Fixture {
             requests: Mutex::new(Vec::new()),
             release_retry,
             manifest_phase: AtomicU8::new(0),
-            address,
         });
-        let origin_router = Router::new().fallback(origin).with_state(origin_state.clone());
+        let origin_router = Router::new()
+            .route(
+                "/player_api.php",
+                axum::routing::get(|Query(query): Query<CatalogQuery>| async move {
+                    xtream_origin::catalog(&query, [SUBJECT, COMPETITOR, 101, 102, 103], "Test", false)
+                }),
+            )
+            .fallback(origin)
+            .with_state(origin_state.clone());
         let origin_task = tokio::spawn(async move {
             axum::serve(origin_listener, origin_router).await.unwrap();
         });
@@ -361,8 +355,10 @@ impl Fixture {
             "users": {"viewer": {"max_connections": 64}, "other": {"max_connections": 64}, "holder": {"max_connections": 4}, "join": {"max_connections": 4}},
             "admission_strategies": [], "provider_max_connections": limit
         })).unwrap();
-        let channels =
-            HashMap::from([("subject".to_owned(), Channel { origin_marker: SUBJECT, protocol: "hls".to_owned() })]);
+        let channels = HashMap::from([
+            ("subject".to_owned(), Channel { origin_marker: SUBJECT, protocol: "hls".to_owned() }),
+            ("competitor".to_owned(), Channel { origin_marker: COMPETITOR, protocol: "hls".to_owned() }),
+        ]);
         let paths = FixturePaths::create(
             &run.0,
             address,
@@ -375,13 +371,12 @@ impl Fixture {
                 ..FixtureStreamOptions::default()
             },
             false,
-            &FixtureInputPlan {
-                input_type: FixtureInputType::M3u,
-                stalker: &FixtureStalker::default(),
-                failover_inputs: &[],
-                failover_runtime: None,
-            },
+            &FixtureInputPlan::default(),
         )?;
+        let mapping = |marker: u32| {
+            (marker, format!("@Url = concat(\"http://{address}/hls/{ORIGIN_USERNAME}/{ORIGIN_PASSWORD}/\", \"{marker}/index.m3u8\")"))
+        };
+        paths.write_live_url_mapping([mapping(SUBJECT), mapping(COMPETITOR)])?;
         let original = std::fs::read_to_string(&paths.config_file)?;
         let custom_response = custom_response_config(case, &paths)?;
         let config = format!(

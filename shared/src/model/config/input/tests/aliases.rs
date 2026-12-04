@@ -316,7 +316,7 @@ fn config_input_options_deserializes_legacy_prefixed_skip_aliases() {
     let dto: ConfigInputOptionsDto = serde_json::from_str(
         r#"{
                 "xtream_skip_live": true,
-                "stalker_skip_vod": true,
+                "xtream_skip_vod": true,
                 "skip_series": true
             }"#,
     )

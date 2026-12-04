@@ -16,19 +16,26 @@ fi
 
 BRANCH="$1"
 case "$BRANCH" in
-    master)  TAG_SUFFIX="latest" ;;
-    develop) TAG_SUFFIX="dev"    ;;
+    master)       TAG_SUFFIX="latest" ;;
+    develop)      TAG_SUFFIX="dev" ;;
     experimental) TAG_SUFFIX="experimental" ;;
+    preview)
+        if [ -z "${PREVIEW_TAG:-}" ]; then
+            echo "🧨 Error: PREVIEW_TAG is required for preview builds"
+            exit 1
+        fi
+        TAG_SUFFIX="$PREVIEW_TAG"
+        ;;
     *) echo "🧨 Error: Branch '$BRANCH' not supported"; exit 1 ;;
 esac
 
 PHASE="${2:-all}"
 case "$PHASE" in
-    build|publish|all) ;;
+    build|export|publish|all) ;;
     *) echo "🧨 Error: Phase '$PHASE' not supported"; exit 1 ;;
 esac
 
-if [ "$PHASE" != "build" ] && { [ -z "${REPO_OWNER:-}" ] || [ -z "${GITHUB_IO_TOKEN:-}" ]; }; then
+if [[ "$PHASE" == "publish" || "$PHASE" == "all" ]] && { [ -z "${REPO_OWNER:-}" ] || [ -z "${GITHUB_IO_TOKEN:-}" ]; }; then
     echo "🧨 Error: REPO_OWNER and GITHUB_IO_TOKEN env vars are required for publishing"
     exit 1
 fi
@@ -45,6 +52,11 @@ ARTIFACT_DIR="${WORKING_DIR}/artifacts"
 
 # Config
 declare -A ARCHITECTURES=([LINUX]=x86_64-unknown-linux-musl [AARCH64]=aarch64-unknown-linux-musl)
+# Docker Desktop preview archives are linux/amd64 only, so avoid compiling an
+# unused aarch64 release binary before exporting the image.
+if [ "$BRANCH" = "preview" ]; then
+    ARCHITECTURES=([LINUX]=x86_64-unknown-linux-musl)
+fi
 declare -A MULTI_PLATFORM_IMAGES=([tuliprox]="scratch-final" [tuliprox-alpine]="alpine-final")
 # Master releases also ship bundles for platforms without a Docker image.
 RELEASE_ONLY_TARGETS=()
@@ -113,7 +125,7 @@ if [ "$PHASE" != "publish" ]; then
 
     cd "$WORKING_DIR"
 
-    echo "🔌 Building official plugins..."
+    echo "🔌 Preparing bundled plugin staging directory..."
     make plugins
 
     # -----------------------------------------
@@ -132,7 +144,9 @@ if [ "$PHASE" != "publish" ]; then
         SOURCE_BIN_PATH="target/${ARCHITECTURE}/release/tuliprox"
         cp "${SOURCE_BIN_PATH}" "${DOCKER_DIR}/binaries/tuliprox-${ARCHITECTURE}"
 
-        create_release_bundle "${ARCHITECTURE}" "${SOURCE_BIN_PATH}"
+        if [ "$BRANCH" != "preview" ]; then
+            create_release_bundle "${ARCHITECTURE}" "${SOURCE_BIN_PATH}"
+        fi
     done
 
     for ARCHITECTURE in "${RELEASE_ONLY_TARGETS[@]}"; do
@@ -146,7 +160,9 @@ if [ "$PHASE" != "publish" ]; then
         create_release_bundle "${ARCHITECTURE}" "target/${ARCHITECTURE}/release/${BIN_NAME}"
     done
 
-    echo "📦 Release bundles prepared in ${ARTIFACT_DIR}"
+    if [ "$BRANCH" != "preview" ]; then
+        echo "📦 Release bundles prepared in ${ARTIFACT_DIR}"
+    fi
 
     echo "📋 Preparing Docker context..."
     # Remove a context left by an earlier build-only run; cp -r would nest into it.
@@ -157,6 +173,24 @@ if [ "$PHASE" != "publish" ]; then
 fi
 
 if [ "$PHASE" == "build" ]; then
+    exit 0
+fi
+
+if [ "$PHASE" == "export" ]; then
+    if [ "$BRANCH" != "preview" ]; then
+        echo "🧨 Error: export is only supported for preview builds"
+        exit 1
+    fi
+    mkdir -p "${ARTIFACT_DIR}"
+    cd "${DOCKER_DIR}"
+    docker buildx build -f Dockerfile.manual \
+        -t "tuliprox-preview:${TAG_SUFFIX}" \
+        --target alpine-final \
+        --platform linux/amd64 \
+        --cache-from "type=gha,scope=tuliprox-${TAG_SUFFIX}" \
+        --cache-to "type=gha,mode=max,scope=tuliprox-${TAG_SUFFIX}" \
+        --output "type=docker,dest=${ARTIFACT_DIR}/tuliprox-preview-${TAG_SUFFIX}.tar" \
+        .
     exit 0
 fi
 
@@ -182,8 +216,11 @@ for IMAGE_NAME in "${!MULTI_PLATFORM_IMAGES[@]}"; do
     BUILD_TARGET="${MULTI_PLATFORM_IMAGES[$IMAGE_NAME]}"
     TAG_BRANCH="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:${TAG_SUFFIX}"
     if [ "$BRANCH" = "experimental" ]; then
-        # Experimental images must not overwrite official release version tags
+        # Experimental images must not overwrite official release version tags.
         TAG_VERSION="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:experimental-${VERSION}"
+    elif [ "$BRANCH" = "preview" ]; then
+        # Preview images are immutable PR/SHA tags and never receive a release version tag.
+        TAG_VERSION="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:${TAG_SUFFIX}"
     else
         TAG_VERSION="ghcr.io/${REPO_OWNER_LC}/${IMAGE_NAME}:${VERSION}"
     fi

@@ -80,11 +80,12 @@ or `playlist.update.failed`.
 ```sh
 bin/package-plugin.sh plugins/examples/matrix-notifier        # target/plugin-examples/matrix-notifier.tlpx
 python3 -I plugins/examples/matrix-notifier/mock/matrix_hs.py --port 18972   # mock homeserver; GET /_stats
+python3 -I plugins/examples/sports-enricher/mock/xtream_provider.py --lineup matrix --port 18975
 ```
 
 The mock checks the bearer token and room, stores messages idempotently by transaction id and
 can fail (`--fail 503`, `--fail-after-store 503`, `--rate-limit`, or `POST /_mode` at run time)
-or be killed. `demo/` holds a complete server-mode config, an M3U and `demo/CHECKS.md` with the
+or be killed. `demo/` holds a complete server-mode config, the source fragments and `demo/CHECKS.md` with the
 steps and expected results.
 
 Unit tests (`cargo test --manifest-path plugins/examples/matrix-notifier/Cargo.toml`) run on the

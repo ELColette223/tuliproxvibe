@@ -11,8 +11,8 @@ the documentation yourself, please refer to the [Build & Deploy (For Professiona
 ## 1. Running via Docker (Recommended)
 
 The recommended way for production use is Docker. Tuliprox does not require external database containers (everything uses internal embedded `.db`
-B+Tree files), making the setup extremely lightweight. You can pull the ready-to-use images directly from the GitHub Container Registry
-(`ghcr.io`).
+B+Tree files). Build the fork image using [Build & Deploy](./build-and-deploy.md#standard-build), or substitute a
+published image from this fork. Upstream registry images may support a different set of inputs.
 
 ### The Ideal `docker-compose.yml`
 
@@ -20,7 +20,7 @@ B+Tree files), making the setup extremely lightweight. You can pull the ready-to
 services:
   tuliprox:
     container_name: tuliprox
-    image: ghcr.io/euzu/tuliprox-alpine:latest
+    image: tuliprox-fork:local
     user: "133:144" # (Recommended) Run as non-root User (UID:GID of your host system)
     working_dir: /app
     volumes:
@@ -89,14 +89,14 @@ configuration files. In Docker, three methods are supported:
 
 ### Docker Image Variants (`scratch` vs. `alpine`)
 
-Two distinct flavors are available in the container registry:
+The Dockerfile has two build targets:
 
-1. **`scratch-final` (`ghcr.io/euzu/tuliprox:latest`)**:
+1. **`scratch-final`**:
    This is an extremely hardened, minimalist image (`FROM scratch`). It contains *only* the statically linked Tuliprox binary, FFmpeg/FFprobe
    binaries, and CA certificates (for HTTPS/TMDB requests). There is no shell (`/bin/sh`), no package manager, and no system libraries.
    **Advantage:** Maximum security and minimal attack surface (DevSecOps Best Practice).
    **Disadvantage:** You cannot `docker exec` into the container for manual debugging.
-2. **`alpine-final` (`ghcr.io/euzu/tuliprox-alpine:latest`)**:
+2. **`alpine-final`**:
    Based on Alpine Linux. Contains a shell, Tini (init system), and basic tools.
    **Advantage:** Ideal for debugging. You can `docker exec -it tuliprox sh` to inspect logs or run manual `curl`/`ffprobe` tests from within the
    container's network namespace to verify provider blocks.
@@ -108,8 +108,8 @@ Two distinct flavors are available in the container registry:
 If you prefer running Tuliprox bare-metal without Docker, you can download the precompiled binaries for your operating system (Linux, Windows,
 macOS, ARM).
 
-1. Go to the [Releases page on GitHub](https://github.com/euzu/tuliprox/releases).
-2. Download the archive matching your OS and Architecture.
+1. Use this fork's release artifacts if available, or [build from this checkout](./build-and-deploy.md#3-building-from-source--cross-compilation).
+2. Select the archive matching your OS and architecture. Upstream release archives are not fork builds.
 3. Extract the binary and place it in your desired home directory.
 4. Run it via the CLI commands detailed below.
 
@@ -166,8 +166,6 @@ You can view all arguments using `./tuliprox --help`:
 | `-l, --log-level <LEVEL>` | Override log level (e.g., `info`, `debug`, `trace`). |
 | `--genpwd` | Interactively generate a secure `Argon2id` password hash for the `user.txt`. |
 | `--healthcheck` | Checks the API over localhost. Returns Exit Code `0` if `{status: "ok"}`. Used by Docker. |
-| `--scan-library` | Triggers an incremental scan of local media directories. |
-| `--force-library-rescan` | Ignores modification timestamps and forces a full TMDB/PTT re-evaluation of local media. |
 | `--dbx`, `--dbm`, `--dbe`, `--dbv`, `--dbms` | Opens internal database viewers (see *Operations & Debugging*). |
 
 ---

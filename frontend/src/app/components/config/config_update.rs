@@ -1,11 +1,7 @@
 use crate::app::components::config::config_page::ConfigForm;
 use shared::{
-    defaults::is_default_supported_library_extensions,
     error::TuliproxError,
-    model::{
-        ConfigDto, HdHomeRunConfigDto, LibraryConfigDto, LibraryMetadataConfigDto, LibraryPlaylistConfigDto,
-        McpConfigDto, ThumbnailConfigDto, WebUiConfigDto,
-    },
+    model::{ConfigDto, HdHomeRunConfigDto, McpConfigDto, WebUiConfigDto},
 };
 
 macro_rules! set_config_field {
@@ -19,14 +15,6 @@ macro_rules! set_config_field {
     };
 }
 
-fn is_library_toggle_only_update(cfg: &LibraryConfigDto) -> bool {
-    cfg.scan_directories.is_empty()
-        && (cfg.supported_extensions.is_empty() || is_default_supported_library_extensions(&cfg.supported_extensions))
-        && cfg.metadata == LibraryMetadataConfigDto::default()
-        && cfg.playlist == LibraryPlaylistConfigDto::default()
-        && cfg.thumbnails == ThumbnailConfigDto::default()
-}
-
 fn update_hdhomerun_field(config: &mut ConfigDto, mut hdhr_cfg: HdHomeRunConfigDto) {
     if hdhr_cfg.is_empty() {
         config.hdhomerun = None;
@@ -38,23 +26,6 @@ fn update_hdhomerun_field(config: &mut ConfigDto, mut hdhr_cfg: HdHomeRunConfigD
 
 pub(crate) fn update_mcp_field(config: &mut ConfigDto, mcp_cfg: McpConfigDto) {
     config.mcp = if mcp_cfg == McpConfigDto::default() { None } else { Some(mcp_cfg) };
-}
-
-fn update_library_field(config: &mut ConfigDto, mut library_cfg: LibraryConfigDto) {
-    if let Some(existing) = config.library.as_mut() {
-        if is_library_toggle_only_update(&library_cfg) {
-            // Setup/edit toggles can emit sparse/default payloads; keep existing details.
-            existing.enabled = library_cfg.enabled;
-            return;
-        }
-    }
-
-    if library_cfg.is_empty() {
-        config.library = None;
-    } else {
-        library_cfg.clean();
-        config.library = Some(library_cfg);
-    }
 }
 
 fn update_webui_field(config: &mut ConfigDto, web_ui_cfg: WebUiConfigDto, modified: bool) {
@@ -151,7 +122,6 @@ pub fn update_config(config: &mut ConfigDto, forms: Vec<ConfigForm>) {
             ConfigForm::Proxy(_, mut proxy_cfg) => set_config_field!(config, proxy_cfg, proxy),
             ConfigForm::IpCheck(_, mut ipcheck_cfg) => set_config_field!(config, ipcheck_cfg, ipcheck),
             ConfigForm::Mcp(_, mcp_cfg) => update_mcp_field(config, mcp_cfg),
-            ConfigForm::Library(_, library_cfg) => update_library_field(config, library_cfg),
             ConfigForm::FailoverGroups(_, failover_groups_cfg) => {
                 config.failover_groups = (!failover_groups_cfg.is_default()).then_some(failover_groups_cfg);
             }
@@ -172,35 +142,10 @@ mod tests {
     use crate::app::components::config::config_page::ConfigForm;
     use shared::model::{
         view_type::ViewType, ConfigDto, ContentSecurityPolicyConfigDto, DiskAlertConfigDto, HdHomeRunConfigDto,
-        HdHomeRunDeviceConfigDto, LibraryConfigDto, LibraryScanDirectoryDto, McpConfigDto, MessagingConfigDto,
-        MetadataUpdateConfigDto, ProxyConfigDto, RecordingConfigDto, RecordingDiskConfigDto,
-        RecordingNotificationConfigDto, RecordingQuotaConfigDto, RecordingRetentionConfigDto, StreamInfoConfigDto,
-        VideoConfigDto, WebAuthConfigDto, WebUiConfigDto,
+        HdHomeRunDeviceConfigDto, McpConfigDto, MessagingConfigDto, MetadataUpdateConfigDto, ProxyConfigDto,
+        RecordingConfigDto, RecordingDiskConfigDto, RecordingNotificationConfigDto, RecordingQuotaConfigDto,
+        RecordingRetentionConfigDto, StreamInfoConfigDto, VideoConfigDto, WebAuthConfigDto, WebUiConfigDto,
     };
-
-    #[test]
-    fn update_config_keeps_library_payload_on_empty_toggle() {
-        let mut config = ConfigDto {
-            library: Some(LibraryConfigDto {
-                enabled: true,
-                scan_directories: vec![LibraryScanDirectoryDto {
-                    enabled: true,
-                    path: "/media".to_string(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }),
-            ..ConfigDto::default()
-        };
-
-        update_config(&mut config, vec![ConfigForm::Library(true, LibraryConfigDto::default())]);
-
-        let library = config.library.expect("library config should be preserved");
-        assert!(!library.enabled);
-        assert!(!library.thumbnails.enabled);
-        assert_eq!(library.scan_directories.len(), 1);
-        assert_eq!(library.scan_directories[0].path, "/media");
-    }
 
     #[test]
     fn update_config_hdhomerun_empty_form_clears_existing_payload() {

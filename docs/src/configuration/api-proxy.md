@@ -782,7 +782,7 @@ also gets a `Recordings` category (`category_id` `2000000000`) in `get_vod_categ
 completed recordings and the shared ones their target and content filter allow, and they play through the normal
 movie path `/movie/{user}/{pass}/{stream_id}.{ext}`. The category appears only while DVR is enabled globally and
 the user's target has an Xtream output. Playing a recording occupies one of the user's `max_connections` slots
-like a local library file. See the DVR operator guide for the visibility and id rules.
+as a local recording, subject to the DVR visibility and connection rules. See the [DVR operator guide](../operator/dvr.md).
 
 ---
 

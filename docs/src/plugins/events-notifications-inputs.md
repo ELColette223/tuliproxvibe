@@ -1,4 +1,4 @@
-# Events, Notifications, Inputs, Outputs, Tasks, Metrics and MCP
+# Events, Notifications, Outputs, Tasks, Metrics and MCP
 
 This page covers the hooks that act outside the playlist pipeline. Each subsection names the manifest keys it needs.
 
@@ -135,120 +135,10 @@ plugin was disabled, uninstalled or became invalid, the delivery is rejected per
 Make the delivery idempotent. `plugins/examples/matrix-notifier` derives a Matrix transaction id from the event, so a
 retry after a lost answer does not post the message twice (`plugins/examples/matrix-notifier/README.md`).
 
-## Input providers
-
-A plugin can supply a source input. It needs `provides.input_type: true` and the hook `input.fetch`. In `source.yml` the
-input has `type: plugin` and the id of the plugin. This is the config shape. None of the four example plugins is an
-input provider, so there is no example to copy it from; the test fixture is `plugins/plugin-api/fixtures/provider-probe`.
-
-```yaml
-inputs:
-  - name: my-feed
-    type: plugin
-    plugin: my-plugin
-```
-
-The input type is `plugin`, from `InputType` in `shared/src/model/config/input/kind.rs` (`snake_case` serde). The
-`plugin:` field names the plugin id (`shared/src/model/config/input.rs`).
-
-The plugin references in `source.yml` are checked when tuliprox starts, and a reference to a plugin that is not
-installed, approved and providing that input type or output format is **reported and then ignored** — it never keeps
-the server down. Removing a plugin is therefore safe: the server starts, the log names what is inactive, and only the
-entries that name the missing plugin stop working.
-
-- The log line names every problem at once, for example
-  ``config source error: invalid plugin references: input my-feed: no loaded plugin my-plugin provides fetch-input``.
-- That input is then inactive: it is skipped before its fetch, keeps its last playlist, and logs
-  ``plugin input 'my-feed' is inactive: plugin 'my-plugin' is not installed or not enabled``. Other inputs and targets run.
-- A target whose *processing filter* calls `plugin.<id>.<fn>(…)` for a missing plugin fails as a target
-  (``target 'x' is inactive: its filter calls plugin 'my-plugin' …``) and keeps its previous output. Without that check
-  the term would answer `false` for every item and the target would drop its whole playlist while reporting success.
-- A `type: plugin_task` schedule naming a missing plugin or task is reported the same way and does not run.
-- A plugin output whose plugin is missing fails only that output; the target's other outputs are written.
-
-Saving `source.yml` through the API is stricter: `POST /api/v1/config/sources` rejects a reference to a plugin that is
-not loaded (`409`/`400` with the same message), because that is an operator action with immediate feedback and the file
-stays as it was. The boot path and a running server's hot reload only log.
-
-So the order no longer matters for starting: install and approve the plugin whenever you like; the input starts working
-once the plugin is enabled and the playlist is refreshed.
-
-- The plugin's `fetch_playlist` returns the channels. `fetch_epg` returns EPG channels and programmes, or an empty list.
-- For a plugin input, `url`, `username` and `password` are optional and passed to the plugin unchanged.
-- Each call runs in a fresh instance with a deadline of `plugins.max_exec` times 10, never more than `plugins.max_task_exec`
-  (`backend/plugins/src/input_provider.rs`).
-- A failed call fails only the input that asked for it, the same as an unreachable provider.
-- The Web UI source editor builds the same entry: every enabled plugin that exports `input.fetch` has its own tile in
-  the sidebar, and the block it adds already names the plugin (see
-  [Source editor tiles](./settings.md#source-editor-tiles)). The plugin can be changed in the block's **Plugin**
-  field, which lists the installed plugins that export `input.fetch`. The editor shows only the fields every input has;
-  the plugin adds its own with `ui.input_form` and reads them from `input-request.options` (see
-  [Input and output forms](./settings.md#input-and-output-forms)).
-- `plugin_config` holds those per-input values. The host hands them over as `input-request.options`; an input without
-  one passes none.
-
-### Media catalog providers (`media-provider-v1-1`)
-
-For a step-by-step guide with a complete SDK example, see
-[Connecting a Media Server as a Plugin](media-server-plugins.md).
-
-A plugin can also serve as a structured media catalog provider, delivering movies, series, seasons, and episodes.
-It uses the `media.fetch` manifest hook (requiring `provides.input_type: true`) and exports
-`tuliprox:plugin/media-provider-v1-1@1.0.0`. A plugin may export `input-provider` (for classic M3U channels) or
-`media-provider-v1-1` (for structured media catalogs), but never both; the host rejects plugins exporting both
-at load time.
-
-- **`fetch_catalog(req)` contract & paging**: Fetches the catalog page by page until `next-cursor` is `None`.
-  The guest receives a `media-request` record containing:
-  - `input-name`: the configured input name.
-  - `url`: the configured provider URL.
-  - `username` and `password`: optional credentials for the media server.
-  - `options`: input configuration key-value pairs (`plugin_config`).
-  - `refresh`: a boolean set to `true` when the input update runs under the `REFRESH` policy (bypassing caches and
-    forcing full upstream fetching), or `false` under `NORMAL` incremental updates.
-  - `last-success-at`: optional Unix timestamp (seconds) of the input's last successful complete catalog fetch, sourced
-    from the persisted input status, or `none` on the first run. The timestamp can help a guest skip unnecessary
-    upstream work, but every successful fetch must still return the complete catalog: the host replaces the input's
-    catalog with the returned pages and removes omitted items.
-  - `cursor`: pagination cursor passed back to subsequent pages (`none` for the first page).
-
-  Each page returns a `media-catalog` containing libraries, movies, series, seasons, and episodes. The host enforces
-  strict bounds: a per-page execution deadline (same as `input.fetch`), a maximum of 10,000 pages, loop cursor
-  detection, an overall item cap of 1,000,000 items, and string/list length caps (e.g. titles <= 512 bytes,
-  summaries <= 16,384 bytes, provider hints <= 50, cast and crew <= 100).
-- **Progress reporting**: While paging through the catalog, the host emits a `PlaylistUpdateProgressEvent` after each
-  page through the event sink. The UI displays the running total of ingested catalog items (movies, series, and
-  episodes) alongside the current input name and run order.
-- **Host-set IDs & Complete-before-publish**: The plugin assigns plugin-scoped item IDs, library IDs, and series/season
-  references. The host sets `input_name` and `server_id` (`plugin_id`), maps items to the shared media-server snapshot,
-  and publishes the catalog only after the last page completes successfully. Duplicate IDs and dangling references
-  are safely dropped and logged without crashing or panicking the host.
-- **Stream and image resolution**: playlist items of a media provider plugin carry internal `media-server://plugin/...`
-  references. When a client plays an item or loads its artwork, the host calls `resolve_stream` (with the client's
-  `Range` header in `range`) or `resolve_image` and proxies the returned target like a Jellyfin or Emby stream. The
-  client's `Range` header is forwarded only for streams (`resolve-stream` gets `range`); image requests do not forward
-  Range. For streams, `206` and `416` pass through. Only safe response headers (`Content-Type`, `Content-Length`,
-  `Content-Range`, `Accept-Ranges`, `ETag`, `Last-Modified`) reach the client. The target's headers go upstream only;
-  the client never sees them.
-
-#### Resolution limits
-
-- **Deadline**: 5 s per call by default. A plugin can set `resources.resolve_ms` in its manifest; the host clamps it to
-  1 ms ... 30 s. A plugin that hangs or traps fails only that request (`502`); the host and other streams keep running.
-- **Target checks**: the URL must be `http` or `https` with a host, and the plugin needs the `network` capability. At
-  most 32 headers, 256 bytes per name, 4 KiB per value, 16 KiB in total. Headers on the plugin header denylist
-  (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Proxy-*`)
-  are rejected. Any violation fails that request.
-- **Cache**: a target with `ttl-secs` greater than 0 is cached per input, plugin, item and stream or image key, for at
-  most one hour and up to 4,096 entries. Failed resolutions and targets without `ttl-secs` are never cached.
-  Concurrent requests for the same key share one guest call. Set a TTL only when the target URL does not depend on
-  the requested range.
-- **Binding**: an item whose input no longer names the plugin, or whose plugin is disabled or removed, answers `404`.
-
 ## Output providers
 
-A plugin can render a target output file. It needs `provides.output_format` and the hook `output.render`. Like the
-input provider, this is the config shape and not an example's file:
+A plugin can render a target output file. It needs `provides.output_format` and the hook `output.render`. Add this block to a
+target in `source.yml`:
 
 ```yaml
 output:
@@ -406,35 +296,6 @@ against it on every successful call:
 
 Without `output_schema`, behavior is unchanged: an answer that is a complete JSON object is also given as
 `structuredContent`, anything else is only the text block.
-
-### Input-scoped exports
-
-An export that works per configured input sets `input_scoped: true`. Examples are "list the libraries of this media
-server" or "check this connection". The host then adds a required `input` property to the tool's schema, an enum of the
-configured inputs with `type: plugin` and `plugin: <this plugin id>`. The tool is not listed at all when the plugin has no
-such input.
-
-The guest sees a different payload than for a plain export:
-
-```json
-{"args": {"query": "news"}, "input": {"name": "living-room", "url": "https://…",
-          "username": "alice", "password": "…", "options": {"region": "eu"}}}
-```
-
-- `args` is everything the caller sent apart from `input`, checked against `input_schema` as before (the schema describes
-  the arguments, not the selector).
-- `input.options` is the input's plugin options as an object.
-- The caller may only name an input of this plugin. An unknown name, an input bound to another plugin, or an input that
-  is not `type: plugin` is a tool error (`400` on the rpc route) and the guest is not called.
-- The host scrubs the resolved secrets from the answer and from the log lines of the call: the password, the username,
-  values of fields marked `writeOnly: true` in the input form (`form_secrets`), and every option value whose key looks
-  secret (`password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `api-key`, `authorization`, `cookie`,
-  `username`, `user`). A plugin that echoes its input context never leaks it.
-
-An export without the flag receives its payload exactly as before; the flag changes nothing for old plugins.
-
-The same payload shape is available on `POST /api/v1/plugins/{id}/rpc/{method}` (the route used by a plugin's own UI), so
-a plugin can offer one method both to its frames and to MCP clients.
 
 ### Pagination
 

@@ -35,8 +35,8 @@ pub struct UiItemExplorerMeta {
     pub override_state: UiOverrideState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epg_state: Option<ExplorerEpgState>,
-    /// Key of the item in the override files (`provider_id` for most items, `urlhash-v1:…` for M3U
-    /// items without a provider id). `None` when no key can be computed.
+    /// Key of the item in the override files, derived from its provider identity.
+    /// `None` when no key can be computed.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::utils::arc_str_option_serde")]
     pub override_id: Option<Arc<str>>,
     /// Unix timestamp (seconds) the provider reports as "added" (VOD, series, live when present).

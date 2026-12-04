@@ -1,7 +1,7 @@
 use super::{
-    super::target::record_target_replacement_failure, acquisition::InputAcquisition, download_input, is_input_enabled,
-    is_target_enabled, join_arc_strs, process_targets, target_waiting_message, with_sequential_group,
-    InputCompletionFacts, InputRunOutcome, PlaylistProcessingContext, XmltvEpgProvider,
+    super::target::record_target_replacement_failure, download_input, is_input_enabled, is_target_enabled,
+    join_arc_strs, process_targets, target_waiting_message, with_sequential_group, InputCompletionFacts,
+    InputRunOutcome, PlaylistProcessingContext,
 };
 use crate::{fetched_playlist::FetchedPlaylist, metadata_sink::MetadataUpdateSink, parser::xmltv::TVGuide};
 use futures::{FutureExt, StreamExt};
@@ -30,23 +30,18 @@ use tuliprox_core::{
     model::{ClusterUpdateRejection, ConfigInput},
     utils::{debug_if_enabled, log_memory_snapshot, StepMeasureCallback},
 };
-use tuliprox_iptv::epg::{CountingEpgSink, EpgFetchRequest, EpgProvider};
 use tuliprox_repository::{MemoryPlaylistSource, PlaylistSource};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InputJobState {
     Ready,
-    Pending,
     Failed,
 }
 
 pub(crate) struct InputDownloadResult {
-    /// Only a completely read Library catalog (or its persisted input) may be empty.
-    pub(crate) authoritative_library: bool,
     pub(crate) errors: Vec<TuliproxError>,
     pub(crate) source: PlaylistSource,
     pub(crate) storage_error: Option<TuliproxError>,
-    pub(crate) partial: bool,
     pub(crate) quality_rejections: Vec<ClusterUpdateRejection>,
     pub(crate) accepted_empty_clusters: ClusterFlags,
     pub(crate) input_telemetry: Option<PlaylistUpdateInputTelemetry>,
@@ -56,15 +51,12 @@ pub(crate) struct InputDownloadResult {
 }
 
 impl InputDownloadResult {
-    /// An input that contributes nothing to this source: a staged input outside its parent, or one that
-    /// already failed in this run.
+    /// An input that already failed in this run.
     pub(super) fn empty(errors: Vec<TuliproxError>) -> Self {
         Self {
-            authoritative_library: false,
             errors,
             source: MemoryPlaylistSource::default().into_source(),
             storage_error: None,
-            partial: false,
             quality_rejections: Vec::new(),
             accepted_empty_clusters: ClusterFlags::empty(),
             input_telemetry: None,
@@ -72,6 +64,7 @@ impl InputDownloadResult {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::processor::playlist) fn update_state(&mut self) -> PlaylistUpdateState {
         InputCompletionFacts {
             job_state: self.job_state(),
@@ -82,11 +75,7 @@ impl InputDownloadResult {
     }
 
     pub(crate) fn job_state(&mut self) -> InputJobState {
-        if self.partial {
-            InputJobState::Pending
-        } else if self.storage_error.is_some()
-            || (self.source.is_empty() && self.accepted_empty_clusters.is_empty() && !self.authoritative_library)
-        {
+        if self.storage_error.is_some() || (self.source.is_empty() && self.accepted_empty_clusters.is_empty()) {
             InputJobState::Failed
         } else {
             InputJobState::Ready
@@ -124,7 +113,7 @@ impl InputCompletionFacts {
     pub(super) fn update_state(self) -> PlaylistUpdateState {
         if self.job_state == InputJobState::Failed || self.had_errors {
             PlaylistUpdateState::Failure
-        } else if self.job_state == InputJobState::Pending || self.had_quality_rejections {
+        } else if self.had_quality_rejections {
             PlaylistUpdateState::Partial
         } else {
             PlaylistUpdateState::Success
@@ -157,7 +146,7 @@ pub(crate) async fn process_input_job_inner<E: EventSink + Clone + 'static, M: M
     let broadcast_step = create_input_broadcast_callback(&ctx.events, &ctx.run_id, ctx.execution_order, input.id);
     broadcast_step("Playlist download", &format!("Downloading input '{}'", input.name));
 
-    let mut download = download_input(ctx, input, false).await;
+    let mut download = download_input(ctx, input).await;
     let state = download.job_state();
     let storage_failed = download.storage_error.is_some();
     let had_quality_rejections = !download.quality_rejections.is_empty();
@@ -169,11 +158,7 @@ pub(crate) async fn process_input_job_inner<E: EventSink + Clone + 'static, M: M
         error!("Failed to persist input playlist {}", input.name);
         download.errors.push(err);
     }
-    let epg = if input_type == InputType::Library || download.partial || storage_failed {
-        None
-    } else {
-        download_input_epg(ctx, input, &mut download.errors).await
-    };
+    let epg = if storage_failed { None } else { download_input_epg(ctx, input, &mut download.errors).await };
     let group_count = download.source.get_group_count();
     let channel_count = download.source.get_channel_count();
     if state == InputJobState::Failed && download.source.is_empty() && download.accepted_empty_clusters.is_empty() {
@@ -350,8 +335,6 @@ pub(crate) async fn process_source<E: EventSink + Clone + 'static, M: MetadataUp
             if ctx.replace_target_contents && result.update_state() != PlaylistUpdateState::Success {
                 let reason = if result.had_quality_rejections {
                     "quality policy rejected the update".to_string()
-                } else if result.state == InputJobState::Pending {
-                    "update is incomplete".to_string()
                 } else {
                     input_failure_reason(&result.errors).unwrap_or_else(|| "update failed".to_string())
                 };
@@ -447,24 +430,10 @@ pub(crate) async fn download_input_epg<E: EventSink + Clone + 'static, M: Metada
     if !error_list.is_empty() {
         return None;
     }
-    let provider = XmltvEpgProvider::new(ctx);
-    // The XMLTV path produces documents, not programme records, so nothing reaches the
-    // sink. It is here because the same call answers for a record-streaming provider.
-    let mut discarded = CountingEpgSink::new();
-    let outcome = provider.fetch(&EpgFetchRequest::new(input), &mut discarded).await;
-    error_list.extend(provider.take_errors());
-    let guide = match outcome {
-        Ok(outcome) => outcome.into_guide(),
-        Err(err) => {
-            error_list.push(err);
-            None
-        }
-    };
-    if input.input_type == InputType::Plugin {
-        // `fetch-epg` of the providing plugin joins the guide as one more source, so its programmes
-        // take the normal EPG path.
-        return super::super::plugin_epg::with_plugin_epg(ctx, input, guide, error_list).await;
-    }
+    input.epg.as_ref()?;
+    let storage_dir = { ctx.config.config.load().storage_dir.clone() };
+    let (guide, errors) = crate::epg::get_xmltv(ctx, input, None, &storage_dir).await;
+    error_list.extend(errors);
     guide
 }
 
@@ -542,13 +511,10 @@ impl<E: EventSink + Clone, M: MetadataUpdateSink, P: PluginHost> Clone for Playl
             provider_manager: self.provider_manager.clone(),
             metadata_manager: self.metadata_manager.clone(),
             pre_processed_inputs: self.pre_processed_inputs.clone(),
-            stalker_refresh_mode: self.stalker_refresh_mode,
-            partial_refresh: Arc::clone(&self.partial_refresh),
             had_quality_rejections: Arc::clone(&self.had_quality_rejections),
             replace_target_contents: self.replace_target_contents,
             publication_deadline: self.publication_deadline.clone(),
             input_refresh: self.input_refresh,
-            library_update_mode: self.library_update_mode,
             maintenance: self.maintenance.clone(),
             plugins: self.plugins.clone(),
             override_status: self.override_status.clone(),
@@ -569,25 +535,10 @@ impl<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost> Playl
             .map_or(InputRefreshPolicy::NORMAL, |input_refresh| input_refresh.policy)
     }
 
-    pub(super) fn acquisition(&self, input_id: u16) -> InputAcquisition {
-        if self.library_update_mode.reloads_input(input_id) {
-            InputAcquisition::RescannedLibrary
-        } else {
-            InputAcquisition::Provider(self.refresh_policy(input_id))
-        }
-    }
-
-    pub async fn is_input_downloaded(&self, input_name: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) async fn is_input_downloaded(&self, input_name: &str) -> bool {
         let processed = self.processed_inputs.lock().await;
         matches!(processed.get(input_name), Some(InputRunOutcome::Ready | InputRunOutcome::Degraded))
-    }
-
-    pub(crate) async fn is_input_sampling_eligible(&self, input_name: &str) -> bool {
-        if self.is_input_in_maintenance(input_name) {
-            return false;
-        }
-        let processed = self.processed_inputs.lock().await;
-        matches!(processed.get(input_name), Some(InputRunOutcome::Ready))
     }
 
     pub async fn mark_input_downloaded(&self, input_name: Arc<str>) -> bool {

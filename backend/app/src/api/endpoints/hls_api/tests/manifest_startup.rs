@@ -422,7 +422,7 @@ async fn hls_cache_manifest_cold_start_synchronously_returns_initial_manifest() 
 }
 
 #[tokio::test]
-async fn hls_cache_manifest_cold_start_supports_m3u_hls_origin_source() {
+async fn hls_cache_manifest_cold_start_supports_direct_hls_origin_source() {
     let origin = spawn_test_segment_origin(
             b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:77\n#EXTINF:4.0,\nseg-77.ts\n#EXTINF:4.0,\nseg-78.ts\n#EXTINF:4.0,\nseg-79.ts\n",
         )
@@ -430,7 +430,7 @@ async fn hls_cache_manifest_cold_start_supports_m3u_hls_origin_source() {
     let input = ConfigInput {
         id: 1,
         name: Arc::from("m3u-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: origin.base_url.clone(),
         max_connections: 1,
         enabled: true,
@@ -472,7 +472,7 @@ async fn hls_cache_manifest_cold_start_supports_m3u_hls_origin_source() {
     let session =
         app_state.hls.proxy.sessions().get_by_key(&session_key).await.expect("m3u hls should create shared session");
     let session = session.read().await;
-    assert_eq!(session.origin_source.source_kind, HlsOriginSourceKind::M3uMediaPlaylist);
+    assert_eq!(session.origin_source.source_kind, HlsOriginSourceKind::DirectMediaPlaylist);
     let binding = session.origin_account_binding.as_ref().expect("m3u hls input still has account binding");
     assert_eq!(binding.input_name.as_ref(), "m3u-input");
     assert_eq!(binding.account_name.as_ref(), "m3u-input");
@@ -571,7 +571,6 @@ async fn hls_cache_canonical_prepare_service_unavailable_sets_retry_after() {
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     };
@@ -626,7 +625,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn shared_request_flow_fixtu
     let input = ConfigInput {
         id: 1,
         name: Arc::from("request-flow-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: origin.base_url.clone(),
         max_connections: 1,
         enabled: true,
@@ -644,7 +643,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn shared_request_flow_fixtu
     let mut user = ProxyUserCredentials::default();
     user.username = "hls-user".to_string();
     user.password = "hls-pass".to_string();
-    let entry_path = super::super::build_virtual_hls_entry_path(&target, &input, &user, 12345);
+    let entry_path = super::super::build_virtual_hls_entry_path(&target, &user, 12345);
     SharedRequestFlowFixture { _origin: origin, app_state, input, target, user, origin_manifest_url, entry_path }
 }
 
@@ -786,8 +785,10 @@ async fn recording_m3u_dash_keeps_the_redirect_for_relative_media_urls() -> Resu
     let input = ConfigInput {
         id: 1,
         name: Arc::from("recording-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         url: origin_url.clone(),
+        username: Some("user".to_string()),
+        password: Some("pass".to_string()),
         max_connections: 1,
         enabled: true,
         ..ConfigInput::default()

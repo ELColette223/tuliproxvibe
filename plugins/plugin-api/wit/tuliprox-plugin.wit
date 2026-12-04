@@ -317,8 +317,9 @@ interface notification-hooks {
   send-notification: func(msg: notification) -> result<_, delivery-error>;
 }
 
-// ——— custom input type: `type: plugin` + `plugin: <id>` in source.yml ———
-// manifest: input.fetch (provides.input_type)
+// ——— legacy input-provider ABI (not configurable or dispatched by this fork) ———
+// Kept so older components remain ABI-compatible; source inputs accept only
+// Xtream/XtreamBatch/Jellyfin/Emby.
 interface input-provider {
   use types.{channel};
   use epg-types.{epg-channel, epg-programme};
@@ -410,6 +411,7 @@ world stream-plugin        { include base; export stream-hooks; }
 world event-plugin         { include base; export event-hooks; }
 world metrics-plugin       { include base; export metrics-hooks; }
 world notifier-plugin      { include base; export notification-hooks; }
+// Legacy world retained for ABI compatibility; source inputs cannot select it.
 world input-plugin         { include base; export input-provider; }
 world output-plugin        { include base; export output-generator; }
 world rpc-plugin           { include base; export rpc; }
@@ -599,6 +601,8 @@ interface media-types-v1-1 {
   }
 }
 
+// Legacy media-source ABI retained for component compatibility only; the host
+// does not configure or dispatch plugin-provided media inputs.
 interface media-provider-v1-1 {
   use media-types-v1-1.{media-catalog};
 
@@ -652,6 +656,7 @@ interface media-provider-v1-1 {
   resolve-image: func(req: image-request) -> result<stream-target, string>;
 }
 
+// Legacy world retained for ABI compatibility; source inputs cannot select it.
 world media-input-plugin {
   include base;
   import host-v1-1;

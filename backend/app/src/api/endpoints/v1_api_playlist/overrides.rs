@@ -22,9 +22,9 @@ use crate::{
     },
     model::{ConfigInput, ConfigTarget},
     repository::{
-        iter_raw_m3u_input_playlist, iter_raw_m3u_target_playlist, iter_raw_xtream_input_playlist,
-        iter_raw_xtream_target_playlist, LoadedOverrides, OverrideParseResult, OverridePatchItem, OverrideRevision,
-        OverrideScope, OverrideWriteError, ParsedOverrideFile,
+        iter_raw_m3u_target_playlist, iter_raw_xtream_input_playlist, iter_raw_xtream_target_playlist, LoadedOverrides,
+        OverrideParseResult, OverridePatchItem, OverrideRevision, OverrideScope, OverrideWriteError,
+        ParsedOverrideFile,
     },
 };
 use axum::{
@@ -400,16 +400,6 @@ where
                 return Ok(());
             }
         }
-    } else if input.input_type.is_m3u() {
-        let Some(mut records) = iter_raw_m3u_input_playlist(app_config, input, Some(cluster)).await else {
-            return Ok(());
-        };
-        while let Some(entry) = records.next().await {
-            let item = entry.map_err(|err| read_failure("input", &input.name, &err))?;
-            if m3u_inventory_item(&item, aliases).is_some_and(&mut visit) {
-                return Ok(());
-            }
-        }
     }
     Ok(())
 }
@@ -508,26 +498,6 @@ async fn scan_single_input_orphan_keys(
             scanned.insert(kind);
         }
         Ok(Some(scanned))
-    } else if input.input_type.is_m3u() {
-        let Some(mut records) = iter_raw_m3u_input_playlist(app_config, input, None).await else {
-            return Ok(None);
-        };
-        while let Some(res) = records.next().await {
-            let item = match res {
-                Ok(item) => item,
-                Err(err) => {
-                    log::warn!("Unreadable record for input '{}': {err}", input.name);
-                    return Ok(None);
-                }
-            };
-            let id = item.override_source_id();
-            if let Some(key) =
-                override_key_for(&id, item.override_source_url(), &item.input_name, item.item_type, aliases)
-            {
-                keys.insert((key.kind, key.id));
-            }
-        }
-        Ok((records.skipped_records() == 0).then(|| ALL_KINDS.into_iter().collect()))
     } else {
         // No stored inventory is read for other input types: nothing can be proven orphaned.
         Ok(Some(HashSet::new()))

@@ -4,15 +4,15 @@ server:
   host: 127.0.0.1
   port: "8901"
   timezone: Europe/Paris
-  message: Welcome to m3u-filter
+  message: Welcome to Tuliprox
 - name: external
   protocol: https
   host: localhost
   port: "443"
   timezone: Europe/Paris
-  message: Welcome to m3u-filter
+  message: Welcome to Tuliprox
 user:
-- target: iptv-org
+- target: xtream-demo
   credentials:
   - username: local
     password: localsecret

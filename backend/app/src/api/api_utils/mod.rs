@@ -256,26 +256,21 @@ mod resources;
 mod response;
 mod serialization;
 mod session_identity;
-mod stalker;
 mod strategy;
 mod streaming;
 
 #[cfg(test)]
 use self::activation::activate_session_before_stream_open;
 #[cfg(test)]
-use self::failover_group::member_needs_stalker_resolution;
 #[cfg(test)]
 use self::metering::resolve_stream_config_u64;
 #[cfg(test)]
 pub(crate) use self::provider_acquire::acquire_exact_provider_handle;
 #[cfg(test)]
-use self::provider_urls::find_input_account_by_signature;
-#[cfg(test)]
 use self::provider_urls::stream_url_matches_provider;
 #[cfg(test)]
 use self::response::admission_failure_video_type;
 #[cfg(test)]
-use self::stalker::needs_initial_stalker_resolution;
 #[cfg(test)]
 use self::strategy::resolve_streaming_strategy;
 use self::{
@@ -303,7 +298,6 @@ use self::{
     resources::hls_resource_failure_status,
     response::stream_admission_rejected_response,
     session_identity::session_reacquire_cleanup_addrs,
-    stalker::{accepts_requested_stream_url, re_resolve_stalker_url_singleflight, should_refresh_stalker_playback},
     strategy::{get_grace_period_millis, should_defer_provider_open_for_grace_hold},
     streaming::{
         attach_stream_uid_header_if_eligible, create_stream_response_details, force_stream_response,
@@ -342,18 +336,15 @@ pub(crate) use self::{
     auth::{input_for_user, with_recording_headers},
     catchup::get_catchup_session_ttl_secs,
     failover_group::{
-        archive_member_order, group_playback_settings, member_playback_url, resolve_hls_group_entry,
-        GroupSelectionRequest, PlaybackSource,
+        archive_member_order, group_playback_settings, resolve_hls_group_entry, GroupSelectionRequest, PlaybackSource,
     },
-    local_files::{
-        activate_local_file_stream, admit_local_file_connection, apply_stream_throttle, local_stream_response,
-    },
+    local_files::{activate_local_file_stream, admit_local_file_connection, apply_stream_throttle},
     maintenance::{blocks_new_playback, is_running_playback, maintenance_rejection_response},
     provider_acquire::{
         resolve_target_shared_lookup_key, should_apply_live_edge_trim, stream_details_has_custom_video,
         stream_response_with_provider_handle, StreamPlaybackOutcome,
     },
-    provider_urls::{lookup_account_m3u_stream_url, select_provider_stream_url},
+    provider_urls::select_provider_stream_url,
     recording_vod::{
         recording_vod_applies, recording_vod_documents, recording_vod_info, serve_recording_vod,
         visible_recording_by_vod_id, AppendRecordingVod,
@@ -366,7 +357,6 @@ pub(crate) use self::{
         get_session_reservation_ttl_secs, is_session_based_playback, is_socket_bound_playback_session,
         should_pin_provider_for_session,
     },
-    stalker::{resolve_initial_stalker_playback_url, resolve_stalker_stream_for_account, stalker_stream_kind},
     strategy::{resolve_redirect_location, should_redirect_playback},
     streaming::{
         evaluate_free_join, free_join_available, get_hls_playback_ttl_secs, is_dedicated_requested, kick_stream,

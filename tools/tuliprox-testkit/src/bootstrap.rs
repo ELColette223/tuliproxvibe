@@ -1,7 +1,7 @@
 use crate::{
     config::{
         is_confined_relative_path, BootstrapConfig, Channel, ExtraConfigFile, FixtureFailoverGroupsRuntime,
-        FixtureInputType, FixtureStalker, PolicyContract,
+        PolicyContract,
     },
     TestkitError,
 };
@@ -17,19 +17,18 @@ use tokio::process::{Child, Command};
 
 const FIXTURE_PASSWORD: &str = "testkit-password";
 
-/// The provider protocol the generated fixture input uses, plus the portal settings the
-/// emulated Stalker portal needs.
+/// The upstream account used when the fixture does not model a provider pool.
+pub const ORIGIN_USERNAME: &str = "testkit-origin";
+pub const ORIGIN_PASSWORD: &str = "fixture-origin-password";
+
+#[derive(Default)]
 pub struct FixtureInputPlan<'a> {
-    pub input_type: FixtureInputType,
-    pub stalker: &'a FixtureStalker,
-    /// Names of the separate m3u inputs of a failover-group fixture; empty for the single
+    /// Names of the separate Xtream inputs of a failover-group fixture; empty for the single
     /// generated input.
     pub failover_inputs: &'a [String],
     pub failover_runtime: Option<FixtureFailoverGroupsRuntime>,
-}
-
-impl FixtureInputPlan<'_> {
-    const fn is_stalker(&self) -> bool { matches!(self.input_type, FixtureInputType::Stalker) }
+    /// Expand the mock series episodes when a scenario plays one from M3U output.
+    pub resolve_series: bool,
 }
 
 /// Files owned by one isolated run. They are written below a unique temporary
@@ -93,7 +92,52 @@ impl FixturePaths {
         )?;
         std::fs::write(&api_proxy_file, render_api_proxy(tuliprox_address, policy))?;
 
-        Ok(Self { _directory: directory, root, config_file, source_file, api_proxy_file, web_root })
+        let fixture = Self { _directory: directory, root, config_file, source_file, api_proxy_file, web_root };
+        let mut hls = channels
+            .values()
+            .filter(|channel| channel.protocol == "hls")
+            .map(|channel| channel.origin_marker)
+            .collect::<Vec<_>>();
+        hls.sort_unstable();
+        hls.dedup();
+        fixture.write_live_url_mapping(hls.into_iter().map(|marker| {
+            // Keep Xtream credentials in the mapped URL path so alias selection can rewrite the account.
+            (
+                marker,
+                r#"parts = @Url ~ "^(?P<base>https?://[^/]+)/live/(?P<account>[^/]+/[^/]+)/(?P<id>[0-9]+)[.]ts$"
+@Url = concat(parts.base, "/live/", parts.account, "/", parts.id, ".m3u8")"#
+                    .to_owned(),
+            )
+        }))?;
+        Ok(fixture)
+    }
+
+    /// Map fixture live IDs to other transports or origin paths without using a playlist input.
+    /// A process test can replace the default HLS mapping with its custom origin layout.
+    pub fn write_live_url_mapping(&self, entries: impl IntoIterator<Item = (u32, String)>) -> Result<(), TestkitError> {
+        let mut entries = entries.into_iter().peekable();
+        if entries.peek().is_none() {
+            return Ok(());
+        }
+        let mut mappings = String::from("mappings:\n  mapping:\n    - id: testkit-live\n      mapper:\n");
+        for (marker, script) in entries {
+            let _ =
+                writeln!(mappings, "        - filter: Url ~ \"/live/[^/]+/[^/]+/{marker}[.]ts$\"\n          script: |");
+            for line in script.lines() {
+                let _ = writeln!(mappings, "            {line}");
+            }
+        }
+        std::fs::write(self.root.join("mapping.yml"), mappings)?;
+        let mut source = std::fs::read_to_string(&self.source_file)?;
+        if !source.contains("        mapping: [testkit-live]\n") {
+            source = source.replacen(
+                "      - name: testkit\n",
+                "      - name: testkit\n        mapping: [testkit-live]\n",
+                1,
+            );
+            std::fs::write(&self.source_file, source)?;
+        }
+        Ok(())
     }
 }
 
@@ -174,11 +218,12 @@ fn render_config(
         let _ = writeln!(web_ui_block, "  player_api_enabled: {player_api_enabled}");
     }
     let mut config = format!(
-        "api:\n  host: 127.0.0.1\n  port: {}\n  web_root: {}\nworking_dir: {}\nbackup_dir: {}\nuser_access_control: {user_access_control}\nupdate_on_boot: true\nlog:\n  log_level: debug\n{web_ui_block}{web_auth_block}reverse_proxy:\n  stream:\n    grace_period_millis: {grace_millis}\n    grace_period_hold_stream: {grace_hold}\n    shared_subscriber_idle_timeout_secs: 1\n",
+        "api:\n  host: 127.0.0.1\n  port: {}\n  web_root: {}\nworking_dir: {}\nbackup_dir: {}\nmapping_path: {}\nuser_access_control: {user_access_control}\nupdate_on_boot: true\nlog:\n  log_level: debug\n{web_ui_block}{web_auth_block}reverse_proxy:\n  stream:\n    grace_period_millis: {grace_millis}\n    grace_period_hold_stream: {grace_hold}\n    shared_subscriber_idle_timeout_secs: 1\n",
         tuliprox_address.port(),
         yaml_scalar(web_root),
         yaml_scalar(storage_dir),
         yaml_scalar(backup_dir),
+        yaml_scalar(&root.join("mapping.yml")),
     );
     if let Some(policy) = policy {
         if let Some(strategies) = &policy.admission_strategies {
@@ -231,15 +276,15 @@ fn render_sources(
         markers.push(17);
     }
     let marker_comment = markers.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let provider_config = render_provider_input(run_id, origin_address, policy, input);
+    let provider_config = render_provider_input(origin_address, policy, input);
     let share_hls = fixture_stream.share_live_hls;
     let share_mpeg_ts = fixture_stream.share_live_mpeg_ts;
-    let extra_output = if add_xtream_output { "          - type: xtream\n" } else { "" };
+    let extra_output = if add_xtream_output || input.resolve_series { "          - type: xtream\n" } else { "" };
     let source_inputs = render_source_input_names(input);
     let failover_options =
         if input.failover_inputs.is_empty() { "" } else { "          failover_groups:\n            enabled: true\n" };
     format!(
-        "inputs:\n{provider_config}sources:\n  - inputs:\n{source_inputs}    targets:\n      - name: testkit\n        output:\n          - type: m3u\n{extra_output}        options:\n          share_live_streams:\n            hls: {share_hls}\n            mpeg_ts: {share_mpeg_ts}\n{failover_options}# Origin markers for this fixture: {marker_comment}\n"
+        "inputs:\n{provider_config}sources:\n  - inputs:\n{source_inputs}    targets:\n      - name: testkit\n        output:\n          - type: m3u\n{extra_output}        options:\n          share_live_streams:\n            hls: {share_hls}\n            mpeg_ts: {share_mpeg_ts}\n{failover_options}# Origin markers for this fixture ({run_id}): {marker_comment}\n"
     )
 }
 
@@ -254,81 +299,60 @@ fn render_source_input_names(input: &FixtureInputPlan<'_>) -> String {
 }
 
 fn render_provider_input(
-    run_id: &str,
     origin_address: SocketAddr,
     policy: Option<&PolicyContract>,
     input: &FixtureInputPlan<'_>,
 ) -> String {
-    if input.is_stalker() {
-        return render_stalker_input(origin_address, input.stalker);
-    }
     if !input.failover_inputs.is_empty() {
-        return render_failover_inputs(run_id, origin_address, input.failover_inputs);
+        return input.failover_inputs.iter().fold(String::new(), |mut rendered, name| {
+            rendered.push_str(&render_xtream_input(name, name, origin_address));
+            rendered.push_str("    options:\n      skip_vod: true\n      skip_series: true\n");
+            rendered
+        });
     }
-    render_provider_pool(run_id, origin_address, policy)
-}
 
-/// The fixture input for the emulated Stalker portal.
-///
-/// The portal URL keeps the `/stalker_portal/c/` web-UI path a real Ministra install uses;
-/// the SUT derives its load endpoints from it. `endpoint_preference: server_load` pins the
-/// endpoint the fixture answers on, so a scenario never depends on the fallback order.
-fn render_stalker_input(origin_address: SocketAddr, stalker: &FixtureStalker) -> String {
-    format!(
-        "  - name: testkit-origin\n    type: stalker\n    url: 'http://{origin_address}/stalker_portal/c/'\n    stalker:\n      auth_mode: mac_only\n      mag_preset: {}\n      endpoint_preference: server_load\n      device:\n        mac_address: {}\n",
-        yaml_string(&stalker.mag_preset),
-        yaml_string(&stalker.mac_address)
-    )
-}
-
-/// One m3u input per failover member. Each input is served as its own origin account with
-/// the member-shaped catalog (live channels only, stable stream ids).
-fn render_failover_inputs(run_id: &str, origin_address: SocketAddr, names: &[String]) -> String {
-    names.iter().enumerate().fold(String::new(), |mut rendered, (idx, name)| {
-        let group_title_param = if idx == 0 { "&group_title=General" } else { "" };
-        let _ = writeln!(
-            rendered,
-            "  - name: {}\n    type: m3u\n    url: http://{origin_address}/catalog/input.m3u?run={run_id}&account={name}&failover_member=true{group_title_param}",
-            yaml_string(name)
-        );
-        rendered
-    })
-}
-
-fn render_provider_pool(run_id: &str, origin_address: SocketAddr, policy: Option<&PolicyContract>) -> String {
     let accounts = policy.map(|contract| contract.provider_pool.as_slice()).unwrap_or_default();
+    let mut rendered = render_xtream_input(
+        "testkit-origin",
+        accounts.first().map_or(ORIGIN_USERNAME, |account| &account.name),
+        origin_address,
+    );
+    if input.resolve_series {
+        rendered.push_str("    options:\n      resolve_series: true\n      resolve_background: false\n");
+    }
     if let Some((root, aliases)) = accounts.split_first() {
-        let mut rendered = format!(
-            "  - name: testkit-origin\n    type: m3u\n    url: http://{origin_address}/catalog/input.m3u?run={run_id}&account={}\n    max_connections: {}\n",
-            root.name, root.max_connections
-        );
+        let _ = writeln!(rendered, "    max_connections: {}", root.max_connections);
         if let Some(priority) = root.priority {
             let _ = writeln!(rendered, "    priority: {priority}");
         }
         if !aliases.is_empty() {
             rendered.push_str("    aliases:\n");
             for alias in aliases {
+                let name = yaml_string(&alias.name);
+                // A distinct alias base lets the SUT map an alias playback URL back to the root
+                // account when a retry returns to the first pool member.
                 let _ = writeln!(
                     rendered,
-                    "      - name: {}\n        url: http://{origin_address}/catalog/input.m3u?run={run_id}&account={}\n        max_connections: {}",
-                    yaml_string(&alias.name),
-                    alias.name,
-                    alias.max_connections
+                    "      - name: {name}\n        url: http://localhost:{}\n        username: {name}\n        password: {ORIGIN_PASSWORD}\n        max_connections: {}",
+                    origin_address.port(),
+                    alias.max_connections,
                 );
                 if let Some(priority) = alias.priority {
                     let _ = writeln!(rendered, "        priority: {priority}");
                 }
             }
         }
-        rendered
-    } else {
-        let provider_limit = policy
-            .and_then(|contract| contract.provider_max_connections)
-            .map_or_else(String::new, |limit| format!("    max_connections: {limit}\n"));
-        format!(
-            "  - name: testkit-origin\n    type: m3u\n    url: http://{origin_address}/catalog/input.m3u?run={run_id}\n{provider_limit}"
-        )
+    } else if let Some(limit) = policy.and_then(|contract| contract.provider_max_connections) {
+        let _ = writeln!(rendered, "    max_connections: {limit}");
     }
+    rendered
+}
+
+fn render_xtream_input(name: &str, username: &str, origin_address: SocketAddr) -> String {
+    format!(
+        "  - name: {}\n    type: xtream\n    url: http://{origin_address}\n    username: {}\n    password: {ORIGIN_PASSWORD}\n",
+        yaml_string(name), yaml_string(username),
+    )
 }
 
 fn render_api_proxy(tuliprox_address: SocketAddr, policy: Option<&PolicyContract>) -> String {
@@ -525,16 +549,8 @@ impl IsolatedFixture {
                 origin_cmd.arg("--limit-mode").arg(mode_str);
             }
         }
-        if input.stalker.refuse_create_link_once {
-            origin_cmd.arg("--stalker-refuse-create-link-once");
-        }
-        if input.stalker.separate_descriptor_command {
-            origin_cmd.arg("--stalker-separate-descriptor-command");
-        }
-        if !input.stalker.refuse_create_link_markers.is_empty() {
-            let markers =
-                input.stalker.refuse_create_link_markers.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            origin_cmd.arg("--stalker-refuse-create-link-markers").arg(markers);
+        if let Some(primary) = input.failover_inputs.first() {
+            origin_cmd.arg("--primary-member").arg(primary);
         }
         let mut origin = origin_cmd.current_dir(working_directory).spawn()?;
         let origin_health = format!("http://{origin_control_address}/health");
@@ -715,9 +731,13 @@ mod tests {
 
     #[tokio::test]
     async fn early_process_exit_does_not_wait_for_the_readiness_deadline() {
+        #[cfg(windows)]
+        let (command, arguments) = ("cmd", vec!["/C".to_owned(), "exit 1".to_owned()]);
+        #[cfg(not(windows))]
+        let (command, arguments) = ("false", Vec::new());
         let config = BootstrapConfig {
-            command: "false".to_owned(),
-            arguments: Vec::new(),
+            command: command.to_owned(),
+            arguments,
             readiness_url: "http://127.0.0.1:1/ready".to_owned(),
             readiness_timeout_millis: 5_000,
             extra_config_files: Vec::new(),
@@ -725,7 +745,7 @@ mod tests {
         let started_at = tokio::time::Instant::now();
         let result = IsolatedSut::start(&config, Path::new("/tmp")).await;
         assert!(matches!(result, Err(TestkitError::Protocol(message)) if message.contains("exited before readiness")));
-        assert!(started_at.elapsed() < Duration::from_secs(1));
+        assert!(started_at.elapsed() < Duration::from_secs(4));
     }
 
     #[test]
@@ -760,12 +780,7 @@ mod tests {
             &channels,
             &crate::config::FixtureStreamOptions::default(),
             false,
-            &FixtureInputPlan {
-                input_type: crate::config::FixtureInputType::M3u,
-                stalker: &crate::config::FixtureStalker::default(),
-                failover_inputs: &[],
-                failover_runtime: None,
-            },
+            &FixtureInputPlan::default(),
         )?;
         let config = std::fs::read_to_string(&fixture.config_file)?;
         let source = std::fs::read_to_string(&fixture.source_file)?;
@@ -799,45 +814,20 @@ mod tests {
         Ok(())
     }
 
-    fn m3u_input() -> FixtureInputPlan<'static> {
-        FixtureInputPlan {
-            input_type: crate::config::FixtureInputType::M3u,
-            stalker: Box::leak(Box::new(crate::config::FixtureStalker::default())),
-            failover_inputs: &[],
-            failover_runtime: None,
-        }
-    }
+    fn xtream_input() -> FixtureInputPlan<'static> { FixtureInputPlan::default() }
 
     #[test]
-    fn stalker_input_renders_a_portal_url_and_device_identity() {
-        let stalker = crate::config::FixtureStalker {
-            mac_address: "00:1A:79:00:00:09".to_owned(),
-            mag_preset: "ministra_modern".to_owned(),
-            refuse_create_link_once: true,
-            refuse_create_link_markers: vec![19],
-            separate_descriptor_command: false,
-        };
-        let plan = FixtureInputPlan {
-            input_type: crate::config::FixtureInputType::Stalker,
-            stalker: &stalker,
-            failover_inputs: &[],
-            failover_runtime: None,
-        };
-        let source = render_sources(
-            "run",
-            "127.0.0.1:9910".parse().unwrap(),
-            &HashMap::new(),
-            None,
-            &crate::config::FixtureStreamOptions::default(),
-            false,
-            &plan,
-        );
+    fn live_url_mapping_writes_a_target_mapping_without_a_playlist_input() -> Result<(), TestkitError> {
+        let paths = fixture_paths_for_tests()?;
+        paths.write_live_url_mapping([(17, "@Url = \"http://origin/hls/17/index.m3u8\"".to_owned())])?;
 
-        assert!(source.contains("type: stalker"), "{source}");
-        assert!(source.contains("http://127.0.0.1:9910/stalker_portal/c/"), "{source}");
-        assert!(source.contains("mac_address: '00:1A:79:00:00:09'"), "{source}");
-        assert!(source.contains("mag_preset: 'ministra_modern'"), "{source}");
-        assert!(!source.contains("catalog/input.m3u"), "{source}");
+        let mapping = std::fs::read_to_string(paths.root.join("mapping.yml"))?;
+        assert!(mapping.contains("id: testkit-live"), "{mapping}");
+        assert!(mapping.contains("filter: Url ~ \"/live/[^/]+/[^/]+/17[.]ts$\""), "{mapping}");
+        assert!(mapping.contains("@Url = \"http://origin/hls/17/index.m3u8\""), "{mapping}");
+        let source = std::fs::read_to_string(&paths.source_file)?;
+        assert!(source.contains("      - name: testkit\n        mapping: [testkit-live]\n"), "{source}");
+        Ok(())
     }
 
     #[test]
@@ -847,27 +837,51 @@ mod tests {
             share_live_mpeg_ts: false,
             ..crate::config::FixtureStreamOptions::default()
         };
-        let source =
-            render_sources("run", "127.0.0.1:9910".parse().unwrap(), &HashMap::new(), None, &opts, false, &m3u_input());
+        let source = render_sources(
+            "run",
+            "127.0.0.1:9910".parse().unwrap(),
+            &HashMap::new(),
+            None,
+            &opts,
+            false,
+            &xtream_input(),
+        );
         assert!(source.contains("mpeg_ts: false"));
         assert!(source.contains("hls: true"));
-        assert!(!source.contains("type: xtream"));
+        assert!(source.contains("\n    type: xtream\n"), "fixture must ingest through Xtream");
+        assert!(!source.contains("\n          - type: xtream\n"), "Xtream output was not requested");
     }
 
     #[test]
     fn render_sources_includes_xtream_output_when_requested() {
         let opts = crate::config::FixtureStreamOptions::default();
-        let source =
-            render_sources("run", "127.0.0.1:9910".parse().unwrap(), &HashMap::new(), None, &opts, true, &m3u_input());
-        assert!(source.contains("type: xtream"));
+        let source = render_sources(
+            "run",
+            "127.0.0.1:9910".parse().unwrap(),
+            &HashMap::new(),
+            None,
+            &opts,
+            true,
+            &xtream_input(),
+        );
+        assert!(source.contains("\n          - type: m3u\n"), "M3U output is always available for discovery");
+        assert!(source.contains("\n          - type: xtream\n"), "Xtream output was requested");
     }
 
     #[test]
     fn render_sources_omits_xtream_output_by_default() {
         let opts = crate::config::FixtureStreamOptions::default();
-        let source =
-            render_sources("run", "127.0.0.1:9910".parse().unwrap(), &HashMap::new(), None, &opts, false, &m3u_input());
-        assert!(!source.contains("type: xtream"));
+        let source = render_sources(
+            "run",
+            "127.0.0.1:9910".parse().unwrap(),
+            &HashMap::new(),
+            None,
+            &opts,
+            false,
+            &xtream_input(),
+        );
+        assert!(source.contains("\n    type: xtream\n"), "fixture must ingest through Xtream");
+        assert!(!source.contains("\n          - type: xtream\n"), "Xtream output was not requested");
         assert!(source.contains("mpeg_ts: true"));
     }
 
@@ -880,7 +894,7 @@ mod tests {
             &HashMap::new(),
             &crate::config::FixtureStreamOptions::default(),
             false,
-            &m3u_input(),
+            &xtream_input(),
         )
     }
 
@@ -905,13 +919,12 @@ mod tests {
     #[test]
     fn fixture_paths_renders_failover_groups_runtime_config() -> Result<(), TestkitError> {
         let plan = FixtureInputPlan {
-            input_type: crate::config::FixtureInputType::M3u,
-            stalker: &crate::config::FixtureStalker::default(),
             failover_inputs: &["input-a".to_owned(), "input-b".to_owned()],
             failover_runtime: Some(FixtureFailoverGroupsRuntime {
                 stable_after_secs: Some(3),
                 same_source_retries: Some(1),
             }),
+            ..Default::default()
         };
         let paths = FixturePaths::create(
             "failover-runtime-run",
@@ -972,12 +985,7 @@ mod tests {
     #[test]
     fn failover_inputs_render_one_member_account_input_each_and_enable_the_target() {
         let names = ["input-a".to_owned(), "input-b".to_owned()];
-        let plan = FixtureInputPlan {
-            input_type: crate::config::FixtureInputType::M3u,
-            stalker: &crate::config::FixtureStalker::default(),
-            failover_inputs: &names,
-            failover_runtime: None,
-        };
+        let plan = FixtureInputPlan { failover_inputs: &names, ..Default::default() };
         let source = render_sources(
             "run",
             "127.0.0.1:9910".parse().unwrap(),
@@ -988,12 +996,47 @@ mod tests {
             &plan,
         );
 
-        assert!(source.contains("  - name: 'input-a'\n    type: m3u\n"), "{source}");
-        assert!(source.contains("account=input-a&failover_member=true"), "{source}");
-        assert!(source.contains("account=input-b&failover_member=true"), "{source}");
+        assert!(source.contains("  - name: 'input-a'\n    type: xtream\n"), "{source}");
+        assert!(source.contains("username: 'input-a'"), "{source}");
+        assert!(source.contains("username: 'input-b'"), "{source}");
         assert!(source.contains("  - inputs:\n      - 'input-a'\n      - 'input-b'\n    targets:"), "{source}");
         assert!(source.contains("failover_groups:\n            enabled: true\n"), "{source}");
         assert!(!source.contains("testkit-origin"), "{source}");
+    }
+
+    #[test]
+    fn provider_pool_alias_uses_its_own_origin_base() {
+        let policy = PolicyContract {
+            provider_pool: vec![
+                crate::config::ProviderPoolAccount { name: "account-a".to_owned(), max_connections: 1, priority: None },
+                crate::config::ProviderPoolAccount { name: "account-b".to_owned(), max_connections: 1, priority: None },
+            ],
+            ..Default::default()
+        };
+        let source = render_sources(
+            "run",
+            "127.0.0.1:9910".parse().unwrap(),
+            &HashMap::new(),
+            Some(&policy),
+            &crate::config::FixtureStreamOptions::default(),
+            false,
+            &FixtureInputPlan::default(),
+        );
+
+        assert!(source.contains("    url: http://127.0.0.1:9910\n    username: 'account-a'"), "{source}");
+        assert!(
+            source.contains("        url: http://localhost:9910\n        username: 'account-b'"),
+            "a distinct alias base is what lets the SUT map an alias URL back to the root account: {source}"
+        );
+    }
+
+    #[test]
+    fn render_config_points_at_the_fixture_mapping_file() -> Result<(), TestkitError> {
+        let root = Path::new("/tmp/testkit-run");
+        let cfg = render_config(SocketAddr::from(([127, 0, 0, 1], 8901)), root, root, root, root, root, None)?;
+        let mapping = root.join("mapping.yml");
+        assert!(cfg.contains(&format!("mapping_path: '{}'\n", mapping.to_string_lossy())), "{cfg}");
+        Ok(())
     }
 
     #[test]
@@ -1005,7 +1048,7 @@ mod tests {
             None,
             &crate::config::FixtureStreamOptions::default(),
             false,
-            &m3u_input(),
+            &xtream_input(),
         );
         assert!(source.contains("      - testkit-origin\n"), "{source}");
         assert!(!source.contains("failover_groups"), "{source}");

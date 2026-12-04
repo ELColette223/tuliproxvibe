@@ -14,7 +14,8 @@ use std::sync::Arc;
 fn function_body<'a>(source: &'a str, signature: &str) -> &'a str {
     let start = source.find(signature).expect("function present");
     let body = &source[start..];
-    &body[..body.find("\n}\n").expect("function end")]
+    let end = body.find("\n}\n").or_else(|| body.find("\r\n}\r\n")).expect("function end");
+    &body[..end]
 }
 
 fn viewer() -> ProxyUserCredentials {
@@ -74,7 +75,6 @@ async fn aliased_input_is_gated_by_canonical_name() {
             max_connections: 3,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..(*provider).clone()
     });
@@ -106,8 +106,13 @@ fn redirect_defers_maintenance_inputs_to_the_gated_proxy_path() {
     let source = include_str!("../strategy.rs");
     // The maintenance gate is the first decision of the redirect classifier ...
     let classifier = function_body(source, "fn classify_playback_redirect(");
+    let classifier_body = classifier
+        .split_once("{\n")
+        .or_else(|| classifier.split_once("{\r\n"))
+        .map(|(_, rest)| rest)
+        .expect("classifier body");
     assert!(
-        classifier.split_once("{\n").is_some_and(|(_, rest)| rest.trim_start().starts_with("if blocks_new_playback(")),
+        classifier_body.trim_start().starts_with("if blocks_new_playback("),
         "the redirect classifier must check maintenance before anything else"
     );
     // ... and the classifier runs before any redirect response is built.

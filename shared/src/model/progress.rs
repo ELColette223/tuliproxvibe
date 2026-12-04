@@ -1,6 +1,6 @@
 use crate::model::{
-    InputRefreshPolicy, LibraryScanResult, LibraryScanSummary, PersistedPlaylistUpdateTechnicalState,
-    PlaylistUpdateRunId, PlaylistUpdateRunOrder, PlaylistUpdateState, XtreamCluster,
+    InputRefreshPolicy, PersistedPlaylistUpdateTechnicalState, PlaylistUpdateRunId, PlaylistUpdateRunOrder,
+    PlaylistUpdateState, XtreamCluster,
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,10 +29,6 @@ pub enum PlaylistUpdateProgressDetail {
     InputCompletedPartially,
     InputFailed,
     ForcedUpdateRequested,
-    LibraryRescanStarted,
-    LibraryScanResult,
-    LibraryRescanCompleted,
-    LibraryRescanFailed,
 }
 
 /// Runtime facts proven for one cluster during a playlist-update run.
@@ -112,8 +108,6 @@ pub struct PlaylistUpdateProgressEvent {
     pub input_telemetry: Option<PlaylistUpdateInputTelemetry>,
     /// Actual scanner result for this run/input, including unsuccessful scans.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub library_scan_result: Option<LibraryScanResult>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<PlaylistUpdateProgressDetail>,
     /// Why an input failed or completed partially, with credentials masked. Shown on the update card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,7 +132,6 @@ impl PlaylistUpdateProgressEvent {
             input_id: Some(input_id),
             state: None,
             input_telemetry: None,
-            library_scan_result: None,
             detail: None,
             failure_reason: None,
             target: target.into(),
@@ -162,7 +155,6 @@ impl PlaylistUpdateProgressEvent {
             input_id: Some(input_id),
             state: Some(state),
             input_telemetry: None,
-            library_scan_result: None,
             detail: Some(match state {
                 PlaylistUpdateState::Success => PlaylistUpdateProgressDetail::InputCompletedSuccessfully,
                 PlaylistUpdateState::Partial => PlaylistUpdateProgressDetail::InputCompletedPartially,
@@ -188,7 +180,6 @@ impl PlaylistUpdateProgressEvent {
             input_id: None,
             state: None,
             input_telemetry: None,
-            library_scan_result: None,
             detail: None,
             failure_reason: None,
             target: target.into(),
@@ -205,7 +196,6 @@ impl PlaylistUpdateProgressEvent {
             input_id: Some(input_id),
             state: None,
             input_telemetry: None,
-            library_scan_result: None,
             detail: None,
             failure_reason: None,
             target: target.into(),
@@ -222,7 +212,6 @@ impl PlaylistUpdateProgressEvent {
             input_id: None,
             state: None,
             input_telemetry: None,
-            library_scan_result: None,
             detail: None,
             failure_reason: None,
             target: target.into(),
@@ -234,13 +223,6 @@ impl PlaylistUpdateProgressEvent {
     #[must_use]
     pub fn with_input_telemetry(mut self, input_telemetry: PlaylistUpdateInputTelemetry) -> Self {
         self.input_telemetry = Some(input_telemetry);
-        self
-    }
-
-    /// Carries the scanner's facts without changing acquisition or Quality telemetry.
-    #[must_use]
-    pub fn with_library_scan_result(mut self, result: LibraryScanResult) -> Self {
-        self.library_scan_result = Some(result);
         self
     }
 
@@ -259,36 +241,8 @@ impl PlaylistUpdateProgressEvent {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-pub struct LibraryScanProgressEvent {
-    pub summary: LibraryScanSummary,
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn library_scan_result_roundtrips_with_run_identity_and_legacy_remains_unknown() {
-        let result = crate::model::LibraryScanResult {
-            files_scanned: 11,
-            groups_scanned: 7,
-            files_added: 3,
-            files_updated: 2,
-            files_removed: 1,
-            errors: 4,
-        };
-        let event =
-            super::PlaylistUpdateProgressEvent::for_run_input("library-run".into(), 8.into(), 17, "Library", "result")
-                .with_library_scan_result(result.clone());
-        let encoded = serde_json::to_string(&event).unwrap();
-        let decoded: super::PlaylistUpdateProgressEvent = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, event);
-        assert_eq!(decoded.library_scan_result, Some(result));
-        let old: super::PlaylistUpdateProgressEvent =
-            serde_json::from_str(r#"{"target":"Library","message":"scanning"}"#).unwrap();
-        assert_eq!(old.library_scan_result, None);
-        assert!(!serde_json::to_string(&old).unwrap().contains("library_scan_result"));
-    }
-
     use super::{
         OperationRunAccepted, PlaylistUpdateClusterDecision, PlaylistUpdateClusterTelemetry, PlaylistUpdateDataSource,
         PlaylistUpdateInputTelemetry, PlaylistUpdateProgressEvent,

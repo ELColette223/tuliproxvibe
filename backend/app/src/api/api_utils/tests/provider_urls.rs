@@ -1,18 +1,17 @@
 use super::{
     create_test_app_config, create_test_app_state_for_config, create_test_dual_provider_app_config,
     create_test_dual_provider_app_state, create_test_dual_provider_app_state_with_type, create_test_fingerprint,
-    create_test_live_channel, create_test_local_channel, create_test_provider_app_config, create_test_shared_target,
-    find_input_account_by_signature, force_provider_stream_response, get_stream_alternative_url, load_test_user,
-    resolve_redirect_location, resolve_streaming_strategy, resolve_xtream_vod_provider_url, select_provider_stream_url,
-    spawn_legacy_hls_test_origin, spawn_range_aware_test_origin, stream_url_matches_provider,
-    ForceStreamRequestContext, StreamingAcquireOptions,
+    create_test_live_channel, create_test_local_channel, create_test_provider_app_config,
+    force_provider_stream_response, get_stream_alternative_url, resolve_redirect_location, resolve_streaming_strategy,
+    resolve_xtream_vod_provider_url, select_provider_stream_url, spawn_range_aware_test_origin,
+    stream_url_matches_provider, ForceStreamRequestContext, StreamingAcquireOptions,
 };
 use crate::{
     api::model::{
         ProviderConfig as RuntimeProviderConfig, ProviderConfigConnection, ProviderStreamCustomReason,
         ProviderStreamState, UserSession,
     },
-    model::{AppConfig, ConfigInput, ConfigInputAlias, ConfigProvider, ProxyUserCredentials, SourcesConfig},
+    model::{ConfigInput, ConfigProvider, ProxyUserCredentials, SourcesConfig},
 };
 use arc_swap::ArcSwap;
 use axum::{
@@ -22,12 +21,12 @@ use axum::{
 use http_body_util::BodyExt;
 use shared::{
     model::{
-        ConfigProviderDto, InputType, PlaylistItem, PlaylistItemHeader, PlaylistItemType, ProviderUrlSelectionPolicy,
-        ProxyType, UserConnectionPermission, VirtualId, XtreamCluster,
+        ConfigProviderDto, InputType, PlaylistItemType, ProviderUrlSelectionPolicy, UserConnectionPermission,
+        VirtualId, XtreamCluster,
     },
     utils::Internable,
 };
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
 pub(in crate::api::api_utils::tests) fn test_runtime_provider(
     url: &str,
@@ -43,11 +42,7 @@ pub(in crate::api::api_utils::tests) fn test_runtime_provider_with_type(
     password: &str,
     input_type: InputType,
 ) -> Arc<RuntimeProviderConfig> {
-    let url = if input_type == InputType::M3u {
-        format!("{url}/playlist.m3u8?username={username}&password={password}")
-    } else {
-        url.to_string()
-    };
+    let url = url.to_string();
     let input = ConfigInput {
         name: "provider".intern(),
         url,
@@ -56,18 +51,6 @@ pub(in crate::api::api_utils::tests) fn test_runtime_provider_with_type(
         input_type,
         ..ConfigInput::default()
     };
-    Arc::new(RuntimeProviderConfig::new(
-        &input,
-        Arc::new(std::sync::RwLock::new(ProviderConfigConnection::default())),
-        Arc::new(|_, _| {}),
-    ))
-}
-
-pub(in crate::api::api_utils::tests) fn test_runtime_provider_without_credentials(
-    url: &str,
-    input_type: InputType,
-) -> Arc<RuntimeProviderConfig> {
-    let input = ConfigInput { name: "provider".intern(), url: url.to_string(), input_type, ..ConfigInput::default() };
     Arc::new(RuntimeProviderConfig::new(
         &input,
         Arc::new(std::sync::RwLock::new(ProviderConfigConnection::default())),
@@ -161,7 +144,7 @@ fn stream_url_matches_provider_requires_base_url_and_account_identity() {
 
 #[test]
 fn stream_url_matches_provider_matches_media_server_native_url_by_base_url() {
-    for input_type in [InputType::Jellyfin, InputType::Emby, InputType::Plex] {
+    for input_type in [InputType::Jellyfin, InputType::Emby] {
         let provider = test_runtime_provider_with_type("http://media.example:8096/", "user", "pass", input_type);
 
         assert!(
@@ -177,21 +160,6 @@ fn stream_url_matches_provider_matches_media_server_native_url_by_base_url() {
 }
 
 #[test]
-fn stream_url_matches_provider_accepts_external_playlist_url_for_m3u_without_account_signature() {
-    let provider =
-        test_runtime_provider_with_type("http://provider.example", "selected-user", "selected-pass", InputType::M3u);
-
-    assert!(stream_url_matches_provider(
-        "https://hlspackager.akamaized.net/live/DB/ALYAUM_TV/HLS/ALYAUM_TV.m3u8",
-        &provider
-    ));
-    assert!(stream_url_matches_provider(
-        "https://shd-gcp-live.edgenextcdn.net/live/bitmovin-mbc-1/15cf99af5de54063fdabfefe66adc075/index.m3u8",
-        &provider
-    ));
-}
-
-#[test]
 fn stream_url_matches_provider_rejects_external_cdn_url_with_wrong_account_signature() {
     let provider = test_runtime_provider("http://provider.example", "selected-user", "selected-pass");
 
@@ -200,29 +168,6 @@ fn stream_url_matches_provider_rejects_external_cdn_url_with_wrong_account_signa
         "http://cdn.example/segment.ts?username=other-user&password=other-pass",
         &provider
     ));
-}
-
-#[test]
-fn stream_url_matches_provider_rejects_external_cdn_url_with_wrong_account_signature_for_m3u() {
-    let provider =
-        test_runtime_provider_with_type("http://provider.example", "selected-user", "selected-pass", InputType::M3u);
-
-    assert!(!stream_url_matches_provider(
-        "http://cdn.example/segment.ts?username=other-user&password=other-pass",
-        &provider
-    ));
-}
-
-#[test]
-fn stream_url_matches_provider_detects_m3u_path_credentials_against_alias_account() {
-    // Regression: a cross-host M3U URL whose path embeds the alias's
-    // account credentials must be detected as an account signature and
-    // validated, not silently allowed as an open URL.
-    let provider =
-        test_runtime_provider_with_type("http://provider.example", "selected-user", "selected-pass", InputType::M3u);
-
-    // Matching path credentials -> allowed (account matches).
-    assert!(stream_url_matches_provider("http://cdn.example/live/selected-user/selected-pass/123.ts", &provider));
 }
 
 #[test]
@@ -242,387 +187,6 @@ fn stream_url_matches_provider_rejects_external_cdn_url_for_xtream_even_with_val
         "http://cdn.example/segment.ts?username=selected-user&password=selected-pass",
         &provider
     ));
-}
-
-#[test]
-fn find_input_account_by_signature_matches_main_input_and_alias_accounts() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example".to_string(),
-        username: Some("main-user".to_string()),
-        password: Some("main-pass".to_string()),
-        input_type: InputType::Xtream,
-        aliases: Some(vec![ConfigInputAlias {
-            id: 2,
-            name: "alias".intern(),
-            url: "http://alias.example".to_string(),
-            username: Some("alias-user".to_string()),
-            password: Some("alias-pass".to_string()),
-            max_connections: 1,
-            priority: 0,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        }]),
-        ..ConfigInput::default()
-    };
-
-    let main = find_input_account_by_signature("http://cdn.example/live/main-user/main-pass/1.ts", &input);
-    assert_eq!(
-        main,
-        Some(("http://provider.example".to_string(), Some("main-user".to_string()), Some("main-pass".to_string()),))
-    );
-
-    let alias = find_input_account_by_signature("http://cdn.example/live/alias-user/alias-pass/1.ts", &input);
-    assert_eq!(
-        alias,
-        Some(("http://alias.example".to_string(), Some("alias-user".to_string()), Some("alias-pass".to_string()),))
-    );
-
-    assert_eq!(find_input_account_by_signature("http://cdn.example/live/other/other/1.ts", &input), None);
-    assert_eq!(find_input_account_by_signature("http://cdn.example/open/playlist.m3u8", &input), None);
-}
-
-#[test]
-fn get_stream_alternative_url_rewrites_external_cdn_url_with_valid_account_signature_for_alias_account() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example/playlist.m3u8?username=source-user&password=source-pass".to_string(),
-        username: Some("source-user".to_string()),
-        password: Some("source-pass".to_string()),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_with_type("http://alias.example", "alias-user", "alias-pass", InputType::M3u);
-    let stream_url = "http://cdn.example/live/source-user/source-pass/123.ts";
-
-    let rewritten = get_stream_alternative_url(stream_url, &input, &alias);
-    assert_eq!(rewritten, Some("http://cdn.example/live/alias-user/alias-pass/123.ts".to_string()));
-}
-
-#[test]
-fn get_stream_alternative_url_rewrites_opaque_m3u_token_for_alias_account() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://playlist.example/a.m3u?token=provider-a-token".to_string(),
-        input_type: InputType::M3u,
-        aliases: Some(vec![ConfigInputAlias {
-            id: 2,
-            name: "alias".intern(),
-            url: "http://playlist.example/b.m3u?token=provider-b-token".to_string(),
-            username: None,
-            password: None,
-            max_connections: 0,
-            priority: 0,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        }]),
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_without_credentials(
-        "http://playlist.example/b.m3u?token=provider-b-token",
-        InputType::M3u,
-    );
-
-    let rewritten =
-        get_stream_alternative_url("http://stream.example/channel/segment.ts?token=provider-a-token", &input, &alias);
-
-    assert_eq!(rewritten, Some("http://stream.example/channel/segment.ts?token=provider-b-token".to_string()));
-}
-
-#[test]
-fn get_stream_alternative_url_rewrites_single_opaque_m3u_credential_with_different_key() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://playlist.example/a.m3u?token=provider-a-token".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_without_credentials(
-        "http://playlist.example/b.m3u?api_key=provider-b-key",
-        InputType::M3u,
-    );
-
-    let rewritten = get_stream_alternative_url(
-        "http://stream.example/segment.ts?token=provider-a-token&quality=hd",
-        &input,
-        &alias,
-    );
-
-    assert_eq!(rewritten, Some("http://stream.example/segment.ts?api_key=provider-b-key&quality=hd".to_string()));
-}
-
-#[test]
-fn get_stream_alternative_url_rejects_ambiguous_cross_key_credential_mapping() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://playlist.example/a.m3u?token=provider-a-token".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_without_credentials(
-        "http://playlist.example/b.m3u?api_key=provider-b-key&auth=provider-b-auth",
-        InputType::M3u,
-    );
-
-    assert_eq!(
-        get_stream_alternative_url("http://stream.example/segment.ts?token=provider-a-token", &input, &alias),
-        None
-    );
-}
-
-#[test]
-fn get_stream_alternative_url_rejects_partial_source_credential_mapping() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://playlist.example/a.m3u?token=provider-a-token&api_key=provider-a-key".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_without_credentials(
-        "http://playlist.example/b.m3u?token=provider-b-token",
-        InputType::M3u,
-    );
-
-    assert_eq!(
-        get_stream_alternative_url(
-            "http://stream.example/segment.ts?token=provider-a-token&api_key=provider-a-key&quality=hd",
-            &input,
-            &alias,
-        ),
-        None
-    );
-}
-
-#[tokio::test]
-async fn select_provider_stream_url_rewrites_opaque_m3u_token_for_allocated_alias() {
-    let input = ConfigInput {
-        name: "provider-a".intern(),
-        url: "http://playlist.example/a.m3u?token=provider-a-token".to_string(),
-        input_type: InputType::M3u,
-        aliases: Some(vec![ConfigInputAlias {
-            id: 2,
-            name: "provider-b".intern(),
-            url: "http://playlist.example/b.m3u?token=provider-b-token".to_string(),
-            username: None,
-            password: None,
-            max_connections: 0,
-            priority: 0,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        }]),
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_without_credentials(
-        "http://playlist.example/b.m3u?token=provider-b-token",
-        InputType::M3u,
-    );
-
-    let temp = tempfile::tempdir().expect("temp dir should be created");
-    let app_config = create_test_dual_provider_app_config();
-    let mut config = (*app_config.config.load_full()).clone();
-    config.storage_dir = temp.path().to_string_lossy().into_owned();
-    app_config.config.store(Arc::new(config));
-    let app_config = Arc::new(app_config);
-    let selected = select_provider_stream_url(
-        "http://stream.example/channel/segment.ts?token=provider-a-token",
-        &input,
-        &alias,
-        false,
-        &app_config,
-    )
-    .await;
-
-    assert_eq!(
-        selected,
-        Some(("provider".intern(), "http://stream.example/channel/segment.ts?token=provider-b-token".to_string(),))
-    );
-}
-
-pub(in crate::api::api_utils::tests) async fn independent_stream_token_alias_fixture(
-) -> (tempfile::TempDir, Arc<AppConfig>, ConfigInput, Arc<RuntimeProviderConfig>) {
-    independent_stream_token_alias_fixture_with(&["http://stream.example:4000/323/mono.m3u8?token=backup-stream-token"])
-        .await
-}
-
-/// Primary and backup M3U accounts whose stream tokens are independent of their playlist
-/// keys; only the backup alias playlist with `alias_urls` is persisted.
-pub(in crate::api::api_utils::tests) async fn independent_stream_token_alias_fixture_with(
-    alias_urls: &[&str],
-) -> (tempfile::TempDir, Arc<AppConfig>, ConfigInput, Arc<RuntimeProviderConfig>) {
-    use shared::model::{PlaylistGroup, PlaylistItem, PlaylistItemHeader};
-    use tuliprox_repository::{get_input_m3u_playlist_file_path, get_input_storage_path, persist_input_m3u_playlist};
-
-    let temp = tempfile::tempdir().expect("temp dir should be created");
-    let app_config = create_test_dual_provider_app_config();
-    let mut config = (*app_config.config.load_full()).clone();
-    config.storage_dir = temp.path().to_string_lossy().into_owned();
-    app_config.config.store(Arc::new(config));
-    let app_config = Arc::new(app_config);
-
-    let input = ConfigInput {
-        name: "primary-account".intern(),
-        url: "http://playlist.example/list.m3u?access_key=primary-playlist-key".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias_input = ConfigInput {
-        name: "backup-account".intern(),
-        url: "http://playlist.example/list.m3u?access_key=backup-playlist-key".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = Arc::new(RuntimeProviderConfig::new(
-        &alias_input,
-        Arc::new(std::sync::RwLock::new(ProviderConfigConnection::default())),
-        Arc::new(|_, _| {}),
-    ));
-
-    let storage_path = get_input_storage_path(&alias.name, &app_config.config.load().storage_dir)
-        .await
-        .expect("alias storage should be created");
-    let playlist_path = get_input_m3u_playlist_file_path(&storage_path, &alias.name);
-    let playlist = vec![PlaylistGroup {
-        id: 1,
-        title: "Live".intern(),
-        channels: alias_urls
-            .iter()
-            .enumerate()
-            .map(|(index, url)| PlaylistItem {
-                header: PlaylistItemHeader {
-                    id: format!("channel-323-{index}").intern(),
-                    input_stream_id: format!("channel-323-{index}").intern(),
-                    url: (*url).intern(),
-                    item_type: PlaylistItemType::Live,
-                    xtream_cluster: XtreamCluster::Live,
-                    ..PlaylistItemHeader::default()
-                },
-            })
-            .collect(),
-        xtream_cluster: XtreamCluster::Live,
-    }];
-    persist_input_m3u_playlist(&app_config, &playlist_path, &playlist).await.expect("alias playlist should persist");
-    (temp, app_config, input, alias)
-}
-
-#[tokio::test]
-async fn select_provider_stream_url_uses_persisted_alias_url_for_independent_stream_token() {
-    let (_temp, app_config, input, alias) = independent_stream_token_alias_fixture().await;
-
-    let selected = select_provider_stream_url(
-        "http://stream.example:4000/323/mono.m3u8?token=primary-stream-token",
-        &input,
-        &alias,
-        false,
-        &app_config,
-    )
-    .await;
-
-    assert_eq!(
-        selected,
-        Some((
-            "backup-account".intern(),
-            "http://stream.example:4000/323/mono.m3u8?token=backup-stream-token".to_string(),
-        ))
-    );
-}
-
-#[tokio::test]
-async fn select_provider_stream_url_maps_flussonic_archive_to_alias_stream_token() {
-    let (_temp, app_config, input, alias) = independent_stream_token_alias_fixture().await;
-
-    for archive_file in ["archive-1791225557-14400.m3u8", "mono-1791225557-14400.m3u8", "timeshift_abs-1791225557.ts"] {
-        let selected = select_provider_stream_url(
-            &format!("http://stream.example:4000/323/{archive_file}?token=primary-stream-token"),
-            &input,
-            &alias,
-            false,
-            &app_config,
-        )
-        .await;
-
-        assert_eq!(
-            selected,
-            Some((
-                "backup-account".intern(),
-                format!("http://stream.example:4000/323/{archive_file}?token=backup-stream-token"),
-            )),
-            "{archive_file}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn select_provider_stream_url_prefers_archive_source_live_file() {
-    let (_temp, app_config, input, alias) = independent_stream_token_alias_fixture_with(&[
-        "http://stream.example:4000/323/index.m3u8?token=index-token",
-        "http://stream.example:4000/323/mono.ts?token=mono-ts-token",
-        "http://stream.example:4000/323/mono.m3u8?token=mono-hls-token",
-    ])
-    .await;
-
-    for (archive_file, token) in [
-        ("mono-1791225557-14400.m3u8", "mono-hls-token"),
-        ("mono-1791225557-14400.ts", "mono-ts-token"),
-        ("index-1791225557-14400.m3u8", "index-token"),
-    ] {
-        let selected = select_provider_stream_url(
-            &format!("http://stream.example:4000/323/{archive_file}?token=primary-stream-token"),
-            &input,
-            &alias,
-            false,
-            &app_config,
-        )
-        .await;
-
-        assert_eq!(
-            selected.map(|(_, url)| url),
-            Some(format!("http://stream.example:4000/323/{archive_file}?token={token}")),
-            "{archive_file}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn select_provider_stream_url_matches_uppercase_alias_live_file_for_archives_only() {
-    let (_temp, app_config, input, alias) = independent_stream_token_alias_fixture_with(&[
-        "http://stream.example:4000/323/MONO.M3U8?token=backup-stream-token",
-        "http://stream.example:4000/324/INDEX.m3u8?token=upper-token",
-        "http://stream.example:4000/324/index.m3u8?token=lower-token",
-    ])
-    .await;
-
-    for (requested, expected) in [
-        // A Flussonic archive finds its live file in any case.
-        (
-            "http://stream.example:4000/323/mono-1791225557-14400.m3u8?token=primary-stream-token",
-            "http://stream.example:4000/323/mono-1791225557-14400.m3u8?token=backup-stream-token",
-        ),
-        // Exact lookups keep case-sensitive paths of other providers distinct.
-        (
-            "http://stream.example:4000/324/INDEX.m3u8?token=primary-stream-token",
-            "http://stream.example:4000/324/INDEX.m3u8?token=upper-token",
-        ),
-        (
-            "http://stream.example:4000/324/index.m3u8?token=primary-stream-token",
-            "http://stream.example:4000/324/index.m3u8?token=lower-token",
-        ),
-    ] {
-        let selected = select_provider_stream_url(requested, &input, &alias, false, &app_config).await;
-        assert_eq!(selected.map(|(_, url)| url).as_deref(), Some(expected), "{requested}");
-    }
-}
-
-#[tokio::test]
-async fn select_provider_stream_url_keeps_unindexed_non_archive_url() {
-    let (_temp, app_config, input, alias) = independent_stream_token_alias_fixture().await;
-    let segment = "http://stream.example:4000/323/tracks-v1a1/dvr-2026/10/05/18/26/seg.ts?token=backup-stream-token";
-
-    let selected = select_provider_stream_url(segment, &input, &alias, false, &app_config).await;
-
-    assert_eq!(selected, Some(("backup-account".intern(), segment.to_string())));
 }
 
 #[test]
@@ -660,107 +224,6 @@ fn get_stream_alternative_url_rewrites_future_route_path_credentials_for_alias_a
 
     let rewritten = get_stream_alternative_url(stream_url, &input, &alias);
     assert_eq!(rewritten, Some("http://alias.example/future-route/alias-user/alias-pass/opaque/123.ts".to_string()));
-}
-
-#[test]
-fn get_stream_alternative_url_keeps_open_external_playlist_url_for_m3u() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example/playlist.m3u8?username=source-user&password=source-pass".to_string(),
-        username: Some("source-user".to_string()),
-        password: Some("source-pass".to_string()),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_with_type("http://alias.example", "alias-user", "alias-pass", InputType::M3u);
-    let stream_url = "https://cnbc-live.akamaized.net/cnbc/master.m3u8";
-
-    assert_eq!(get_stream_alternative_url(stream_url, &input, &alias), Some(stream_url.to_string()));
-}
-
-#[test]
-fn get_stream_alternative_url_keeps_open_external_multisegment_playlist_url_for_m3u() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example/playlist.m3u8?username=source-user&password=source-pass".to_string(),
-        username: Some("source-user".to_string()),
-        password: Some("source-pass".to_string()),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_with_type("http://alias.example", "alias-user", "alias-pass", InputType::M3u);
-    let stream_url = "https://hnpsechtsc.turknet.ercdn.net/xpnvudnlsv/cnbc-e/cnbc-e.m3u8";
-
-    assert_eq!(get_stream_alternative_url(stream_url, &input, &alias), Some(stream_url.to_string()));
-}
-
-#[test]
-fn get_stream_alternative_url_keeps_open_external_m3u_url_for_provider_without_credentials() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example/playlist.m3u8".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let provider = test_runtime_provider_without_credentials("http://provider.example/playlist.m3u8", InputType::M3u);
-    let stream_url = "http://s.only4.tv/17113/video.m3u8?token=abc";
-
-    assert_eq!(get_stream_alternative_url(stream_url, &input, &provider), Some(stream_url.to_string()));
-}
-
-#[test]
-fn get_stream_alternative_url_rejects_query_credentials_for_provider_without_credentials() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example/playlist.m3u8".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let provider = test_runtime_provider_without_credentials("http://provider.example/playlist.m3u8", InputType::M3u);
-
-    assert_eq!(
-        get_stream_alternative_url(
-            "http://cdn.example/segment.ts?username=other-user&password=other-pass",
-            &input,
-            &provider
-        ),
-        None
-    );
-}
-
-#[test]
-fn get_stream_alternative_url_rejects_basic_auth_credentials_for_provider_without_credentials() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example/playlist.m3u8".to_string(),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let provider = test_runtime_provider_without_credentials("http://provider.example/playlist.m3u8", InputType::M3u);
-
-    assert_eq!(get_stream_alternative_url("http://user:pass@cdn.example/segment.ts", &input, &provider), None);
-}
-
-#[test]
-fn get_stream_alternative_url_rejects_external_m3u_url_with_unmatched_account_signature() {
-    let input = ConfigInput {
-        name: "source".intern(),
-        url: "http://provider.example/playlist.m3u8?username=source-user&password=source-pass".to_string(),
-        username: Some("source-user".to_string()),
-        password: Some("source-pass".to_string()),
-        input_type: InputType::M3u,
-        ..ConfigInput::default()
-    };
-    let alias = test_runtime_provider_with_type("http://alias.example", "alias-user", "alias-pass", InputType::M3u);
-
-    assert_eq!(
-        get_stream_alternative_url(
-            "http://cdn.example/segment.ts?username=other-user&password=other-pass",
-            &input,
-            &alias,
-        ),
-        None
-    );
 }
 
 #[test]
@@ -812,116 +275,6 @@ fn xtream_vod_provider_url_requires_stored_input_identity() -> Result<(), Box<dy
     let unrelated = test_runtime_provider("http://unrelated.example", "other-user", "other-pass");
     channel.url = stream_url.intern();
     assert_eq!(resolve_xtream_vod_provider_url(stream_url, &input, &unrelated, &channel), None);
-    Ok(())
-}
-
-#[tokio::test]
-#[allow(clippy::too_many_lines)]
-async fn xtream_vod_m3u_reverse_proxies_external_sources_and_alias_redirects_without_leaking_urls(
-) -> Result<(), Box<dyn std::error::Error>> {
-    for use_alias in [false, true] {
-        for source_path in ["/r2/movie.mp4", "/stream/account-bound-token"] {
-            let (cdn_addr, cdn_task) = spawn_legacy_hls_test_origin(
-                "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Length: 4\r\nContent-Range: bytes 4-7/12\r\nAccept-Ranges: bytes\r\nReferer: http://private-provider.example/user/pass\r\nContent-Location: http://private-cdn.example/movie.mp4\r\nLocation: http://private-cdn.example/movie.mp4\r\nLink: <http://private-cdn.example/movie.mp4>\r\nConnection: close\r\n\r\n".to_string(),
-                b"DATA".to_vec(),
-            ).await;
-            let cdn_url = format!("http://{cdn_addr}/internal/media.mp4?token=private-cdn-token");
-            let (redirect_addr, redirect_task) = spawn_legacy_hls_test_origin(
-                format!("HTTP/1.1 302 Found\r\nLocation: {cdn_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-                Vec::new(),
-            )
-            .await;
-            let config = create_test_dual_provider_app_config();
-            let mut input = (**config.sources.load().inputs.first().ok_or("missing input")?).clone();
-            let alias = input.aliases.as_mut().and_then(|aliases| aliases.first_mut()).ok_or("missing alias")?;
-            alias.url = format!("http://{redirect_addr}");
-            let input = Arc::new(input);
-            config
-                .sources
-                .store(Arc::new(SourcesConfig { inputs: vec![Arc::clone(&input)], ..SourcesConfig::default() }));
-            let app_state = create_test_app_state_for_config(Arc::new(config));
-            let busy_addr = SocketAddr::from(([127, 0, 0, 1], 55401));
-            let busy = if use_alias {
-                app_state.active_provider.acquire_exact_connection_with_grace(
-                    &input.name,
-                    &busy_addr,
-                    false,
-                    0,
-                    crate::api::model::ConnectionKind::Normal,
-                )
-            } else {
-                None
-            };
-            assert!(!use_alias || busy.is_some());
-            let source_url = format!("http://{redirect_addr}{source_path}");
-            let item = shared::model::M3uPlaylistItem::from(&PlaylistItem {
-                header: PlaylistItemHeader {
-                    id: "900".intern(),
-                    input_stream_id: "100".intern(),
-                    virtual_id: VirtualId::new(100),
-                    input_name: Arc::clone(&input.name),
-                    url: source_url.intern(),
-                    item_type: PlaylistItemType::Video,
-                    xtream_cluster: XtreamCluster::Video,
-                    additional_properties: Some(shared::model::StreamProperties::Video(Box::new(
-                        shared::model::VideoStreamProperties {
-                            container_extension: "mp4".intern(),
-                            ..Default::default()
-                        },
-                    ))),
-                    ..Default::default()
-                },
-            });
-            let mut target = create_test_shared_target();
-            target.options = None;
-            target.output = vec![tuliprox_core::model::TargetOutput::M3u(tuliprox_core::model::M3uTargetOutput::from(
-                &shared::model::M3uTargetOutputDto::default(),
-            ))];
-            let mut user = load_test_user("vod-reverse-viewer");
-            user.proxy = ProxyType::Reverse(None);
-            let mut headers = HeaderMap::new();
-            headers.insert(header::RANGE, HeaderValue::from_static("bytes=4-7"));
-            let response = crate::api::endpoints::m3u_api::m3u_api_stream_loaded(
-                Arc::new(user),
-                Arc::new(target),
-                &create_test_fingerprint(SocketAddr::from(([127, 0, 0, 1], 55402))),
-                &headers,
-                &app_state,
-                item,
-                Arc::clone(&input),
-                Some("mp4"),
-                None,
-                None,
-                None,
-                None,
-                false,
-            )
-            .await
-            .into_response();
-            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-            assert_eq!(response.headers().get(header::CONTENT_RANGE), Some(&HeaderValue::from_static("bytes 4-7/12")));
-            for name in ["location", "content-location", "referer", "link"] {
-                assert!(!response.headers().contains_key(name));
-            }
-            for value in response.headers().values() {
-                let value = value.to_str()?;
-                assert!(!value.contains(&redirect_addr.to_string()));
-                assert!(!value.contains(&cdn_addr.to_string()));
-                assert!(!value.contains("private-cdn-token"));
-                assert!(!value.contains("user2/pass2"));
-            }
-            let body = response.into_body().collect().await?.to_bytes();
-            assert_eq!(body.as_ref(), b"DATA");
-            let redirect_request = tokio::time::timeout(Duration::from_secs(5), redirect_task).await??;
-            let cdn_request = tokio::time::timeout(Duration::from_secs(5), cdn_task).await??;
-            let expected_path = if use_alias { "/movie/user2/pass2/100.mp4" } else { source_path };
-            assert!(redirect_request.starts_with(&format!("GET {expected_path} ")));
-            assert!(cdn_request.starts_with("GET /internal/media.mp4?token=private-cdn-token "));
-            assert!(redirect_request.to_ascii_lowercase().contains("range: bytes=4-7"));
-            assert!(cdn_request.to_ascii_lowercase().contains("range: bytes=4-7"));
-            app_state.active_provider.release_connection(&busy_addr);
-        }
-    }
     Ok(())
 }
 
@@ -1074,7 +427,6 @@ async fn resolve_streaming_strategy_rewrites_url_on_fallback_even_when_accept_re
         &input,
         StreamingAcquireOptions {
             force_provider: Some(&pinned_provider),
-            stream_url_owner: None,
             allow_forced_provider_fallback: true,
             allow_provider_grace: false,
             user_priority: 0,
@@ -1130,7 +482,6 @@ async fn resolve_pinned_fallback_strategy(
         &input,
         StreamingAcquireOptions {
             force_provider: Some(&pinned_provider),
-            stream_url_owner: None,
             allow_forced_provider_fallback: true,
             allow_provider_grace: false,
             user_priority: 0,
@@ -1260,7 +611,7 @@ async fn get_query_path_strips_extension_for_live_with_flag() {
 #[tokio::test]
 async fn select_provider_stream_url_accepts_media_server_stream_ref_for_media_server_input() {
     let app_config = Arc::new(create_test_app_config());
-    for input_type in [InputType::Jellyfin, InputType::Emby, InputType::Plex] {
+    for input_type in [InputType::Jellyfin, InputType::Emby] {
         let input = ConfigInput {
             name: "media".intern(),
             url: "http://media.example:8096".to_string(),

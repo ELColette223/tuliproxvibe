@@ -1,16 +1,11 @@
-use super::{
-    cluster_selected,
-    status::{ClusterStatusSource, ProviderFailureEvidence},
-    PersistedSnapshotContext, PlaylistDownloadResult,
-};
+use super::{status::ProviderFailureEvidence, PersistedSnapshotContext, PlaylistDownloadResult};
 use crate::input_cache;
 use shared::{
     error::TuliproxError,
     model::{
-        ClusterFlags, InputRefreshPolicy, InputType, PersistedPlaylistUpdateClusterSnapshot,
-        PersistedPlaylistUpdateQualityDecision, PersistedPlaylistUpdateQualitySnapshot,
-        PersistedPlaylistUpdateTechnicalState, PlaylistUpdateClusterDecision, PlaylistUpdateClusterTelemetry,
-        PlaylistUpdateDataSource, PlaylistUpdateInputTelemetry, XtreamCluster,
+        InputRefreshPolicy, InputType, PersistedPlaylistUpdateClusterSnapshot, PersistedPlaylistUpdateQualityDecision,
+        PersistedPlaylistUpdateQualitySnapshot, PersistedPlaylistUpdateTechnicalState, PlaylistUpdateClusterDecision,
+        PlaylistUpdateClusterTelemetry, PlaylistUpdateDataSource, PlaylistUpdateInputTelemetry, XtreamCluster,
     },
 };
 use std::collections::HashMap;
@@ -20,9 +15,7 @@ use tuliprox_iptv::provider::PlaylistFetch;
 pub(in crate::processor::playlist) const PIPELINE_TRANSPARENCY_CLUSTERS: [XtreamCluster; 3] =
     [XtreamCluster::Live, XtreamCluster::Video, XtreamCluster::Series];
 
-pub(super) fn is_cluster_input(input_type: InputType) -> bool {
-    matches!(input_type, InputType::Xtream | InputType::Stalker | InputType::M3u)
-}
+pub(super) fn is_cluster_input(input_type: InputType) -> bool { input_type.is_xtream() }
 
 pub(in crate::processor::playlist) fn cluster_is_configured(input: &ConfigInput, cluster: XtreamCluster) -> bool {
     let skip_flag = match cluster {
@@ -50,7 +43,7 @@ pub(super) fn input_telemetry_for_fetch(
         for group in &fetch.groups {
             *candidate_counts.entry(group.xtream_cluster).or_default() += group.channels.len();
         }
-        if fetch.errors.is_empty() && !fetch.partial && !fetch.persisted {
+        if fetch.errors.is_empty() && !fetch.persisted {
             for cluster in provider_clusters {
                 candidate_counts.entry(*cluster).or_default();
             }
@@ -113,7 +106,7 @@ pub(super) fn input_telemetry_for_fetch(
                         && (fetch.completed_clusters.contains(&cluster) || (!fetch.persisted && fetch.is_ok()))
                     {
                         telemetry.decision = Some(PlaylistUpdateClusterDecision::Accepted);
-                    } else if (provider_clusters == [cluster] || input_type == InputType::M3u)
+                    } else if provider_clusters == [cluster]
                         && fetch.groups.is_empty()
                         && !fetch.persisted
                         && !fetch.errors.is_empty()
@@ -142,9 +135,7 @@ pub(super) fn finalize_input_telemetry(
     playlist_download_result: &mut PlaylistDownloadResult,
     storage_error: Option<&TuliproxError>,
 ) {
-    let technical_failure = storage_error.is_some()
-        || playlist_download_result.partial
-        || !playlist_download_result.download_err.is_empty();
+    let technical_failure = storage_error.is_some() || !playlist_download_result.download_err.is_empty();
     if let Some(telemetry) = playlist_download_result.input_telemetry.as_mut() {
         let provider_cluster_count = telemetry
             .clusters
@@ -176,44 +167,6 @@ pub(super) fn finalize_input_telemetry(
             } else if cluster.decision == Some(PlaylistUpdateClusterDecision::Accepted) {
                 cluster.active_count = cluster.candidate_count;
             }
-        }
-    }
-}
-
-/// Show a rejected alias candidate on the batch card without changing the primary cache status.
-pub(super) fn merge_alias_quality_telemetry(
-    batch: &mut PlaylistUpdateInputTelemetry,
-    alias: PlaylistUpdateInputTelemetry,
-) {
-    for rejection in
-        alias.clusters.into_iter().filter(|cluster| cluster.decision == Some(PlaylistUpdateClusterDecision::Rejected))
-    {
-        if let Some(primary) = batch.clusters.iter_mut().find(|cluster| cluster.cluster == rejection.cluster) {
-            // Keep any primary rejection or technical failure, and the first alias rejection per cluster.
-            if !matches!(
-                primary.decision,
-                Some(PlaylistUpdateClusterDecision::Rejected | PlaylistUpdateClusterDecision::TechnicalError)
-            ) && primary.technical_state != Some(PersistedPlaylistUpdateTechnicalState::Failed)
-            {
-                *primary = rejection;
-            }
-        }
-    }
-}
-
-pub(crate) fn neutralize_overlaid_cluster_facts(
-    input_telemetry: &mut PlaylistUpdateInputTelemetry,
-    overlaid_clusters: ClusterFlags,
-) {
-    for cluster in &mut input_telemetry.clusters {
-        if cluster_selected(cluster.cluster, overlaid_clusters) {
-            cluster.source = None;
-            cluster.baseline_count = None;
-            cluster.candidate_count = None;
-            cluster.active_count = None;
-            cluster.quality = None;
-            cluster.decision = None;
-            cluster.technical_state = None;
         }
     }
 }
@@ -287,9 +240,7 @@ pub(super) async fn persist_finalized_cluster_snapshots(
     request_policy: Option<InputRefreshPolicy>,
     storage_error: Option<&TuliproxError>,
 ) {
-    let technical_failure = storage_error.is_some()
-        || playlist_download_result.partial
-        || !playlist_download_result.download_err.is_empty();
+    let technical_failure = storage_error.is_some() || !playlist_download_result.download_err.is_empty();
     let provider_failure_evidence = playlist_download_result.provider_failure_evidence;
     let snapshots = playlist_download_result.input_telemetry.as_ref().map_or_else(Vec::new, |telemetry| {
         let provider_cluster_count = telemetry
@@ -323,16 +274,7 @@ pub(super) async fn persist_finalized_cluster_snapshots(
         return;
     };
     for (cluster, snapshot) in snapshots {
-        match pending_status.cluster_status_source {
-            ClusterStatusSource::PerCluster => {
-                input_cache::replace_cluster_snapshot(&mut pending_status.status, cluster.as_ref(), snapshot)
-            }
-            ClusterStatusSource::Default => input_cache::replace_cluster_snapshot_from_default_status(
-                &mut pending_status.status,
-                cluster.as_ref(),
-                snapshot,
-            ),
-        };
+        input_cache::replace_cluster_snapshot(&mut pending_status.status, cluster.as_ref(), snapshot);
     }
     let previous = pending_status.previous_clusters;
     let updated = pending_status.status.clusters;

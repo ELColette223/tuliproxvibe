@@ -525,7 +525,7 @@ If any of them is missing, the endpoints answer exactly as they would without DV
   the task and never reused. A playlist item that already carries the same id wins: the movie path and
   `get_vod_info` consult recordings only when no playlist entry matches.
 - **Playback counts as a connection.** Playing a recording through `/movie/{user}/{pass}/{id}.{ext}` goes
-  through the same admission as a local library file, so it occupies one of the user's `max_connections`
+  through local playback admission, so it occupies one of the user's `max_connections`
   slots for the duration of the stream. It requests no provider connection. HTTP range requests and clip
   entries work as on `/library/recording/playback/{uuid}`; the `Content-Type` follows the container
   (`ts` → `video/mp2t`, `mp4` → `video/mp4`, `mkv` → `video/x-matroska`).

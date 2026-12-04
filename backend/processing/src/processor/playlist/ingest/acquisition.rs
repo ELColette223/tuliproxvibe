@@ -1,81 +1,46 @@
 use super::{
     super::transform::group_mapped_items,
-    apply_playlist_fetch_outcome, apply_staged_overlay_groups, cluster_is_configured, collect_effective_skip_clusters,
-    filter_skipped_clusters_from_source, neutralize_overlaid_cluster_facts, report_force_updates,
-    should_apply_staged_overlay, stalker_checkpoint_message,
+    apply_playlist_fetch_outcome, collect_effective_skip_clusters, filter_skipped_clusters_from_source,
+    report_force_updates,
     status::{
         cached_playlist_download_result, forced_empty_cluster_flags, in_run_reuse_playlist_download_result,
-        report_forced_update_request, ClusterStatusSource,
+        report_forced_update_request,
     },
-    telemetry::{
-        finalize_input_telemetry, input_telemetry_for_fetch, is_cluster_input, merge_alias_quality_telemetry,
-        persist_finalized_cluster_snapshots,
-    },
-    CacheStatusScope, InputDownloadResult, InputRunOutcome, LibraryProvider, MediaServerProvider,
-    PendingInputStatusUpdate, PlaylistDownloadResult, PlaylistProcessingContext, PlaylistUpdateExecutionRef,
-    StalkerProvider, PIPELINE_TRANSPARENCY_CLUSTERS,
+    telemetry::{finalize_input_telemetry, input_telemetry_for_fetch, persist_finalized_cluster_snapshots},
+    CacheStatusScope, InputDownloadResult, InputRunOutcome, MediaServerProvider, PendingInputStatusUpdate,
+    PlaylistDownloadResult, PlaylistProcessingContext, PlaylistUpdateExecutionRef,
 };
-use crate::{input_cache, metadata_sink::MetadataUpdateSink, processor::StalkerRefreshMode};
+use crate::{input_cache, metadata_sink::MetadataUpdateSink};
 use log::{debug, warn};
 use shared::{
     error::TuliproxError,
     model::{
-        ClusterFlags, EventMessage, EventSink, HookCtx, InputRefreshPolicy, InputType, PlaylistItem,
-        PlaylistUpdateDataSource, PlaylistUpdateProgressEvent, PluginAbort, PluginHook, PluginHost, PluginInputRequest,
-        PluginRunReport, ProviderFetchFailure, VirtualId,
+        EventMessage, EventSink, HookCtx, InputRefreshPolicy, InputType, PlaylistItem, PlaylistUpdateDataSource,
+        PluginAbort, PluginHook, PluginHost, PluginRunReport, ProviderFetchFailure, VirtualId,
     },
     utils::sanitize_sensitive_info,
 };
 use std::sync::Arc;
-use tuliprox_core::model::{plugin_persistence_override, AppConfig, ConfigInput};
+use tuliprox_core::model::{AppConfig, ConfigInput};
 use tuliprox_iptv::{
     error::ProviderErrorKind,
-    provider::{
-        BatchContainerProvider, M3uProvider, PlaylistFetch, PlaylistFetchRequest, PlaylistProvider,
-        UnsupportedProvider, XtreamProvider,
-    },
+    provider::{BatchContainerProvider, PlaylistFetchRequest, PlaylistProvider, XtreamProvider},
     xtream,
 };
 use tuliprox_repository::{
-    get_input_media_server_playlist_file_path, load_input_playlist_as, persist_input_playlist_with_options,
-    InputPlaylistPersistOptions, MemoryPlaylistSource, PlaylistSource,
+    load_input_playlist, persist_input_playlist_with_options, InputPlaylistPersistOptions, MemoryPlaylistSource,
+    PlaylistSource,
 };
 
-/// Local discovery is not a provider Refresh policy. Both can require a fresh read.
-#[derive(Clone, Copy)]
-pub(super) enum InputAcquisition {
-    Provider(InputRefreshPolicy),
-    RescannedLibrary,
-}
-
-impl InputAcquisition {
-    pub(super) fn refresh_policy(self) -> InputRefreshPolicy {
-        match self {
-            Self::Provider(policy) => policy,
-            Self::RescannedLibrary => InputRefreshPolicy::NORMAL,
-        }
-    }
-
-    pub(super) fn bypasses_cache(self) -> bool {
-        match self {
-            Self::Provider(policy) => policy.bypasses_cache(),
-            Self::RescannedLibrary => true,
-        }
-    }
-}
-
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-async fn playlist_download_from_input<E: EventSink, P: PluginHost>(
+async fn playlist_download_from_input<E: EventSink>(
     client: &reqwest::Client,
     app_config: &Arc<AppConfig>,
     events: &E,
-    plugins: &P,
     execution: PlaylistUpdateExecutionRef<'_>,
     input: &ConfigInput,
-    stalker_refresh_mode: StalkerRefreshMode,
-    acquisition: InputAcquisition,
+    refresh_policy: InputRefreshPolicy,
 ) -> PlaylistDownloadResult {
-    let refresh_policy = acquisition.refresh_policy();
     let config = &*app_config.config.load();
     let storage_dir = &config.storage_dir;
 
@@ -107,42 +72,24 @@ async fn playlist_download_from_input<E: EventSink, P: PluginHost>(
         let xtream_cache_candidates = xtream::requested_clusters(None, &skip_cluster);
 
         for cluster in xtream_cache_candidates {
-            if acquisition.bypasses_cache() || !input_cache::is_cache_valid(&status, cluster.as_ref(), cache_duration) {
+            if refresh_policy.bypasses_cache()
+                || !input_cache::is_cache_valid(&status, cluster.as_ref(), cache_duration)
+            {
                 xtream_clusters_to_download.push(cluster);
             }
         }
 
         xtream_clusters_to_download.is_empty()
     } else {
-        !acquisition.bypasses_cache() && input_cache::is_cache_valid(&status, "default", cache_duration)
+        !refresh_policy.bypasses_cache() && input_cache::is_cache_valid(&status, "default", cache_duration)
     };
-    let cluster_status_source = if use_per_cluster_cache || download_input_type == InputType::M3u {
-        ClusterStatusSource::PerCluster
-    } else {
-        ClusterStatusSource::Default
-    };
-
-    let mut pending_status = PendingInputStatusUpdate::new(storage_path, status, cluster_status_source);
+    let mut pending_status = PendingInputStatusUpdate::new(storage_path, status);
     if fully_cached {
         return cached_playlist_download_result(input, refresh_policy).with_pending_status(pending_status);
     }
 
-    let provider_clusters = if is_cluster_input(download_input_type) {
-        if use_per_cluster_cache {
-            xtream_clusters_to_download.clone()
-        } else {
-            PIPELINE_TRANSPARENCY_CLUSTERS
-                .into_iter()
-                .filter(|cluster| cluster_is_configured(input, *cluster))
-                .collect()
-        }
-    } else {
-        Vec::new()
-    };
-
     let request = PlaylistFetchRequest {
         app_config,
-        config: &app_config.config.load(),
         client,
         input,
         xtream_clusters: Some(xtream_clusters_to_download.as_slice()),
@@ -154,37 +101,9 @@ async fn playlist_download_from_input<E: EventSink, P: PluginHost>(
     // and stays statically dispatched. What changed is the result - one named
     // `PlaylistFetch` instead of a six-element tuple assembled by position.
     let fetch = match download_input_type {
-        InputType::M3u => {
-            super::super::m3u_quality::effective_m3u_fetch(
-                app_config,
-                input,
-                refresh_policy.quality,
-                M3uProvider.fetch(&request).await,
-            )
-            .await
-        }
         InputType::Xtream => XtreamProvider::new(events).fetch(&request).await,
-        InputType::M3uBatch | InputType::XtreamBatch | InputType::StalkerBatch => {
-            BatchContainerProvider.fetch(&request).await
-        }
-        InputType::Stalker => {
-            StalkerProvider::new(stalker_refresh_mode, !config.disk_based_processing).fetch(&request).await
-        }
-        InputType::Library => LibraryProvider.fetch(&request).await,
-        InputType::Plex | InputType::Emby | InputType::Jellyfin | InputType::Silo => {
-            MediaServerProvider.fetch(&request).await
-        }
-        InputType::Plugin => {
-            plugin_playlist_fetch(plugins, input, events, execution, refresh_policy, &pending_status.status).await
-        }
-        InputType::Staged => {
-            UnsupportedProvider::new(
-                "staged",
-                format!("staged input '{}' was not resolved against a parent input", input.name),
-            )
-            .fetch(&request)
-            .await
-        }
+        InputType::XtreamBatch => BatchContainerProvider.fetch(&request).await,
+        InputType::Emby | InputType::Jellyfin => MediaServerProvider.fetch(&request).await,
     };
     // `ProviderErrorKind` has always been able to answer "is this worth
     // retrying, and does it need a human" - `needs_operator()` is exactly that
@@ -204,7 +123,7 @@ async fn playlist_download_from_input<E: EventSink, P: PluginHost>(
             message: worst,
             retryable: kind.is_retryable(),
             needs_operator: kind.needs_operator(),
-            partial: fetch.partial,
+            partial: false,
         }));
     }
 
@@ -227,113 +146,10 @@ async fn playlist_download_from_input<E: EventSink, P: PluginHost>(
         input,
         refresh_policy,
         PlaylistUpdateDataSource::Provider,
-        &provider_clusters,
+        &xtream_clusters_to_download,
         Some(&fetch),
     );
     PlaylistDownloadResult::from(fetch).with_input_telemetry(input_telemetry).with_pending_status(pending_status)
-}
-
-/// `type: plugin`: the playlist is whatever the named plugin's `fetch-playlist` returns, grouped the
-/// way a parsed M3U is. The plugin gets the input's `url` and credentials as configured (all optional
-/// for a plugin input). A plugin `Err`, trap or timeout fails the input like an unreachable provider;
-/// the downstream path (persist, cache status, `on-playlist-loaded`) is the M3U one.
-async fn plugin_playlist_fetch<E: EventSink, P: PluginHost>(
-    plugins: &P,
-    input: &ConfigInput,
-    events: &E,
-    execution: PlaylistUpdateExecutionRef<'_>,
-    refresh_policy: InputRefreshPolicy,
-    status: &input_cache::InputStatus,
-) -> PlaylistFetch {
-    let Some(plugin) = input.plugin.as_deref() else {
-        return PlaylistFetch::failed(TuliproxError::ConfigInput(format!(
-            "plugin input '{}' does not name a plugin",
-            input.name
-        )));
-    };
-    let is_media = plugins.provides(PluginHook::MediaFetch, plugin);
-    let is_input = plugins.provides(PluginHook::FetchInput, plugin);
-    // A plugin that was uninstalled or disabled leaves the input inactive: say so once, in the words of
-    // the operator's own fix, instead of failing on the provider's generic answer. The input keeps its
-    // last playlist (an empty result is never persisted) and every other input and target runs.
-    if !is_media && !is_input {
-        warn!(
-            "plugin input '{}' is inactive: plugin '{plugin}' is not installed or not enabled. Install it under \
-             Plugins, or remove the input.",
-            input.name
-        );
-        return PlaylistFetch::failed(TuliproxError::ConfigInput(format!(
-            "plugin input '{}' is inactive: plugin '{plugin}' is not installed or not enabled",
-            input.name
-        )));
-    }
-    let refresh = refresh_policy.bypasses_cache();
-    let last_success_at = status
-        .last_input_update
-        .as_ref()
-        .filter(|res| res.state == shared::model::PlaylistUpdateState::Success)
-        .map(|res| res.timestamp)
-        .or_else(|| {
-            status.clusters.get("default").and_then(|c| {
-                if c.status == input_cache::ClusterState::Ok && c.timestamp > 0 {
-                    Some(c.timestamp)
-                } else {
-                    None
-                }
-            })
-        });
-    let ctx = HookCtx::new("").with_input(&input.name);
-    let request = PluginInputRequest {
-        input_name: &input.name,
-        url: &input.url,
-        username: input.username.as_deref(),
-        password: input.password.as_deref(),
-        options: &input.plugin_options,
-        refresh,
-        last_success_at,
-        event_sink: Some(events),
-        run_id: Some(execution.run_id),
-        execution_order: Some(execution.execution_order),
-        input_id: Some(input.id),
-    };
-    if is_media {
-        match plugins.fetch_media_catalog(plugin, &ctx, &request).await {
-            Ok(groups) => PlaylistFetch::groups(groups),
-            Err(err) => PlaylistFetch::failed(TuliproxError::Download(format!(
-                "plugin input '{}': {}",
-                input.name,
-                sanitize_sensitive_info(&err)
-            ))),
-        }
-    } else {
-        match plugins.fetch_playlist(plugin, &ctx, &request).await {
-            Ok(items) => PlaylistFetch::groups(group_mapped_items(items)),
-            Err(err) => PlaylistFetch::failed(TuliproxError::Download(format!(
-                "plugin input '{}': {}",
-                input.name,
-                sanitize_sensitive_info(&err)
-            ))),
-        }
-    }
-}
-
-async fn load_stored_input_playlist<P: PluginHost>(
-    app_config: &Arc<AppConfig>,
-    plugins: &P,
-    input: &ConfigInput,
-) -> Result<PlaylistSource, TuliproxError> {
-    let mut persistence = input.persistence_with_plugins(plugins);
-    if persistence != shared::model::InputPersistence::MediaServer
-        && input.input_type == shared::model::InputType::Plugin
-    {
-        let storage_dir = { app_config.config.load().storage_dir.clone() };
-        let storage_path = input_cache::resolve_input_storage_path(&storage_dir, &input.name).await;
-        let media_file = get_input_media_server_playlist_file_path(&storage_path, &input.name);
-        if tokio::fs::try_exists(&media_file).await.unwrap_or(false) {
-            persistence = shared::model::InputPersistence::MediaServer;
-        }
-    }
-    load_input_playlist_as(app_config, input, None, persistence).await
 }
 
 /// This read-modify-write operation requires holding the per-input lock from
@@ -360,7 +176,7 @@ pub(crate) async fn load_cached_input_playlist<E: EventSink + Clone + 'static, M
     ctx: &PlaylistProcessingContext<E, M, P>,
     input: &Arc<ConfigInput>,
 ) -> (PlaylistSource, Option<TuliproxError>) {
-    let load_res = load_stored_input_playlist(&ctx.config, &ctx.plugins, input).await;
+    let load_res = load_input_playlist(&ctx.config, input, None).await;
     match load_res {
         Ok(pl_source) => (pl_source, None),
         Err(err) => (MemoryPlaylistSource::default().into_source(), Some(err)),
@@ -373,32 +189,11 @@ fn failed_earlier_in_run(input: &ConfigInput, failure: Option<TuliproxError>) ->
     InputDownloadResult::empty(failure.into_iter().collect())
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn download_input<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost>(
     ctx: &PlaylistProcessingContext<E, M, P>,
     input: &Arc<ConfigInput>,
-    allow_staged_input: bool,
 ) -> InputDownloadResult {
-    download_input_with_policy(ctx, input, allow_staged_input, input.id).await
-}
-
-#[allow(clippy::too_many_lines)]
-async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost>(
-    ctx: &PlaylistProcessingContext<E, M, P>,
-    input: &Arc<ConfigInput>,
-    allow_staged_input: bool,
-    policy_input_id: u16,
-) -> InputDownloadResult {
-    if input.staged.is_some() && !allow_staged_input {
-        return InputDownloadResult::empty(Vec::new());
-    }
-
-    let staged_overlay = if input.staged.is_none() {
-        let sources = ctx.config.sources.load();
-        sources.get_staged_input_for_provider(&input.name).cloned()
-    } else {
-        None
-    };
-
     // Coordination Logic. An input that already failed in this run returns its failure at once, without
     // waiting for the input lock: asking the provider again would only repeat the request, and could give each
     // source a different playlist.
@@ -411,7 +206,7 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
     // so parallel sources sharing the same input cannot observe a half-written state.
     let mut input_lock = if need_download { Some(ctx.get_input_lock(&input.name).await) } else { None };
     let mut mark_as_processed = false;
-    let refresh_policy = ctx.refresh_policy(policy_input_id);
+    let refresh_policy = ctx.refresh_policy(input.id);
 
     let mut playlist_download_result = if need_download {
         // Check again after lock: a parallel source may have finished the input meanwhile.
@@ -424,8 +219,7 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
             // Use empty results, will load from disk below
             in_run_reuse_playlist_download_result()
         } else if ctx.is_input_in_maintenance(&input.name) {
-            // Keep serving what was fetched last; the provider is out of service. This also
-            // covers the Stalker refresh, which only runs inside the provider download.
+            // Keep serving what was fetched last; the provider is out of service.
             debug!("Input '{}' is in maintenance; using its persisted playlist", input.name);
             mark_as_processed = true;
             cached_playlist_download_result(input, refresh_policy)
@@ -441,11 +235,9 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
                 &ctx.client,
                 &ctx.config,
                 &ctx.events,
-                &ctx.plugins,
                 PlaylistUpdateExecutionRef { run_id: &ctx.run_id, execution_order: ctx.execution_order },
                 input,
-                ctx.stalker_refresh_mode,
-                ctx.acquisition(policy_input_id),
+                refresh_policy,
             )
             .await
         }
@@ -489,11 +281,9 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
                         &ctx.client,
                         &ctx.config,
                         &ctx.events,
-                        &ctx.plugins,
                         PlaylistUpdateExecutionRef { run_id: &ctx.run_id, execution_order: ctx.execution_order },
                         input,
-                        ctx.stalker_refresh_mode,
-                        ctx.acquisition(policy_input_id),
+                        refresh_policy,
                     )
                     .await;
                 }
@@ -502,35 +292,18 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
             preloaded_playlist = Some((cached_playlist, None));
         }
     }
-    if playlist_download_result.partial {
-        ctx.partial_refresh.store(true, std::sync::atomic::Ordering::Release);
-        ctx.events.emit(EventMessage::PlaylistUpdateProgress(PlaylistUpdateProgressEvent::for_run_input(
-            ctx.run_id.clone(),
-            ctx.execution_order,
-            input.id,
-            input.name.to_string(),
-            stalker_checkpoint_message(&input.name),
-        )));
-    }
-    let apply_staged_overlay = should_apply_staged_overlay(&playlist_download_result);
-    let authoritative_library = input.input_type == InputType::Library
-        && playlist_download_result.download_err.is_empty()
-        && !playlist_download_result.partial;
-    let mut accepted_empty_clusters = forced_empty_cluster_flags(&playlist_download_result.force_updates);
+    let accepted_empty_clusters = forced_empty_cluster_flags(&playlist_download_result.force_updates);
     let reuse_persisted_after_quality_rejection = !playlist_download_result.quality_rejections.is_empty()
         && playlist_download_result.downloaded_playlist.is_empty()
         && !playlist_download_result.persisted;
 
-    let (mut playlist, mut error) = if input.input_type == InputType::Library && !authoritative_library {
-        // A failed catalog read must not replace an existing Library input with an empty tree.
-        (MemoryPlaylistSource::default().into_source(), None)
-    } else if let Some(preloaded) = preloaded_playlist {
+    let (mut playlist, mut error) = if let Some(preloaded) = preloaded_playlist {
         preloaded
     } else if playlist_download_result.was_cached
         || playlist_download_result.persisted
         || reuse_persisted_after_quality_rejection
     {
-        let load_res = load_stored_input_playlist(&ctx.config, &ctx.plugins, input).await;
+        let load_res = load_input_playlist(&ctx.config, input, None).await;
         match load_res {
             Ok(pl_source) => (pl_source, None),
             Err(e) => (MemoryPlaylistSource::default().into_source(), Some(e)),
@@ -541,10 +314,7 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
             &ctx.config,
             input,
             std::mem::take(&mut playlist_download_result.downloaded_playlist),
-            InputPlaylistPersistOptions {
-                accepted_empty_clusters,
-                persistence: plugin_persistence_override(&ctx.plugins, input),
-            },
+            InputPlaylistPersistOptions { accepted_empty_clusters },
         )
         .await;
         (MemoryPlaylistSource::new(pl).into_source(), err)
@@ -552,50 +322,8 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
 
     playlist = filter_skipped_clusters_from_source(playlist, input);
 
-    if let Some(staged_input) = staged_overlay.filter(|_| apply_staged_overlay) {
-        let clusters = staged_input.staged.as_ref().map_or_else(ClusterFlags::all, |staged| staged.clusters);
-        let mut staged_result = Box::pin(download_input(ctx, &staged_input, true)).await;
-        // download_input has released the staged input's lock. Record its own
-        // facts before merging them into the parent's outcome or consuming groups.
-        super::super::input_status::complete_staged_input(ctx, &staged_input, &mut staged_result).await;
-        playlist_download_result.partial |= staged_result.partial;
-        playlist_download_result.download_err.append(&mut staged_result.errors);
-        playlist_download_result.quality_rejections.append(&mut staged_result.quality_rejections);
-        accepted_empty_clusters |= staged_result.accepted_empty_clusters;
-        if let Some(staged_error) = staged_result.storage_error {
-            playlist_download_result.download_err.push(staged_error);
-        } else {
-            let provider_groups = playlist.take_groups();
-            let staged_groups = staged_result.source.take_groups();
-            let merged_groups =
-                apply_staged_overlay_groups(input, staged_input.staged_type, clusters, provider_groups, staged_groups);
-            if let Some(input_telemetry) = playlist_download_result.input_telemetry.as_mut() {
-                neutralize_overlaid_cluster_facts(input_telemetry, clusters);
-            }
-            let (merged_playlist, persist_error) = persist_input_playlist_with_options(
-                &ctx.config,
-                input,
-                merged_groups,
-                InputPlaylistPersistOptions {
-                    accepted_empty_clusters,
-                    persistence: plugin_persistence_override(&ctx.plugins, input),
-                },
-            )
-            .await;
-            playlist = MemoryPlaylistSource::new(merged_playlist).into_source();
-            if error.is_none() {
-                error = persist_error;
-            } else if let Some(persist_error) = persist_error {
-                playlist_download_result.download_err.push(persist_error);
-            }
-        }
-    }
-
-    // `on-playlist-loaded`, once per input, after the staged overlay so a plugin
-    // sees what the targets would otherwise consume. A staged input is hooked as
-    // part of the provider input it overlays, never on its own.
     let mut plugins = PluginRunReport::default();
-    if error.is_none() && input.staged.is_none() {
+    if error.is_none() {
         match apply_playlist_loaded_hook(&ctx.plugins, &input.name, playlist, &mut plugins).await {
             Ok(hooked) => playlist = hooked,
             Err((original, abort)) => {
@@ -607,7 +335,7 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
 
     // Managed contributions are processing overlays, not provider-cache writes. Run on
     // cached inputs too, after inventory hooks, so providers never ingest their own output.
-    if error.is_none() && input.staged.is_none() {
+    if error.is_none() {
         match apply_managed_channels(&ctx.plugins, &input.name, &input.managed_channels, playlist, &mut plugins).await {
             Ok(overlaid) => playlist = overlaid,
             Err((original, abort)) => {
@@ -616,10 +344,6 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
             }
         }
         playlist = filter_skipped_clusters_from_source(playlist, input);
-    }
-
-    if input.input_type == InputType::M3u {
-        download_m3u_alias_playlists(ctx, input, &mut playlist_download_result).await;
     }
 
     let replacement_failure = if ctx.replace_target_contents {
@@ -639,11 +363,7 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
     if let Some(failure) = replacement_failure.as_ref() {
         // Reuse in a second source must not turn a fallback into a successful build.
         ctx.mark_input_failed(input.name.clone(), Some(failure.clone())).await;
-    } else if mark_as_processed
-        && !playlist_download_result.partial
-        && error.is_none()
-        && (!playlist.is_empty() || !accepted_empty_clusters.is_empty() || authoritative_library)
-    {
+    } else if mark_as_processed && error.is_none() && (!playlist.is_empty() || !accepted_empty_clusters.is_empty()) {
         // Mark after persist/load so other workers only see this input as ready when data is usable.
         if playlist_download_result.download_err.is_empty()
             && playlist_download_result.quality_rejections.is_empty()
@@ -653,8 +373,8 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
         } else {
             ctx.mark_input_degraded(input.name.clone()).await;
         }
-    } else if mark_as_processed && !playlist_download_result.partial {
-        // A partial (resumable) input may continue in a later source; a failed one is not fetched again.
+    } else if mark_as_processed {
+        // Do not fetch a failed input again from another source in the same run.
         let failure = playlist_download_result.download_err.first().or(error.as_ref()).cloned();
         ctx.mark_input_failed(input.name.clone(), failure).await;
     }
@@ -672,7 +392,7 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
     finalize_input_telemetry(&mut playlist_download_result, error.as_ref());
     let request_policy = ctx
         .input_refresh
-        .filter(|input_refresh| input_refresh.input_id == policy_input_id)
+        .filter(|input_refresh| input_refresh.input_id == input.id)
         .map(|input_refresh| input_refresh.policy);
     persist_finalized_cluster_snapshots(&mut playlist_download_result, request_policy, error.as_ref()).await;
 
@@ -687,11 +407,9 @@ async fn download_input_with_policy<E: EventSink + Clone + 'static, M: MetadataU
     }
 
     InputDownloadResult {
-        authoritative_library,
         errors: playlist_download_result.download_err,
         source: playlist,
         storage_error: error,
-        partial: playlist_download_result.partial,
         quality_rejections: playlist_download_result.quality_rejections,
         accepted_empty_clusters,
         input_telemetry: playlist_download_result.input_telemetry,
@@ -832,65 +550,9 @@ async fn apply_playlist_loaded_hook_within<P: PluginHost>(
     Ok(MemoryPlaylistSource::new(group_mapped_items(items)).into_source())
 }
 
-async fn download_m3u_alias_playlists<E: EventSink + Clone + 'static, M: MetadataUpdateSink, P: PluginHost>(
-    ctx: &PlaylistProcessingContext<E, M, P>,
-    input: &ConfigInput,
-    parent: &mut PlaylistDownloadResult,
-) {
-    let Some(aliases) = input.get_enabled_aliases() else { return };
-    // Maintenance is keyed by the parent input; an alias carries its own name and would
-    // otherwise contact the provider. Its persisted playlist stays in place.
-    if ctx.is_input_in_maintenance(&input.name) {
-        debug!("Input '{}' is in maintenance; skipping its M3U alias downloads", input.name);
-        return;
-    }
-    let batch = input.playlist_update_input_type().is_batch();
-    let errors = &mut parent.download_err;
-
-    for alias in aliases {
-        if ctx.is_input_downloaded(&alias.name).await {
-            continue;
-        }
-
-        let mut alias_input = input.as_input(alias);
-        // A user-provided raw-playlist persist path belongs to the primary input. Alias
-        // snapshots use their own internal storage so accounts never overwrite each other.
-        alias_input.persist = None;
-        alias_input.epg = None;
-        let alias_input = Arc::new(alias_input);
-
-        // The alias keeps its own download/cache identity, but a batch action
-        // applies the parent's policy to each separately acquired playlist.
-        let policy_input_id = if batch { input.id } else { alias_input.id };
-        let mut alias_result = Box::pin(download_input_with_policy(ctx, &alias_input, false, policy_input_id)).await;
-        if batch {
-            // Block replacement on a rejected alias even when its previous playlist is still readable.
-            parent.quality_rejections.append(&mut alias_result.quality_rejections);
-            if let (Some(parent), Some(alias)) = (&mut parent.input_telemetry, alias_result.input_telemetry) {
-                merge_alias_quality_telemetry(parent, alias);
-            }
-        }
-        let alias_had_errors = !alias_result.errors.is_empty() || alias_result.storage_error.is_some();
-        errors.append(&mut alias_result.errors);
-        if let Some(storage_error) = alias_result.storage_error {
-            errors.push(storage_error);
-        }
-        if alias_result.partial {
-            errors.push(TuliproxError::RepositoryPlaylist(format!(
-                "M3U alias '{}' returned a partial playlist",
-                alias.name
-            )));
-        } else if alias_result.source.is_empty() && !alias_had_errors {
-            errors.push(TuliproxError::RepositoryPlaylist(format!("M3U alias '{}' playlist is empty", alias.name)));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::model::NoPlugins;
-    use std::sync::Arc;
 
     #[derive(Clone)]
     struct ManagedOverlay;
@@ -978,114 +640,5 @@ mod tests {
         .ok()
         .unwrap();
         assert_eq!(empty.get_channel_count(), 1, "empty provider playlists still accept managed channels");
-    }
-
-    fn plugin_input(plugin: Option<&str>) -> ConfigInput {
-        ConfigInput {
-            name: Arc::from("youtbepl"),
-            input_type: InputType::Plugin,
-            plugin: plugin.map(Arc::from),
-            ..ConfigInput::default()
-        }
-    }
-
-    /// A plugin input whose plugin was uninstalled or disabled fails only itself, with a message that
-    /// says what to do. It never reaches the fetch, so it cannot disturb the other inputs.
-    #[tokio::test]
-    async fn a_plugin_input_without_its_plugin_reports_itself_inactive() {
-        let execution = PlaylistUpdateExecutionRef {
-            run_id: &shared::model::PlaylistUpdateRunId::from("test"),
-            execution_order: 1.into(),
-        };
-        let fetch = plugin_playlist_fetch(
-            &NoPlugins,
-            &plugin_input(Some("youtube-input")),
-            &shared::model::NoopSink,
-            execution,
-            InputRefreshPolicy::NORMAL,
-            &input_cache::InputStatus::default(),
-        )
-        .await;
-
-        assert!(fetch.groups.is_empty());
-        let message = fetch.errors.first().map(ToString::to_string).unwrap_or_default();
-        assert!(message.contains("youtbepl"), "the input is named: {message}");
-        assert!(message.contains("youtube-input"), "the plugin is named: {message}");
-        assert!(message.contains("is not installed or not enabled"), "{message}");
-    }
-
-    #[tokio::test]
-    async fn a_plugin_input_must_name_a_plugin() {
-        let execution = PlaylistUpdateExecutionRef {
-            run_id: &shared::model::PlaylistUpdateRunId::from("test"),
-            execution_order: 1.into(),
-        };
-        let fetch = plugin_playlist_fetch(
-            &NoPlugins,
-            &plugin_input(None),
-            &shared::model::NoopSink,
-            execution,
-            InputRefreshPolicy::NORMAL,
-            &input_cache::InputStatus::default(),
-        )
-        .await;
-        let message = fetch.errors.first().map(ToString::to_string).unwrap_or_default();
-        assert!(message.contains("does not name a plugin"), "{message}");
-    }
-
-    fn test_app_config(storage_dir: &std::path::Path) -> Arc<AppConfig> {
-        use arc_swap::{ArcSwap, ArcSwapOption};
-        use shared::model::ConfigPaths;
-        use tuliprox_core::{
-            model::{Config, MediaToolCapabilities, SourcesConfig},
-            utils::FileLockManager,
-        };
-        Arc::new(AppConfig {
-            config: Arc::new(ArcSwap::from_pointee(Config {
-                storage_dir: storage_dir.to_string_lossy().into_owned(),
-                ..Config::default()
-            })),
-            sources: Arc::new(ArcSwap::from_pointee(SourcesConfig::default())),
-            hdhomerun: Arc::new(ArcSwapOption::default()),
-            plugins: Arc::default(),
-            api_proxy: Arc::new(ArcSwapOption::default()),
-            file_locks: Arc::new(FileLockManager::default()),
-            failover: Arc::default(),
-            paths: Arc::new(ArcSwap::from_pointee(ConfigPaths {
-                home_path: String::new(),
-                config_path: String::new(),
-                storage_path: storage_dir.to_string_lossy().into_owned(),
-                config_file_path: String::new(),
-                sources_file_path: String::new(),
-                mapping_file_path: None,
-                mapping_files_used: None,
-                template_file_path: None,
-                template_files_used: None,
-                failover_file_path: None,
-                api_proxy_file_path: String::new(),
-                custom_stream_response_path: None,
-            })),
-            custom_stream_response: Arc::new(ArcSwapOption::default()),
-            access_token_secret: [0; 32],
-            encrypt_secret: [0; 16],
-            media_tools: Arc::new(MediaToolCapabilities::new()),
-        })
-    }
-
-    #[tokio::test]
-    async fn load_stored_input_playlist_detects_media_server_layout_on_disk() {
-        let temp = tempfile::tempdir().unwrap();
-        let app_config = test_app_config(temp.path());
-
-        let input = plugin_input(Some("media-plugin"));
-        let storage_path = input_cache::resolve_input_storage_path(&temp.path().to_string_lossy(), &input.name).await;
-        let media_file = get_input_media_server_playlist_file_path(&storage_path, &input.name);
-        let (_, persist_res) =
-            tuliprox_repository::persist_input_media_server_playlist(&app_config, &media_file, Vec::new()).await;
-        assert!(persist_res.is_ok(), "persist_input_media_server_playlist failed: {persist_res:?}");
-        assert!(media_file.exists(), "media server file must exist after persist");
-
-        let result = load_stored_input_playlist(&app_config, &NoPlugins, &input).await;
-        assert!(result.is_ok(), "failed to load media server layout from disk: {:?}", result.as_ref().err());
     }
 }

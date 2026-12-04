@@ -13,9 +13,8 @@ use crate::{
         TargetOutput, XtreamTargetFlagsSet, XtreamTargetOutput,
     },
     repository::{
-        build_input_storage_path, encode_override_file_name, get_input_m3u_playlist_file_path, get_target_storage_path,
-        m3u_get_epg_file_path_for_target, m3u_get_file_path_for_db, xtream_get_file_path, BPlusTree, OverrideRevision,
-        OverrideScope,
+        build_input_storage_path, encode_override_file_name, get_target_storage_path, m3u_get_epg_file_path_for_target,
+        m3u_get_file_path_for_db, xtream_get_file_path, BPlusTree, OverrideRevision, OverrideScope,
     },
 };
 use arc_swap::ArcSwapOption;
@@ -132,9 +131,8 @@ fn alias_input(id: u16, name: &str, alias: &str) -> Arc<ConfigInput> {
         max_connections: 1,
         exp_date: None,
         enabled: true,
-        stalker: None,
     }];
-    Arc::new(ConfigInput { aliases: Some(aliases), ..(*input(id, name, InputType::M3u)).clone() })
+    Arc::new(ConfigInput { aliases: Some(aliases), ..(*input(id, name, InputType::Xtream)).clone() })
 }
 
 /// A minimal but valid XMLTV document whose programmes sit around now, as the web-ui parser keeps only
@@ -212,7 +210,7 @@ fn fixture() -> Fixture {
     let app_state = create_test_app_state(config);
     app_state.app_config.paths.store(Arc::new(config_paths(&config_dir, &storage_dir)));
 
-    let inputs = vec![input(1, CONFIG_INPUT, InputType::M3u), input(2, OTHER_INPUT, InputType::Xtream)];
+    let inputs = vec![input(1, CONFIG_INPUT, InputType::Xtream), input(2, OTHER_INPUT, InputType::Xtream)];
     let sources = SourcesConfig {
         group_lookup: shared::model::provider_saturation::build_group_lookup(&inputs),
         inputs,
@@ -300,15 +298,12 @@ impl Fixture {
     }
 
     /// Stored records of an input, as a production input load would leave them.
+    #[allow(clippy::needless_pass_by_value)]
     fn write_input_playlist(&self, name: &str, items: Vec<M3uPlaylistItem>) {
-        let storage = self.input_storage(name);
-        std::fs::create_dir_all(&storage).expect("input storage");
-        let path = get_input_m3u_playlist_file_path(&storage, &name.intern());
-        let mut tree = BPlusTree::<Arc<str>, M3uPlaylistItem>::new();
-        for item in items {
-            tree.insert(Arc::clone(&item.provider_id), item);
-        }
-        store(&path, tree);
+        self.write_xtream_input_playlist(
+            name,
+            items.iter().map(|item| XtreamPlaylistItem::from(&shared::model::PlaylistItem::from(item))).collect(),
+        );
     }
 
     fn write_xtream_input_cluster(&self, name: &str, cluster: XtreamCluster, items: Vec<XtreamPlaylistItem>) {
@@ -316,8 +311,8 @@ impl Fixture {
         std::fs::create_dir_all(&storage).expect("input storage");
         let path = xtream_get_file_path(&storage, cluster);
         let mut tree = BPlusTree::<u32, XtreamPlaylistItem>::new();
-        for item in items {
-            tree.insert(item.virtual_id.get(), item);
+        for (index, item) in items.into_iter().enumerate() {
+            tree.insert(u32::try_from(index + 1).unwrap(), item);
         }
         store(&path, tree);
     }
@@ -710,21 +705,21 @@ async fn orphan_failed_input_is_unknown() {
 
 #[tokio::test]
 async fn orphan_scan_of_unscanned_input_type_is_unknown() {
-    const STALKER_INPUT: &str = "stalker-input";
+    const MEDIA_INPUT: &str = "media-input";
     let fixture = fixture();
     fixture.install_sources(
-        vec![input(3, STALKER_INPUT, InputType::Stalker)],
-        vec![ConfigSource { inputs: vec![STALKER_INPUT.intern()], targets: vec![target(1, M3U_TARGET, m3u_output())] }],
+        vec![input(3, MEDIA_INPUT, InputType::Emby)],
+        vec![ConfigSource { inputs: vec![MEDIA_INPUT.intern()], targets: vec![target(1, M3U_TARGET, m3u_output())] }],
     );
-    fixture.write_input_status(STALKER_INPUT, crate::processing::input_cache::ClusterState::Ok);
+    fixture.write_input_status(MEDIA_INPUT, crate::processing::input_cache::ClusterState::Ok);
 
-    let base = fixture.revision("input", STALKER_INPUT).await;
+    let base = fixture.revision("input", MEDIA_INPUT).await;
     let body =
-        save_body("input", STALKER_INPUT, &base, json!([patch(None, "live", "s1", json!({ "name": set("Kept") }))]));
+        save_body("input", MEDIA_INPUT, &base, json!([patch(None, "live", "s1", json!({ "name": set("Kept") }))]));
     let (status, body) = fixture.post("/playlist/overrides", body).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let (status, body) = fixture.get(&format!("/playlist/overrides/orphans?input={STALKER_INPUT}")).await;
+    let (status, body) = fixture.get(&format!("/playlist/overrides/orphans?input={MEDIA_INPUT}")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let entries = body["entries"].as_array().expect("entries");
     assert_eq!(entries.len(), 1, "{body}");
@@ -1111,7 +1106,7 @@ async fn override_routes_are_mounted_without_authentication() {
 async fn epg_search_for_input_reads_only_cached_files() {
     let fixture = fixture();
     let epg_url = "http://provider.example/xmltv.php?username=secret-user&password=secret-pass";
-    let epg_input = input_with_epg(1, CONFIG_INPUT, InputType::M3u, epg_url);
+    let epg_input = input_with_epg(1, CONFIG_INPUT, InputType::Xtream, epg_url);
     fixture.install_sources(
         vec![Arc::clone(&epg_input), input(2, OTHER_INPUT, InputType::Xtream)],
         vec![ConfigSource {
@@ -1424,7 +1419,7 @@ async fn test_b4_explorer_flag_controls_meta_and_streaming() {
 }
 
 #[tokio::test]
-async fn override_provenance_finds_xtream_target_records_from_m3u_input_without_numeric_id() {
+async fn override_provenance_finds_xtream_target_records_by_original_input_stream_id() {
     let fixture = fixture();
     let url1 = "http://192.168.20.2:5004/auto/v5.1";
     let url2 = "http://192.168.20.2:5004/auto/v5.2";
@@ -1494,7 +1489,7 @@ async fn override_provenance_finds_xtream_target_records_from_m3u_input_without_
 }
 
 #[tokio::test]
-async fn input_explorer_for_m3u_input_returns_distinct_nonzero_virtual_ids() {
+async fn input_explorer_for_xtream_input_returns_distinct_nonzero_virtual_ids() {
     let fixture = fixture();
     let mut item1 = m3u_record_of(CONFIG_INPUT, "p1", "Item One", "Group", PlaylistItemType::Live);
     item1.virtual_id = VirtualId::default();

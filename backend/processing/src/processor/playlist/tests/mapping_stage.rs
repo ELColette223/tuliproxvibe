@@ -77,7 +77,7 @@ fn processing_context() -> PlaylistProcessingContext<shared::model::NoopSink> {
     };
     PlaylistProcessingContext {
         client: reqwest::Client::new(),
-        run_id: "m3u-alias-test-run".into(),
+        run_id: "mapping-stage-test-run".into(),
         execution_order: PlaylistUpdateRunOrder::from(1),
         config: Arc::new(config),
         user_targets: Arc::new(ProcessTargets {
@@ -97,9 +97,6 @@ fn processing_context() -> PlaylistProcessingContext<shared::model::NoopSink> {
         metadata_manager: None,
         pre_processed_inputs: None,
         input_refresh: None,
-        library_update_mode: LibraryUpdateMode::ExistingCatalog,
-        stalker_refresh_mode: StalkerRefreshMode::Complete,
-        partial_refresh: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         had_quality_rejections: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         replace_target_contents: false,
         publication_deadline: None,
@@ -108,200 +105,6 @@ fn processing_context() -> PlaylistProcessingContext<shared::model::NoopSink> {
         override_status: None,
         imdb: crate::imdb::ImdbRatingRuntime::default(),
     }
-}
-
-#[tokio::test]
-async fn m3u_alias_playlist_is_downloaded_and_indexed_separately() {
-    let temp = tempfile::tempdir().expect("temp dir should be created");
-    let primary_playlist_path = temp.path().join("primary.m3u");
-    let alias_playlist_path = temp.path().join("backup.m3u");
-    tokio::fs::write(
-            &primary_playlist_path,
-            "#EXTM3U\n#EXTINF:-1 tvg-id=\"323\",Channel\nhttp://stream.example:4000/323/mono.m3u8?token=primary-stream-token\n",
-        )
-        .await
-        .expect("primary fixture should be written");
-    tokio::fs::write(
-            &alias_playlist_path,
-            "#EXTM3U\n#EXTINF:-1 tvg-id=\"323\",Channel\nhttp://stream.example:4000/323/mono.m3u8?token=backup-stream-token\n",
-        )
-        .await
-        .expect("alias fixture should be written");
-
-    let ctx = processing_context();
-    let config =
-        Config { storage_dir: temp.path().join("storage").to_string_lossy().into_owned(), ..Config::default() };
-    ctx.config.config.store(Arc::new(config));
-    let input = Arc::new(ConfigInput {
-        id: 1,
-        name: "primary-account".intern(),
-        input_type: InputType::M3u,
-        url: primary_playlist_path.to_string_lossy().into_owned(),
-        enabled: true,
-        aliases: Some(vec![ConfigInputAlias {
-            id: 2,
-            name: "backup-account".intern(),
-            url: alias_playlist_path.to_string_lossy().into_owned(),
-            username: None,
-            password: None,
-            priority: 1,
-            max_connections: 1,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        }]),
-        ..ConfigInput::default()
-    });
-
-    let InputDownloadResult {
-        errors, source: mut primary_playlist, storage_error, partial, quality_rejections, ..
-    } = download_input(&ctx, &input, false).await;
-
-    assert!(errors.is_empty(), "unexpected download errors: {errors:?}");
-    assert!(storage_error.is_none(), "unexpected primary storage error: {storage_error:?}");
-    assert!(!partial);
-    assert_eq!(quality_rejections.len(), 0);
-    assert!(!primary_playlist.is_empty());
-    let alias_url = tuliprox_repository::load_input_m3u_stream_url(
-        &ctx.config,
-        &"backup-account".intern(),
-        "http://stream.example:4000/323/mono.m3u8?token=primary-stream-token",
-    )
-    .await
-    .expect("alias URL lookup should succeed");
-    assert_eq!(alias_url.as_deref(), Some("http://stream.example:4000/323/mono.m3u8?token=backup-stream-token"));
-}
-
-#[tokio::test]
-async fn an_input_that_failed_in_this_run_is_not_fetched_again() {
-    let temp = tempfile::tempdir().expect("temp dir should be created");
-    let playlist_path = temp.path().join("late.m3u");
-    let ctx = processing_context();
-    let config =
-        Config { storage_dir: temp.path().join("storage").to_string_lossy().into_owned(), ..Config::default() };
-    ctx.config.config.store(Arc::new(config));
-    let input = Arc::new(ConfigInput {
-        id: 1,
-        name: "shared-account".intern(),
-        input_type: InputType::M3u,
-        url: playlist_path.to_string_lossy().into_owned(),
-        enabled: true,
-        ..ConfigInput::default()
-    });
-
-    let mut first = download_input(&ctx, &input, false).await;
-    assert!(!first.errors.is_empty(), "a missing playlist should fail");
-    assert!(first.source.is_empty());
-
-    // The provider recovers before the next source of the same run asks for the input.
-    tokio::fs::write(&playlist_path, "#EXTM3U\n#EXTINF:-1,Channel\nhttp://stream.example/1.ts\n")
-        .await
-        .expect("playlist fixture should be written");
-
-    let mut second = download_input(&ctx, &input, false).await;
-    assert!(second.source.is_empty(), "the failed input must not be fetched again in this run");
-    assert_eq!(
-        second.errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        first.errors.iter().take(1).map(ToString::to_string).collect::<Vec<_>>(),
-        "a later source sees the first failure"
-    );
-    assert!(!ctx.is_input_downloaded("shared-account").await);
-}
-
-#[tokio::test]
-async fn failed_m3u_alias_is_fetched_once_per_run_and_again_in_the_next_run() {
-    let temp = tempfile::tempdir().expect("temp dir should be created");
-    let primary_playlist_path = temp.path().join("main.m3u");
-    let alias_playlist_path = temp.path().join("retry.m3u");
-    tokio::fs::write(
-            &primary_playlist_path,
-            "#EXTM3U\n#EXTINF:-1 tvg-id=\"323\",Channel\nhttp://stream.example:4000/323/mono.m3u8?token=main-stream-token\n",
-        )
-        .await
-        .expect("primary fixture should be written");
-
-    let ctx = processing_context();
-    let config =
-        Config { storage_dir: temp.path().join("storage").to_string_lossy().into_owned(), ..Config::default() };
-    ctx.config.config.store(Arc::new(config));
-    let input = Arc::new(ConfigInput {
-        id: 1,
-        name: "main-account".intern(),
-        input_type: InputType::M3u,
-        url: primary_playlist_path.to_string_lossy().into_owned(),
-        enabled: true,
-        aliases: Some(vec![ConfigInputAlias {
-            id: 2,
-            name: "retry-account".intern(),
-            url: alias_playlist_path.to_string_lossy().into_owned(),
-            username: None,
-            password: None,
-            priority: 1,
-            max_connections: 1,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        }]),
-        ..ConfigInput::default()
-    });
-
-    let InputDownloadResult {
-        errors: first_errors,
-        source: mut first_playlist,
-        storage_error: first_storage_error,
-        partial: first_partial,
-        quality_rejections: first_quality_rejections,
-        ..
-    } = download_input(&ctx, &input, false).await;
-
-    assert!(!first_errors.is_empty(), "missing alias should report an error");
-    assert!(first_storage_error.is_none(), "primary storage should succeed: {first_storage_error:?}");
-    assert!(!first_partial);
-    assert_eq!(first_quality_rejections.len(), 0);
-    assert!(!first_playlist.is_empty());
-    assert!(ctx.is_input_downloaded("main-account").await);
-    assert!(!ctx.is_input_downloaded("retry-account").await);
-
-    tokio::fs::write(
-            &alias_playlist_path,
-            "#EXTM3U\n#EXTINF:-1 tvg-id=\"323\",Channel\nhttp://stream.example:4000/323/mono.m3u8?token=retry-stream-token\n",
-        )
-        .await
-        .expect("alias fixture should be written");
-
-    // A later source of the same run gets the alias failure without a new fetch.
-    let same_run = download_input(&ctx, &input, false).await;
-    assert_eq!(
-        same_run.errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        first_errors.iter().take(1).map(ToString::to_string).collect::<Vec<_>>()
-    );
-    assert!(!ctx.is_input_downloaded("retry-account").await);
-
-    // The next run fetches the alias again.
-    let ctx = PlaylistProcessingContext { processed_inputs: Arc::default(), ..ctx.clone() };
-    let InputDownloadResult {
-        errors: second_errors,
-        source: mut second_playlist,
-        storage_error: second_storage_error,
-        partial: second_partial,
-        quality_rejections: second_quality_rejections,
-        ..
-    } = download_input(&ctx, &input, false).await;
-
-    assert!(second_errors.is_empty(), "unexpected retry errors: {second_errors:?}");
-    assert!(second_storage_error.is_none(), "primary storage should remain readable: {second_storage_error:?}");
-    assert!(!second_partial);
-    assert_eq!(second_quality_rejections.len(), 0);
-    assert!(!second_playlist.is_empty());
-    assert!(ctx.is_input_downloaded("retry-account").await);
-    let alias_url = tuliprox_repository::load_input_m3u_stream_url(
-        &ctx.config,
-        &"retry-account".intern(),
-        "http://stream.example:4000/323/mono.m3u8?token=main-stream-token",
-    )
-    .await
-    .expect("retried alias URL lookup should succeed");
-    assert_eq!(alias_url.as_deref(), Some("http://stream.example:4000/323/mono.m3u8?token=retry-stream-token"));
 }
 
 #[test]

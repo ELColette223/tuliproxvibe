@@ -430,7 +430,6 @@ fn render_entry(translate: &YewI18n, entry: &PluginEntry, actions: &RowActions<'
 /// The i18n key of what a plugin reference is.
 fn reference_kind_key(kind: PluginReferenceKind) -> &'static str {
     match kind {
-        PluginReferenceKind::Input => "LABEL.PLUGIN_REFERENCE_INPUT",
         PluginReferenceKind::TargetOutput => "LABEL.PLUGIN_REFERENCE_TARGET_OUTPUT",
         PluginReferenceKind::TargetStrategy => "LABEL.PLUGIN_REFERENCE_TARGET_STRATEGY",
         PluginReferenceKind::InputManagedChannels => "LABEL.PLUGIN_REFERENCE_INPUT_MANAGED",

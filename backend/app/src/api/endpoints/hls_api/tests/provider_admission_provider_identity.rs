@@ -277,7 +277,7 @@ fn hls_provider_scheme_fetch_url_keeps_token_only_m3u_url_without_credentials() 
     let input = ConfigInput {
         name: Arc::from("tokens"),
         url: "provider://cdn".to_string(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         provider_configs: Some(vec![failover_provider]),
         ..ConfigInput::default()
     };
@@ -285,7 +285,7 @@ fn hls_provider_scheme_fetch_url_keeps_token_only_m3u_url_without_credentials() 
         id: 8,
         name: Arc::from("tokens"),
         url: "http://playlist.example.com/list.m3u?access_key=KEY".to_string(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         max_connections: 1,
         ..ConfigInput::default()
     };

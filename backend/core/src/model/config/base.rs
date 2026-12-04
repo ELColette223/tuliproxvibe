@@ -1,7 +1,7 @@
 use crate::{
     model::{
-        macros, ConfigApi, HdHomeRunConfig, HdHomeRunFlags, IpCheckConfig, LibraryConfig, LogConfig, McpConfig,
-        MessagingConfig, MetadataUpdateConfig, PluginsConfig, ProxyConfig, RecordingConfig, ReverseProxyConfig,
+        macros, ConfigApi, HdHomeRunConfig, HdHomeRunFlags, IpCheckConfig, LogConfig, McpConfig, MessagingConfig,
+        MetadataUpdateConfig, PluginsConfig, ProxyConfig, RecordingConfig, ReverseProxyConfig,
         ReverseProxyDisabledHeaderConfig, ScheduleConfig, VideoConfig, WebUiConfig,
     },
     utils,
@@ -115,7 +115,6 @@ pub struct Config {
     pub hdhomerun: Option<HdHomeRunConfig>,
     pub proxy: Option<ProxyConfig>,
     pub ipcheck: Option<IpCheckConfig>,
-    pub library: Option<LibraryConfig>,
     pub failover_groups: FailoverGroupsConfig,
     pub mcp: Option<McpConfig>,
     pub plugins: Option<PluginsConfig>,
@@ -190,10 +189,6 @@ impl Config {
         self.prepare_directories(home_path);
         if let Some(ref mut webui) = &mut self.web_ui {
             webui.prepare(config_path)?;
-        }
-
-        if let Some(library) = self.library.as_mut() {
-            library.prepare(&self.storage_dir)?;
         }
 
         if let Some(metadata_update) = self.metadata_update.as_mut() {
@@ -385,7 +380,6 @@ impl From<&ConfigDto> for Config {
             hdhomerun: dto.hdhomerun.as_ref().map(Into::into),
             proxy: dto.proxy.as_ref().map(Into::into),
             ipcheck: dto.ipcheck.as_ref().map(Into::into),
-            library: dto.library.as_ref().map(Into::into),
             failover_groups: dto.failover_groups.clone().unwrap_or_default(),
             mcp: dto.mcp.as_ref().map(Into::into),
             plugins: dto.plugins.as_ref().map(Into::into),

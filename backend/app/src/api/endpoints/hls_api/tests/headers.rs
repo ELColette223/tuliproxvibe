@@ -238,7 +238,7 @@ async fn recording_hls_routes_keep_local_urls_and_headers_after_session_loss() -
         let input = ConfigInput {
             id: 1,
             name: Arc::from("recording-input"),
-            input_type: if output == shared::model::TargetType::Xtream { InputType::Xtream } else { InputType::M3u },
+            input_type: InputType::Xtream,
             url: origin_url.clone(),
             username: Some("user".to_string()),
             password: Some("pass".to_string()),

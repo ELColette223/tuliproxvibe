@@ -167,10 +167,6 @@ pub(crate) fn target_mutated_resources(
     resources
 }
 
-pub(crate) fn stalker_checkpoint_message(input: &str) -> String {
-    format!("Input '{input}': Stalker refresh checkpoint saved; active snapshot remains in service")
-}
-
 pub(crate) fn is_target_enabled(target: &ConfigTarget, user_targets: &ProcessTargets) -> bool {
     (!user_targets.enabled && target.enabled) || (user_targets.enabled && user_targets.has_target(target.id))
 }
@@ -545,7 +541,6 @@ pub(crate) fn apply_persist_filter(target: &ConfigTarget, groups: &mut Vec<Playl
 }
 
 pub(crate) struct PreparedTarget {
-    pub(crate) library_empty: tuliprox_repository::LibraryEmptyPublication,
     pub(crate) target: ConfigTarget,
     pub(crate) playlist: Vec<PlaylistGroup>,
     pub(crate) epg: Vec<Epg>,
@@ -615,13 +610,6 @@ pub(crate) async fn prepare_playlist_for_target<
     let mut new_playlist: Vec<PlaylistGroup> = vec![];
     let mut aggregate_outcome = PipelineOutcome::default();
     let previous_error_count = errors.len();
-    let mut has_empty_library = false;
-    let mut all_inputs_empty = !playlists.is_empty();
-    let mut only_library_inputs = true;
-    // The caller has already required Ready for every input. An empty foreign input
-    // still needs its own Force contract; it cannot borrow Library's filter permission.
-    let mut non_library_inputs_populated = true;
-
     let analytics_input = TargetAnalyticsInput { started: Instant::now(), source_info: Arc::clone(analytics_info) };
 
     debug!("Executing processing pipes");
@@ -647,11 +635,6 @@ pub(crate) async fn prepare_playlist_for_target<
     let preserve_rows: PreserveProgrammeRows<'_> = keep_source_rows.as_ref().map(|keep| keep as _);
     for provider_fpl in playlists.iter_mut() {
         let insertion = managed.remove(&provider_fpl.input.name).unwrap_or_default();
-        let input_is_empty = provider_fpl.source.is_empty() && insertion.is_empty();
-        all_inputs_empty &= input_is_empty;
-        only_library_inputs &= provider_fpl.input.input_type == InputType::Library;
-        non_library_inputs_populated &= provider_fpl.input.input_type == InputType::Library || !input_is_empty;
-        has_empty_library |= provider_fpl.input.input_type == InputType::Library && input_is_empty;
         // `on-playlist-loaded` ran once for the input; every target that consumes it reports it once.
         if let Some(loaded) = input_plugins.get(&provider_fpl.input.name) {
             aggregate_outcome.plugins.merge(loaded.clone());
@@ -769,14 +752,6 @@ pub(crate) async fn prepare_playlist_for_target<
         }
     }
     Ok(PreparedTarget {
-        library_empty: match (has_empty_library, all_inputs_empty && only_library_inputs) {
-            (true, true) => tuliprox_repository::LibraryEmptyPublication::CompleteTarget,
-            (true, false) if non_library_inputs_populated && accepted_empty_clusters.is_empty() => {
-                tuliprox_repository::LibraryEmptyPublication::FilterableContribution
-            }
-            (true, false) => tuliprox_repository::LibraryEmptyPublication::Contribution,
-            (false, _) => tuliprox_repository::LibraryEmptyPublication::None,
-        },
         target: target.clone(),
         playlist: new_playlist,
         epg: new_epg,
@@ -1345,12 +1320,7 @@ async fn finalize_target_views<E: EventSink + Clone + 'static, M: MetadataUpdate
         log_memory_snapshot(format!("target '{}' after_favourites", target.name).as_str());
     }
 
-    let library_empty = prepared.library_empty.for_filtered_playlist(&new_playlist);
-    if !ctx.replace_target_contents
-        && new_playlist.is_empty()
-        && prepared.accepted_empty_clusters.is_empty()
-        && !library_empty.replaces_empty_target()
-    {
+    if !ctx.replace_target_contents && new_playlist.is_empty() && prepared.accepted_empty_clusters.is_empty() {
         step.stop("");
         info!("Playlist is empty: {}", target.name);
         record_unchanged_target_analytics(&config, &target.name, &prepared.analytics_input).await;
@@ -1382,7 +1352,6 @@ async fn finalize_target_views<E: EventSink + Clone + 'static, M: MetadataUpdate
         && views.xtream.is_none()
         && views.publication_plan == PlaylistPublicationPlan::Ordinary
         && prepared.accepted_empty_clusters.is_empty()
-        && !library_empty.replaces_empty_target()
     {
         step.stop("");
         info!("Playlist is empty: {}", target.name);
@@ -1495,7 +1464,6 @@ async fn finalize_target_views<E: EventSink + Clone + 'static, M: MetadataUpdate
     if let Some(guide) = merged_epg.as_ref().filter(|_| adopt_guide_ids) {
         adopt_published_guide_ids(guide, &mut finalized_base, finalized_xtream.as_deref_mut(), &fixed_epg_ids);
     }
-    let library_empty = library_empty.for_filtered_playlist(&finalized_base);
     let stage_plugins =
         |playlist: &[PlaylistGroup], target_dir: &std::path::Path| -> futures::future::BoxFuture<'_, _> {
             Box::pin(super::plugin_output::stage_replacement_outputs(
@@ -1509,7 +1477,6 @@ async fn finalize_target_views<E: EventSink + Clone + 'static, M: MetadataUpdate
         accepted_empty_clusters: prepared.accepted_empty_clusters,
         replace_target_contents: ctx.replace_target_contents,
         replacement_deadline: ctx.publication_deadline.clone().filter(|_| ctx.replace_target_contents),
-        library_empty,
         publication_plan: views.publication_plan,
     };
     let result = if let Some(deadline) = ctx.publication_deadline.as_ref().filter(|_| !ctx.replace_target_contents) {
@@ -1613,7 +1580,7 @@ pub(crate) fn get_live_probe_interval_settings(
     input_type: InputType,
     input_options: Option<&ConfigInputOptions>,
 ) -> Option<(u16, u64)> {
-    if !(input_type.is_xtream() || input_type.is_m3u() || input_type.is_stalker()) {
+    if !input_type.is_xtream() {
         return None;
     }
     target.get_xtream_output().map(|_| {
@@ -1791,12 +1758,7 @@ pub(crate) async fn playlist_probe<E: EventSink + Clone + 'static, M: MetadataUp
             continue;
         }
 
-        // For M3U, ID is a provider id; for Library, ID is UUID.
-        let unique_id = if effective_input_type == InputType::Library {
-            item.header.uuid.to_valid_uuid()
-        } else {
-            item.header.id.to_string()
-        };
+        let unique_id = item.header.id.to_string();
         let probe_scope =
             if item.header.input_name.is_empty() { input_name.clone() } else { item.header.input_name.clone() };
 

@@ -64,7 +64,6 @@ async fn forced_reopen_stays_on_pinned_provider_account() {
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     });
@@ -166,7 +165,6 @@ async fn forced_series_reopen_uses_free_pool_account_and_updates_session_pin() {
             max_connections: 1,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     });

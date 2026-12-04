@@ -5,7 +5,7 @@ use shared::{
         FieldDelta, InputType, ItemOverride, OverrideItemKind, PlaylistItemHeader, PlaylistItemType, StreamProperties,
         VideoStreamProperties,
     },
-    utils::{extract_id_from_url, Internable},
+    utils::Internable,
 };
 use std::sync::Arc;
 
@@ -20,7 +20,6 @@ fn make_alias(name: &str, url: &str, username: Option<&str>, password: Option<&s
         max_connections: 1,
         exp_date: None,
         enabled: true,
-        stalker: None,
     }
 }
 
@@ -33,7 +32,7 @@ fn make_input(
 ) -> Arc<ConfigInput> {
     Arc::new(ConfigInput {
         name: Arc::from(name),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         url: url.to_string(),
         username: username.map(String::from),
         password: password.map(String::from),
@@ -46,7 +45,7 @@ fn make_input(
 fn alias_items_resolve_to_parent() {
     let parent_a = make_input(
         "provider-a",
-        "http://provider-a.example/playlist.m3u",
+        "http://provider-a.example",
         Some("usr_a"),
         Some("pwd_a"),
         vec![
@@ -54,7 +53,7 @@ fn alias_items_resolve_to_parent() {
             make_alias("alias-a2", "http://alias-a2.example/live", Some("u2"), Some("p2")),
         ],
     );
-    let parent_b = make_input("provider-b", "http://provider-b.example/playlist.m3u", None, None, vec![]);
+    let parent_b = make_input("provider-b", "http://provider-b.example", None, None, vec![]);
 
     let map = InputAliasMap::from_inputs(&[parent_a, parent_b]);
 
@@ -69,16 +68,11 @@ fn alias_items_resolve_to_parent() {
 fn parent_and_two_aliases_hit_one_key() {
     let parent = make_input(
         "provider1",
-        "http://example.com/playlist.m3u?username=usr&password=pwd",
+        "http://example.com",
         Some("usr"),
         Some("pwd"),
         vec![
-            make_alias(
-                "alias1",
-                "http://alias1.com:8080/get.php?username=a1usr&password=a1pwd",
-                Some("a1usr"),
-                Some("a1pwd"),
-            ),
+            make_alias("alias1", "http://alias1.com:8080", Some("a1usr"), Some("a1pwd")),
             make_alias("alias2", "http://alias2.com/live", Some("a2usr"), Some("a2pwd")),
         ],
     );
@@ -115,45 +109,13 @@ fn parent_and_two_aliases_hit_one_key() {
     assert_eq!(key_p_num, Some(OverrideKey { kind: OverrideItemKind::Live, id: "5555".into() }));
     assert_eq!(key_p_num, key_a1_num);
     assert_eq!(key_p_num, key_a2_num);
-
-    // 2. URL-hash variant: non-numeric URL segments
-    let h_p_hash = PlaylistItemHeader {
-        input_name: "provider1".intern(),
-        url: "http://example.com/live/usr/pwd/ch_stream.m3u8?token=xyz".intern(),
-        id: extract_id_from_url("http://example.com/live/usr/pwd/ch_stream.m3u8?token=xyz").intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-    let h_a1_hash = PlaylistItemHeader {
-        input_name: "alias1".intern(),
-        url: "http://alias1.com:8080/live/a1usr/a1pwd/ch_stream.m3u8?token=xyz".intern(),
-        id: extract_id_from_url("http://alias1.com:8080/live/a1usr/a1pwd/ch_stream.m3u8?token=xyz").intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-    let h_a2_hash = PlaylistItemHeader {
-        input_name: "alias2".intern(),
-        url: "https://alias2.com/live/a2usr/a2pwd/ch_stream.m3u8?token=xyz".intern(),
-        id: extract_id_from_url("https://alias2.com/live/a2usr/a2pwd/ch_stream.m3u8?token=xyz").intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-
-    let key_p_hash = override_key(&h_p_hash, &map);
-    let key_a1_hash = override_key(&h_a1_hash, &map);
-    let key_a2_hash = override_key(&h_a2_hash, &map);
-
-    assert!(key_p_hash.is_some(), "url-hash key must be computed");
-    assert!(key_p_hash.as_ref().unwrap().id.starts_with("urlhash-v1:"));
-    assert_eq!(key_p_hash, key_a1_hash);
-    assert_eq!(key_p_hash, key_a2_hash);
 }
 
 #[test]
 fn alias_replaced_by_new_account_still_matches() {
     let parent_initial = make_input(
         "my-provider",
-        "http://prov.example/playlist.m3u",
+        "http://prov.example",
         Some("p_user"),
         Some("p_pass"),
         vec![make_alias("old-alias", "http://old.example/live", Some("old_user"), Some("old_pass"))],
@@ -163,7 +125,7 @@ fn alias_replaced_by_new_account_still_matches() {
     let item_initial = PlaylistItemHeader {
         input_name: "old-alias".intern(),
         url: "http://old.example/live/old_user/old_pass/channel.m3u8".intern(),
-        id: extract_id_from_url("http://old.example/live/old_user/old_pass/channel.m3u8").intern(),
+        id: "101".intern(),
         item_type: PlaylistItemType::Live,
         ..Default::default()
     };
@@ -179,7 +141,7 @@ fn alias_replaced_by_new_account_still_matches() {
     // Simulate config change: old-alias removed, new-alias added with new credentials
     let parent_updated = make_input(
         "my-provider",
-        "http://prov.example/playlist.m3u",
+        "http://prov.example",
         Some("p_user"),
         Some("p_pass"),
         vec![make_alias("new-alias", "http://new.example/live", Some("new_user"), Some("new_pass"))],
@@ -189,7 +151,7 @@ fn alias_replaced_by_new_account_still_matches() {
     let item_new = PlaylistItemHeader {
         input_name: "new-alias".intern(),
         url: "http://new.example/live/new_user/new_pass/channel.m3u8".intern(),
-        id: extract_id_from_url("http://new.example/live/new_user/new_pass/channel.m3u8").intern(),
+        id: "101".intern(),
         item_type: PlaylistItemType::Live,
         ..Default::default()
     };
@@ -202,8 +164,8 @@ fn alias_replaced_by_new_account_still_matches() {
 
 #[test]
 fn same_id_other_input_no_match() {
-    let parent_a = make_input("provider_a", "http://a.example/playlist.m3u", None, None, vec![]);
-    let parent_b = make_input("provider_b", "http://b.example/playlist.m3u", None, None, vec![]);
+    let parent_a = make_input("provider_a", "http://a.example", None, None, vec![]);
+    let parent_b = make_input("provider_b", "http://b.example", None, None, vec![]);
     let map = InputAliasMap::from_inputs(&[parent_a, parent_b]);
 
     assert_eq!(map.parent_of("provider_a"), Some("provider_a"));
@@ -256,7 +218,7 @@ fn same_id_other_input_no_match() {
 
 #[test]
 fn same_id_other_kind_no_match() {
-    let parent = make_input("provider1", "http://prov.example/playlist.m3u", None, None, vec![]);
+    let parent = make_input("provider1", "http://prov.example", None, None, vec![]);
     let map = InputAliasMap::from_inputs(&[parent]);
 
     let h_live = PlaylistItemHeader {
@@ -291,7 +253,7 @@ fn same_id_other_kind_no_match() {
 
 #[test]
 fn empty_header_id_returns_none() {
-    let parent = make_input("provider", "http://example.com/playlist.m3u", None, None, vec![]);
+    let parent = make_input("provider", "http://example.com", None, None, vec![]);
     let map = InputAliasMap::from_inputs(&[parent]);
 
     let header = PlaylistItemHeader {
@@ -302,125 +264,6 @@ fn empty_header_id_returns_none() {
     };
 
     assert!(override_key(&header, &map).is_none());
-}
-
-#[test]
-fn credentials_in_url_query_only_removed_for_url_hash() {
-    let parent = make_input(
-        "provider",
-        "http://example.com/playlist.m3u?username=query_usr&password=query_pwd",
-        None,
-        None,
-        vec![],
-    );
-    let map = InputAliasMap::from_inputs(&[parent]);
-
-    let creds = map.credentials_for("provider").expect("credentials");
-    assert!(creds.iter().any(|c| c.as_ref() == "query_usr"));
-    assert!(creds.iter().any(|c| c.as_ref() == "query_pwd"));
-
-    let h_with_creds = PlaylistItemHeader {
-        input_name: "provider".intern(),
-        url: "http://example.com/live/query_usr/query_pwd/ch.m3u8".intern(),
-        id: extract_id_from_url("http://example.com/live/query_usr/query_pwd/ch.m3u8").intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-
-    let h_plain = PlaylistItemHeader {
-        input_name: "provider".intern(),
-        url: "http://example.com/live/ch.m3u8".intern(),
-        id: extract_id_from_url("http://example.com/live/ch.m3u8").intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-
-    let key_with_creds = override_key(&h_with_creds, &map);
-    let key_plain = override_key(&h_plain, &map);
-
-    assert!(key_with_creds.is_some());
-    assert_eq!(key_with_creds, key_plain);
-}
-
-#[test]
-fn empty_username_and_password_excluded() {
-    let parent = make_input(
-        "provider",
-        "http://example.com/playlist.m3u?username=&password=   ",
-        Some(""),
-        Some("   "),
-        vec![make_alias("alias1", "http://example.com/live?username=&password=", Some(""), Some(" "))],
-    );
-    let map = InputAliasMap::from_inputs(&[parent]);
-
-    let creds = map.credentials_for("provider").expect("creds");
-    assert!(creds.is_empty(), "empty/whitespace credentials must be excluded");
-}
-
-#[test]
-fn input_type_m3u_batch_treated_as_m3u() {
-    let parent = Arc::new(ConfigInput {
-        name: "provider".intern(),
-        input_type: InputType::M3uBatch,
-        url: "http://example.com/playlist.m3u".to_string(),
-        ..Default::default()
-    });
-    let map = InputAliasMap::from_inputs(&[parent]);
-
-    let h_num = PlaylistItemHeader {
-        input_name: "provider".intern(),
-        id: "12345".intern(),
-        url: "http://example.com/live/12345.ts".intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-    assert_eq!(classify_id(&h_num, InputType::M3uBatch), IdSource::UrlNumeric);
-    assert_eq!(override_key(&h_num, &map), Some(OverrideKey { kind: OverrideItemKind::Live, id: "12345".into() }));
-
-    let h_hash = PlaylistItemHeader {
-        input_name: "provider".intern(),
-        id: extract_id_from_url("http://example.com/live/stream.m3u8").intern(),
-        url: "http://example.com/live/stream.m3u8".intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-    assert_eq!(classify_id(&h_hash, InputType::M3uBatch), IdSource::UrlHash);
-    assert!(override_key(&h_hash, &map).is_some());
-}
-
-#[test]
-fn alias_with_different_extra_query_token_keeps_different_key() {
-    // Expected no-match: when two streams differ in query parameters that are not credentials,
-    // they represent distinct streams and must produce distinct override keys.
-    let parent = make_input(
-        "provider",
-        "http://example.com/playlist.m3u",
-        Some("usr"),
-        Some("pwd"),
-        vec![make_alias("alias1", "http://alias1.com/live", Some("a_usr"), Some("a_pwd"))],
-    );
-    let map = InputAliasMap::from_inputs(&[parent]);
-
-    let h_parent = PlaylistItemHeader {
-        input_name: "provider".intern(),
-        url: "http://example.com/live/usr/pwd/ch.m3u8?token=tok_parent".intern(),
-        id: extract_id_from_url("http://example.com/live/usr/pwd/ch.m3u8?token=tok_parent").intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-
-    let h_alias = PlaylistItemHeader {
-        input_name: "alias1".intern(),
-        url: "http://alias1.com/live/a_usr/a_pwd/ch.m3u8?token=tok_alias".intern(),
-        id: extract_id_from_url("http://alias1.com/live/a_usr/a_pwd/ch.m3u8?token=tok_alias").intern(),
-        item_type: PlaylistItemType::Live,
-        ..Default::default()
-    };
-
-    let key_parent = override_key(&h_parent, &map).expect("parent key");
-    let key_alias = override_key(&h_alias, &map).expect("alias key");
-
-    assert_ne!(key_parent, key_alias, "distinct query tokens must produce distinct keys (expected no-match)");
 }
 
 fn verify_video_overrides(set_ov: &ItemOverride, clear_ov: &ItemOverride) {

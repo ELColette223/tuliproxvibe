@@ -12,11 +12,10 @@ use shared::{
     error::TuliproxError,
     model::{
         ApiProxyConfigDto, AppConfigDto, ConfigDto, ConfigPaths, HdHomeRunConfigDto, HdHomeRunDeviceConfigDto,
-        LibraryConfigDto, LibraryMetadataConfigDto, LibraryMetadataReadConfigDto, LibraryPlaylistConfigDto,
-        LogConfigDto, RuntimeConfigReportFormat, ThumbnailConfigDto, VideoConfigDto,
+        LogConfigDto, RuntimeConfigReportFormat, VideoConfigDto,
     },
 };
-use tuliprox_core::model::{AppConfig, Config, HdHomeRunConfig, HdHomeRunFlags, LibraryConfig};
+use tuliprox_core::model::{AppConfig, Config, HdHomeRunConfig, HdHomeRunFlags};
 
 #[derive(Debug, Serialize)]
 struct RuntimeConfigReport {
@@ -103,7 +102,6 @@ fn runtime_config_to_dto(config: &Config) -> ConfigDto {
         hdhomerun: config.hdhomerun.as_ref().map(hdhomerun_config_to_dto),
         proxy: config.proxy.as_ref().map(shared::model::ProxyConfigDto::from),
         ipcheck: config.ipcheck.as_ref().map(shared::model::IpCheckConfigDto::from),
-        library: config.library.as_ref().map(library_config_to_dto),
         failover_groups: (!config.failover_groups.is_default()).then(|| config.failover_groups.clone()),
         mcp: config.mcp.as_ref().map(shared::model::McpConfigDto::from),
         plugins: config.plugins.as_ref().map(shared::model::PluginsConfigDto::from),
@@ -134,42 +132,6 @@ fn hdhomerun_config_to_dto(config: &HdHomeRunConfig) -> HdHomeRunConfigDto {
                 tuner_count: device.tuner_count,
             })
             .collect(),
-    }
-}
-
-fn library_config_to_dto(config: &LibraryConfig) -> LibraryConfigDto {
-    LibraryConfigDto {
-        enabled: config.enabled,
-        scan_directories: config
-            .scan_directories
-            .iter()
-            .map(|directory| shared::model::LibraryScanDirectoryDto {
-                enabled: directory.enabled,
-                path: directory.path.clone(),
-                content_type: directory.content_type,
-                recursive: directory.recursive,
-                follow_symlinks: directory.follow_symlinks,
-            })
-            .collect(),
-        supported_extensions: config.supported_extensions.clone(),
-        metadata: LibraryMetadataConfigDto {
-            read_existing: LibraryMetadataReadConfigDto {
-                kodi: config.metadata.read_existing.kodi,
-                jellyfin: config.metadata.read_existing.jellyfin,
-                plex: config.metadata.read_existing.plex,
-            },
-            fallback_to_filename: config.metadata.fallback_to_filename,
-            formats: config.metadata.formats.clone(),
-        },
-        playlist: LibraryPlaylistConfigDto {
-            movie_category: config.playlist.movie_category.to_string(),
-            series_category: config.playlist.series_category.to_string(),
-        },
-        thumbnails: ThumbnailConfigDto {
-            enabled: config.thumbnails.enabled,
-            width: config.thumbnails.width,
-            height: config.thumbnails.height,
-        },
     }
 }
 
@@ -365,8 +327,10 @@ proxy:
         let source_yml = r#"
 inputs:
   - name: demo
-    type: m3u
-    url: http://provider.example/get.php?username=alice&password=secret
+    type: xtream
+    url: http://provider.example
+    username: fixture
+    password: fixture
 sources:
   - inputs: [demo]
     targets:

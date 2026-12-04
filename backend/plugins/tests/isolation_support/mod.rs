@@ -14,9 +14,9 @@
 //!    plugin still works.
 #![allow(dead_code)] // each test uses a different subset
 
-use crate::common::probe_entry;
+use crate::common::{items, probe_entry};
 use serde_json::json;
-use shared::model::{HookCtx, PluginBreakerStateDto, PluginHost, PluginInputRequest, PluginStatsDto};
+use shared::model::{HookCtx, PluginBreakerStateDto, PluginHost, PluginOutputRequest, PluginStatsDto};
 use std::{
     future::Future,
     sync::{
@@ -57,22 +57,17 @@ pub fn stats(system: &PluginSystem, plugin: &str) -> PluginStatsDto {
 /// One normal call into the healthy plugin; how long it took.
 pub async fn healthy_call(system: &PluginSystem) -> Duration {
     let started = Instant::now();
-    let ctx = HookCtx::new("").with_input("feed");
-    let request = PluginInputRequest {
-        input_name: "feed",
-        url: "http://host/feed",
-        username: None,
-        password: None,
-        options: &[],
-        refresh: false,
-        last_success_at: None,
-        event_sink: None,
-        run_id: None,
-        execution_order: None,
-        input_id: None,
-    };
-    let items = system.fetch_playlist(HEALTHY, &ctx, &request).await.expect("the healthy plugin answers");
-    assert_eq!(items.len(), 5, "the healthy plugin returns its normal answer");
+    let dir = tempfile::tempdir().expect("temporary dir");
+    let path = dir.path().join("healthy.txt");
+    let sample = items(2);
+    let refs: Vec<_> = sample.iter().collect();
+    let request = PluginOutputRequest { target: "target", format: "probe-txt", options: &[], path: &path };
+    system
+        .render_output(HEALTHY, &HookCtx::new("target").with_view("base"), &request, &refs)
+        .await
+        .expect("the healthy plugin answers");
+    let text = std::fs::read_to_string(&path).expect("healthy output file");
+    assert!(text.contains("# end 2"), "the healthy plugin returns its normal answer: {text}");
     started.elapsed()
 }
 

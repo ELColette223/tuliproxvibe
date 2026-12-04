@@ -6,8 +6,8 @@ use crate::{
             can_connect, plugin_block_label, plugin_issue_text, plugin_ref_issue,
             source_editor::layout::{layout, plugin_tile_origin},
             use_plugin_ui, Block, BlockId, BlockInstance, BlockSpec, BlockType, BlockView, Connection, EditMode,
-            InputRow, PluginTileKind, PluginTileView, PortStatus, SourceEditorContext, SourceEditorForm,
-            SourceEditorSidebar, TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT, BLOCK_WIDTH,
+            InputRow, PluginTileView, PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar,
+            TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT, BLOCK_WIDTH,
         },
         ConfigContext, PlaylistContext,
     },
@@ -19,9 +19,9 @@ use crate::{
 use gloo_timers::callback::Timeout;
 use shared::{
     model::{
-        permission::Permission, ConfigInputDto, ConfigInputStagedDto, ConfigSourceDto, ConfigTargetDto,
-        HdHomeRunTargetOutputDto, InputType, M3uTargetOutputDto, PluginSlotDto, PluginTargetOutputDto,
-        SourcesConfigDto, StrmTargetOutputDto, TargetOutputDto, XtreamTargetOutputDto,
+        permission::Permission, ConfigInputDto, ConfigSourceDto, ConfigTargetDto, HdHomeRunTargetOutputDto, InputType,
+        M3uTargetOutputDto, PluginSlotDto, PluginTargetOutputDto, SourcesConfigDto, StrmTargetOutputDto,
+        TargetOutputDto, XtreamTargetOutputDto,
     },
     utils::BATCH_SCHEME_PREFIX,
 };
@@ -29,7 +29,6 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
 };
 use wasm_bindgen::{prelude::Closure, JsCast};
 use web_sys::{window, Element, Event, HtmlElement, KeyboardEvent, MouseEvent, TouchEvent, WheelEvent};
@@ -369,17 +368,8 @@ fn apply_zoom_at_screen_point(editor_state: &mut EditorState, next_zoom: f32, an
 fn create_instance(spec: &BlockSpec) -> BlockInstance {
     match spec.block_type {
         BlockType::InputXtream => BlockInstance::Input(Rc::new(ConfigInputDto::new_with_type(InputType::Xtream))),
-        BlockType::InputM3u => BlockInstance::Input(Rc::new(ConfigInputDto::new_with_type(InputType::M3u))),
-        BlockType::InputLibrary => BlockInstance::Input(Rc::new(ConfigInputDto::new_with_type(InputType::Library))),
         BlockType::InputMediaServer => {
             BlockInstance::Input(Rc::new(ConfigInputDto::new_with_type(InputType::Jellyfin)))
-        }
-        BlockType::InputStalker => BlockInstance::Input(Rc::new(ConfigInputDto::new_with_type(InputType::Stalker))),
-        BlockType::InputStaged => BlockInstance::Input(Rc::new(ConfigInputDto::new_with_type(InputType::Staged))),
-        BlockType::InputPlugin => {
-            let mut input = ConfigInputDto::new_with_type(InputType::Plugin);
-            input.plugin = spec.plugin.as_deref().map(Arc::from);
-            BlockInstance::Input(Rc::new(input))
         }
         BlockType::Target => {
             let dto = ConfigTargetDto { name: String::new(), ..ConfigTargetDto::default() };
@@ -430,31 +420,11 @@ fn normalize_input_type_by_url(input: &mut ConfigInputDto, block_type: BlockType
         BlockType::InputXtream => {
             input.input_type = if is_batch_url { InputType::XtreamBatch } else { InputType::Xtream };
         }
-        BlockType::InputM3u => {
-            input.input_type = if is_batch_url { InputType::M3uBatch } else { InputType::M3u };
-        }
-        BlockType::InputLibrary => {
-            input.input_type = InputType::Library;
-        }
-        BlockType::InputMediaServer => {
-            if !input.input_type.is_media_server() {
-                input.input_type = InputType::Jellyfin;
-            }
-        }
-        BlockType::InputStaged => {
-            input.input_type = InputType::Staged;
-        }
-        BlockType::InputPlugin => {
-            input.input_type = InputType::Plugin;
+        BlockType::InputMediaServer if !input.input_type.is_media_server() => {
+            input.input_type = InputType::Jellyfin;
         }
         _ => {}
     }
-}
-
-fn is_valid_staged_provider_block_type(block_type: BlockType) -> bool { block_type.is_chainable_input() }
-
-fn is_staged_provider_connection(from_block: &Block, to_block: &Block) -> bool {
-    matches!(from_block.block_type, BlockType::InputStaged) && is_valid_staged_provider_block_type(to_block.block_type)
 }
 
 /// Builds a collision-free `<base>_copy` name (then `_copy_2`, `_copy_3`, ...) for a duplicated block.
@@ -500,7 +470,6 @@ fn editor_state_to_sources_config(base_sources: &SourcesConfigDto, editor_state:
     let mut sources_config = base_sources.clone();
     let mut gen_sources: Vec<ConfigSourceDto> = Vec::new();
     let mut gen_inputs: Vec<ConfigInputDto> = Vec::new();
-    let mut input_index_by_block_id: HashMap<BlockId, usize> = HashMap::new();
 
     // find all input blocks first
     let input_blocks: Vec<&Block> = editor_state.blocks.iter().filter(|b| b.block_type.is_input()).collect();
@@ -508,64 +477,7 @@ fn editor_state_to_sources_config(base_sources: &SourcesConfigDto, editor_state:
         if let BlockInstance::Input(input) = &block.instance {
             let mut normalized_input = input.as_ref().clone();
             normalize_input_type_by_url(&mut normalized_input, block.block_type);
-            let next_index = gen_inputs.len();
             gen_inputs.push(normalized_input);
-            input_index_by_block_id.insert(block.id, next_index);
-        }
-    }
-
-    // Staged provider relation is driven by staged-input -> provider-input graph links.
-    for conn in &editor_state.connections {
-        let (Some(from_block), Some(to_block)) = (editor_state.get_block(conn.from), editor_state.get_block(conn.to))
-        else {
-            continue;
-        };
-        if !is_staged_provider_connection(from_block, to_block) {
-            continue;
-        }
-
-        let Some(from_input_index) = input_index_by_block_id.get(&from_block.id).copied() else {
-            continue;
-        };
-
-        let provider_name = if let BlockInstance::Input(provider_input) = &to_block.instance {
-            let name = provider_input.name.trim();
-            if name.is_empty() {
-                None
-            } else {
-                Some(name.to_string())
-            }
-        } else {
-            None
-        };
-
-        if let Some(provider_name) = provider_name {
-            let staged = gen_inputs[from_input_index].staged.get_or_insert_with(ConfigInputStagedDto::default);
-            staged.for_input = Some(provider_name.into());
-        }
-    }
-
-    // If a staged input has no provider link, clear the provider to keep UI graph authoritative.
-    for (block_id, input_index) in &input_index_by_block_id {
-        let Some(block) = editor_state.get_block(*block_id) else {
-            continue;
-        };
-        if !matches!(block.block_type, BlockType::InputStaged) {
-            continue;
-        }
-        let has_provider_link = editor_state.connections.iter().any(|conn| {
-            if conn.from != *block_id {
-                return false;
-            }
-            let Some(to_block) = editor_state.get_block(conn.to) else {
-                return false;
-            };
-            is_staged_provider_connection(block, to_block)
-        });
-        if !has_provider_link {
-            if let Some(staged) = gen_inputs[*input_index].staged.as_mut() {
-                staged.for_input = None;
-            }
         }
     }
 
@@ -579,9 +491,7 @@ fn editor_state_to_sources_config(base_sources: &SourcesConfigDto, editor_state:
             for conn in &editor_state.connections {
                 if conn.to == target_block.id {
                     if let Some(input_block) = editor_state.get_block(conn.from) {
-                        if input_block.block_type.is_input()
-                            && !matches!(input_block.block_type, BlockType::InputStaged)
-                        {
+                        if input_block.block_type.is_input() {
                             if let BlockInstance::Input(input_dto) = &input_block.instance {
                                 source_dto.inputs.push(input_dto.name.clone());
                             }
@@ -848,56 +758,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                             }
                         }
 
-                        // Rebuild staged provider links from config (staged input -> provider input).
-                        let input_name_to_id: HashMap<String, BlockId> = gen_blocks
-                            .iter()
-                            .filter_map(|block| {
-                                if let BlockInstance::Input(input) = &block.instance {
-                                    let name = input.name.trim();
-                                    if name.is_empty() {
-                                        None
-                                    } else {
-                                        Some((name.to_string(), block.id))
-                                    }
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect();
-                        let mut existing_connections: HashSet<(BlockId, BlockId)> =
-                            gen_connections.iter().map(|c| (c.from, c.to)).collect();
-                        for block in &gen_blocks {
-                            if let BlockInstance::Input(input) = &block.instance {
-                                if !matches!(block.block_type, BlockType::InputStaged) {
-                                    continue;
-                                }
-                                let Some(provider_name) = input
-                                    .staged
-                                    .as_ref()
-                                    .and_then(|staged| staged.for_input.as_deref())
-                                    .map(str::trim)
-                                    .filter(|provider| !provider.is_empty())
-                                else {
-                                    continue;
-                                };
-                                let Some(provider_id) = input_name_to_id.get(provider_name).copied() else {
-                                    continue;
-                                };
-                                if provider_id == block.id {
-                                    continue;
-                                }
-                                let Some(provider_block) = gen_blocks.iter().find(|b| b.id == provider_id) else {
-                                    continue;
-                                };
-                                if !is_staged_provider_connection(block, provider_block) {
-                                    continue;
-                                }
-                                if existing_connections.insert((block.id, provider_id)) {
-                                    gen_connections.push(Connection { from: block.id, to: provider_id });
-                                }
-                            }
-                        }
-
                         if !gen_blocks.is_empty() {
                             layout(&mut gen_blocks, &gen_connections);
                         }
@@ -1028,7 +888,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                 .collect();
 
             let mut old_to_new: HashMap<BlockId, BlockId> = HashMap::new();
-            let mut input_rename: HashMap<String, String> = HashMap::new();
             let mut new_blocks: Vec<Block> = Vec::with_capacity(selected.len());
 
             for old_id in &selected {
@@ -1049,9 +908,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                         let new_name = unique_copy_name(&old_name, &input_names);
                         if !new_name.is_empty() {
                             input_names.insert(new_name.clone());
-                            if !old_name.trim().is_empty() {
-                                input_rename.insert(old_name, new_name.clone());
-                            }
                             cloned.name = new_name.into();
                         }
                         BlockInstance::Input(Rc::new(cloned))
@@ -1073,29 +929,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
 
             if new_blocks.is_empty() {
                 return;
-            }
-
-            // When a staged input and its provider are cloned together, point the
-            // clone at the cloned provider instead of the original.
-            for block in &mut new_blocks {
-                let replacement = if let BlockInstance::Input(dto) = &block.instance {
-                    dto.staged
-                        .as_ref()
-                        .and_then(|staged| staged.for_input.as_deref())
-                        .and_then(|provider| input_rename.get(provider))
-                        .map(|new_provider| {
-                            let mut cloned = dto.as_ref().clone();
-                            if let Some(staged) = cloned.staged.as_mut() {
-                                staged.for_input = Some(new_provider.clone().into());
-                            }
-                            BlockInstance::Input(Rc::new(cloned))
-                        })
-                } else {
-                    None
-                };
-                if let Some(instance) = replacement {
-                    block.instance = instance;
-                }
             }
 
             // Duplicate connections fully contained in the selection.
@@ -1323,7 +1156,11 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
             }
             editor_state_ref.borrow_mut().selection.reset_selection();
             if let Some(target) = e.target_dyn_into::<HtmlElement>() {
-                let block_type = BlockType::from(target.get_attribute("data-block-type").unwrap_or_default());
+                let Some(block_type) =
+                    target.get_attribute("data-block-type").as_deref().and_then(BlockType::from_tile_name)
+                else {
+                    return;
+                };
                 let spec = match target.get_attribute("data-plugin") {
                     Some(plugin_id) => BlockSpec::with_plugin(block_type, &plugin_id),
                     None => BlockSpec::of(block_type),
@@ -1366,7 +1203,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                             (editor_state.canvas_offset, editor_state.drag.sidebar_drag_offset)
                         };
 
-                        let spec = BlockSpec::from_drag_data(&data);
+                        let Some(spec) = BlockSpec::from_drag_data(&data) else { return };
                         add_block_at_position
                             .emit((spec, (mouse_x - offset_x - canvas_ox, mouse_y - offset_y - canvas_oy)));
                     }
@@ -2197,13 +2034,12 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         let block_id = shifted_block.id;
         shifted_block.position = screen_from_world(b.position, (canvas_off_x, canvas_off_y), zoom_factor);
         let is_block_selected = editor_state.selection.selected_blocks.contains(&block_id);
-        let (plugin_label, plugin_issue) = match (PluginTileKind::of(b.block_type), block_plugin_id(b)) {
-            (Some(kind), Some(plugin_id)) => (
-                plugin_block_label(plugin_ui.as_ref(), kind, plugin_id),
-                plugin_ref_issue(plugin_ui.as_ref(), kind, plugin_id)
-                    .map(|issue| plugin_issue_text(&translate, kind, &issue)),
+        let (plugin_label, plugin_issue) = match block_plugin_id(b) {
+            Some(plugin_id) => (
+                plugin_block_label(plugin_ui.as_ref(), plugin_id),
+                plugin_ref_issue(plugin_ui.as_ref(), plugin_id).map(|issue| plugin_issue_text(&translate, &issue)),
             ),
-            _ => (None, None),
+            None => (None, None),
         };
         html! {
             <BlockView
@@ -2489,76 +2325,13 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_tile_creates_a_block_bound_to_its_plugin() {
-        let BlockInstance::Input(input) =
-            create_instance(&BlockSpec::with_plugin(BlockType::InputPlugin, "youtube-input"))
-        else {
-            panic!("an input plugin tile creates an input");
-        };
-        assert_eq!(input.input_type, InputType::Plugin);
-        assert_eq!(input.plugin.as_deref(), Some("youtube-input"));
-
+    fn a_plugin_output_tile_creates_a_block_bound_to_its_plugin() {
         let BlockInstance::Output(output) =
             create_instance(&BlockSpec::with_plugin(BlockType::OutputPlugin, "csv-out"))
         else {
             panic!("an output plugin tile creates an output");
         };
         assert!(matches!(output.as_ref(), TargetOutputDto::Plugin(dto) if dto.plugin == "csv-out"));
-
-        let BlockInstance::Input(generic) = create_instance(&BlockSpec::of(BlockType::InputPlugin)) else {
-            panic!("the generic plugin tile creates an input");
-        };
-        assert_eq!(generic.plugin, None, "the generic tile leaves the choice to the form");
-    }
-
-    #[test]
-    fn plugin_input_block_keeps_its_plugin_reference_on_save() {
-        let input = ConfigInputDto {
-            name: "youtube-news".into(),
-            url: "https://www.youtube.com/@tagesschau".to_string(),
-            plugin: Some("youtube-input".into()),
-            plugin_config: serde_json::Map::from_iter([(
-                "mode".to_string(),
-                serde_json::Value::String("live_only".to_string()),
-            )]),
-            ..ConfigInputDto::new_with_type(InputType::Plugin)
-        };
-        let mut state = EditorState::default();
-        state.blocks.push(create_block(1, BlockType::InputPlugin, BlockInstance::Input(Rc::new(input))));
-        state.blocks.push(create_block(
-            2,
-            BlockType::Target,
-            BlockInstance::Target(Rc::new(ConfigTargetDto {
-                name: "tivione".to_string(),
-                ..ConfigTargetDto::default()
-            })),
-        ));
-        state.connections.push(Connection { from: 1, to: 2 });
-
-        let saved = editor_state_to_sources_config(&SourcesConfigDto::default(), &state);
-
-        assert_eq!(saved.inputs.len(), 1);
-        assert_eq!(saved.inputs[0].input_type, InputType::Plugin);
-        assert_eq!(saved.inputs[0].plugin.as_deref(), Some("youtube-input"));
-        assert_eq!(
-            saved.inputs[0].plugin_config.get("mode"),
-            Some(&serde_json::Value::String("live_only".to_string())),
-            "the plugin's per-input settings survive the editor"
-        );
-        assert_eq!(saved.sources[0].inputs.len(), 1);
-    }
-
-    #[test]
-    fn plugin_block_normalization_keeps_plugin_type_on_batch_url() {
-        let mut input = ConfigInputDto {
-            input_type: InputType::M3u,
-            url: "batch://should-not-become-m3u-batch".to_string(),
-            ..ConfigInputDto::default()
-        };
-
-        normalize_input_type_by_url(&mut input, BlockType::InputPlugin);
-
-        assert_eq!(input.input_type, InputType::Plugin);
     }
 
     #[test]
@@ -2605,8 +2378,30 @@ mod tests {
     }
 
     #[test]
+    fn xtream_batch_input_can_publish_to_an_m3u_output() {
+        let input = ConfigInputDto { name: "batch".into(), url: "batch://accounts.csv".into(), ..Default::default() };
+        let m3u =
+            TargetOutputDto::M3u(M3uTargetOutputDto { filename: Some("playlist.m3u".into()), ..Default::default() });
+        let (instance, kind) = create_output_instance(&m3u);
+        let state = EditorState {
+            blocks: vec![
+                create_block(1, BlockType::InputXtream, BlockInstance::Input(Rc::new(input))),
+                create_block(2, BlockType::Target, BlockInstance::Target(Rc::new(ConfigTargetDto::default()))),
+                create_block(3, kind, instance),
+            ],
+            connections: vec![Connection { from: 1, to: 2 }, Connection { from: 2, to: 3 }],
+            ..Default::default()
+        };
+
+        let saved = editor_state_to_sources_config(&SourcesConfigDto::default(), &state);
+        assert_eq!(saved.inputs[0].input_type, InputType::XtreamBatch);
+        assert_eq!(saved.sources[0].inputs, ["batch".into()]);
+        assert_eq!(saved.sources[0].targets[0].output, [m3u]);
+    }
+
+    #[test]
     fn media_server_block_normalization_preserves_input_type() {
-        let cases = [InputType::Emby, InputType::Jellyfin, InputType::Silo, InputType::Plex];
+        let cases = [InputType::Emby, InputType::Jellyfin];
 
         for expected_input_type in cases {
             let mut input = ConfigInputDto {
@@ -2632,7 +2427,7 @@ mod tests {
 
     #[test]
     fn media_server_inputs_round_trip_through_editor_preserving_type() {
-        for input_type in [InputType::Emby, InputType::Jellyfin, InputType::Silo, InputType::Plex] {
+        for input_type in [InputType::Emby, InputType::Jellyfin] {
             let input = ConfigInputDto {
                 name: format!("{input_type}-source").into(),
                 url: format!("http://localhost:8096/{input_type}"),
@@ -2680,15 +2475,15 @@ mod tests {
             blocks: vec![
                 Block {
                     id: 1,
-                    block_type: BlockType::InputM3u,
+                    block_type: BlockType::InputXtream,
                     position: (10.0, 20.0),
-                    instance: create_instance(&BlockSpec::of(BlockType::InputM3u)),
+                    instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
                 Block {
                     id: 2,
-                    block_type: BlockType::InputM3u,
+                    block_type: BlockType::InputXtream,
                     position: (30.0, 40.0),
-                    instance: create_instance(&BlockSpec::of(BlockType::InputM3u)),
+                    instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
             ],
             ..EditorState::default()
@@ -2710,15 +2505,15 @@ mod tests {
             blocks: vec![
                 Block {
                     id: 1,
-                    block_type: BlockType::InputM3u,
+                    block_type: BlockType::InputXtream,
                     position: (100.0, 100.0),
-                    instance: create_instance(&BlockSpec::of(BlockType::InputM3u)),
+                    instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
                 Block {
                     id: 2,
-                    block_type: BlockType::InputM3u,
+                    block_type: BlockType::InputXtream,
                     position: (200.0, 200.0),
-                    instance: create_instance(&BlockSpec::of(BlockType::InputM3u)),
+                    instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
             ],
             ..EditorState::default()
@@ -2743,15 +2538,15 @@ mod tests {
             blocks: vec![
                 Block {
                     id: 1,
-                    block_type: BlockType::InputM3u,
+                    block_type: BlockType::InputXtream,
                     position: (100.0, 100.0),
-                    instance: create_instance(&BlockSpec::of(BlockType::InputM3u)),
+                    instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
                 Block {
                     id: 2,
-                    block_type: BlockType::InputM3u,
+                    block_type: BlockType::InputXtream,
                     position: (200.0, 200.0),
-                    instance: create_instance(&BlockSpec::of(BlockType::InputM3u)),
+                    instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
             ],
             ..EditorState::default()

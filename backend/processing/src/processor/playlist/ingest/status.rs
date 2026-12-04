@@ -7,7 +7,7 @@ use log::info;
 use shared::{
     error::TuliproxError,
     model::{
-        ClusterFlags, EventMessage, EventSink, InputRefreshPolicy, InputType, PlaylistGroup, PlaylistUpdateDataSource,
+        ClusterFlags, EventMessage, EventSink, InputRefreshPolicy, PlaylistGroup, PlaylistUpdateDataSource,
         PlaylistUpdateInputTelemetry, PlaylistUpdateProgressEvent, PluginHost, XtreamCluster,
     },
 };
@@ -40,12 +40,6 @@ pub(crate) async fn with_sequential_group<T>(
     future.await
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum ClusterStatusSource {
-    PerCluster,
-    Default,
-}
-
 #[derive(Clone, Copy, Default)]
 pub(super) enum ProviderFailureEvidence {
     #[default]
@@ -67,7 +61,6 @@ impl PlaylistDownloadResult {
             force_updates: Vec::new(),
             was_cached,
             persisted,
-            partial: false,
             input_telemetry: None,
             pending_status: None,
             provider_failure_evidence: ProviderFailureEvidence::None,
@@ -87,10 +80,10 @@ impl PlaylistDownloadResult {
 
 impl From<PlaylistFetch> for PlaylistDownloadResult {
     fn from(fetch: PlaylistFetch) -> Self {
-        let provider_failure_evidence = if fetch.partial || !fetch.errors.is_empty() {
-            ProviderFailureEvidence::TechnicalFailure
-        } else {
+        let provider_failure_evidence = if fetch.errors.is_empty() {
             ProviderFailureEvidence::None
+        } else {
+            ProviderFailureEvidence::TechnicalFailure
         };
         Self {
             downloaded_playlist: fetch.groups,
@@ -99,7 +92,6 @@ impl From<PlaylistFetch> for PlaylistDownloadResult {
             force_updates: fetch.force_updates,
             was_cached: false,
             persisted: fetch.persisted,
-            partial: fetch.partial,
             input_telemetry: None,
             pending_status: None,
             provider_failure_evidence,
@@ -140,7 +132,7 @@ pub(super) fn forced_empty_cluster_flags(force_updates: &[ClusterForceUpdate]) -
 }
 
 pub(crate) fn collect_effective_skip_clusters(input: &ConfigInput) -> Vec<XtreamCluster> {
-    if !input.input_type.is_xtream() && input.input_type != InputType::M3u {
+    if !input.input_type.is_xtream() {
         return vec![];
     }
     xtream::get_skip_cluster(input)
@@ -190,12 +182,4 @@ pub(crate) fn filter_skipped_clusters_from_source(source: PlaylistSource, input:
 
     let skip_set: HashSet<XtreamCluster> = skip_clusters.into_iter().collect();
     PlaylistSource::filtered(source, skip_set)
-}
-
-pub(crate) fn cluster_selected(cluster: XtreamCluster, clusters: ClusterFlags) -> bool {
-    match cluster {
-        XtreamCluster::Live => clusters.contains(ClusterFlags::Live),
-        XtreamCluster::Video => clusters.contains(ClusterFlags::Vod),
-        XtreamCluster::Series => clusters.contains(ClusterFlags::Series),
-    }
 }

@@ -13,10 +13,8 @@ use crate::{
     ensure_target_storage_path,
     epg_repository::epg_write_for_target_tracked,
     lineup_guide_index::{lineup_guide_index_remove_tracked, lineup_guide_index_write_tracked},
-    lineup_guide_index_carry_over, lineup_guide_index_view, load_input_local_library_playlist,
-    m3u_lineup_guide_index_path,
+    lineup_guide_index_carry_over, lineup_guide_index_view, m3u_lineup_guide_index_path,
     m3u_repository::m3u_write_playlist_tracked,
-    persist_input_library_playlist,
     strm_repository::write_strm_playlist_tracked,
     xtream_get_file_path, xtream_get_storage_path, xtream_lineup_guide_index_path,
     xtream_repository::target_publish::TargetEmptyReplacementMode,
@@ -523,13 +521,10 @@ async fn persist_locked_playlist_views(
         } else {
             source_playlist
         };
-        let library_empty = options.library_empty.for_filtered_playlist(pl);
         let curation_empty_clusters = output_publication_plan.replacement_clusters();
-        let allows_empty_base =
-            library_empty.replaces_empty_target() || output_publication_plan.allows_empty_base_output();
+        let allows_empty_base = output_publication_plan.allows_empty_base_output();
 
-        let replace_empty_clusters =
-            options.accepted_empty_clusters | library_empty.replacement_clusters() | curation_empty_clusters;
+        let replace_empty_clusters = options.accepted_empty_clusters | curation_empty_clusters;
 
         // Guide index of the HDHomeRun lineup. It describes the playlist db of this output, so it
         // follows what the writer below does with that db:
@@ -625,9 +620,7 @@ async fn persist_locked_playlist_views(
                 }
                 let allows_empty_output = match output {
                     TargetOutput::Xtream(_) => {
-                        !curation_empty_clusters.is_empty()
-                            || !library_empty.replacement_clusters().is_empty()
-                            || !options.accepted_empty_clusters.is_empty()
+                        !curation_empty_clusters.is_empty() || !options.accepted_empty_clusters.is_empty()
                     }
                     _ => allows_empty_base,
                 };
@@ -698,21 +691,6 @@ async fn persist_locked_playlist_views(
     } else {
         Err(errors)
     }
-}
-
-pub async fn persist_input_media_server_playlist(
-    app_config: &Arc<AppConfig>,
-    file_path: &Path,
-    playlist: Vec<PlaylistGroup>,
-) -> (Vec<PlaylistGroup>, Result<(), TuliproxError>) {
-    persist_input_library_playlist(app_config, file_path, playlist).await
-}
-
-pub async fn load_input_media_server_playlist(
-    app_config: &Arc<AppConfig>,
-    file_path: &Path,
-) -> Result<Vec<PlaylistGroup>, TuliproxError> {
-    load_input_local_library_playlist(app_config, file_path).await
 }
 
 /// What a persistence step does with the guide index of the output it writes.

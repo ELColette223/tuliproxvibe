@@ -4,9 +4,7 @@ use crate::{
     events::EventQueue,
     filter_batch,
     header_inject::HeaderCache,
-    input_provider,
     mcp_tools::McpToolCache,
-    media_provider,
     metrics::MetricsCache,
     output_provider,
     registry::Registry,
@@ -18,9 +16,9 @@ use crate::{
 use shared::{
     error::TuliproxError,
     model::{
-        EpgProgramme, HookCtx, PlaylistGroup, PlaylistItem, PluginAbort, PluginChannelProgrammes, PluginChnoMap,
-        PluginDuplicateGroup, PluginEpgChannel, PluginGroupMerge, PluginHook, PluginHost, PluginInputRequest,
-        PluginKeepers, PluginMatchRequest, PluginOutputRequest, PluginRunReport, PluginScopes, PluginSortKeys,
+        EpgProgramme, HookCtx, PlaylistItem, PluginAbort, PluginChannelProgrammes, PluginChnoMap, PluginDuplicateGroup,
+        PluginEpgChannel, PluginGroupMerge, PluginHook, PluginHost, PluginKeepers, PluginMatchRequest,
+        PluginOutputRequest, PluginRunReport, PluginScopes, PluginSortKeys,
     },
 };
 use std::sync::Arc;
@@ -36,7 +34,6 @@ struct Inner {
     events: EventQueue,
     metrics: MetricsCache,
     headers: HeaderCache,
-    resolve_cache: crate::media_resolve::ResolveCache,
     tasks: TaskRunner,
     managed: crate::managed_channels::ManagedSnapshots,
     /// The MCP tools derived from the registry snapshot.
@@ -88,7 +85,6 @@ impl PluginSystem {
                 events: EventQueue::new(config),
                 metrics: MetricsCache::new(config),
                 headers: HeaderCache::new(config),
-                resolve_cache: crate::media_resolve::ResolveCache::new(),
                 tasks: TaskRunner::new(config),
                 mcp_tools: McpToolCache::default(),
                 runtime,
@@ -100,7 +96,6 @@ impl PluginSystem {
     /// Synchronous like [`PluginSystem::load`].
     pub fn reload(&self, config: &PluginsConfig) {
         self.inner.headers.set_ttl(config);
-        self.inner.resolve_cache.clear();
         self.inner.registry.reload(config);
     }
 
@@ -131,48 +126,6 @@ impl PluginSystem {
     pub(crate) fn tasks(&self) -> &TaskRunner { &self.inner.tasks }
 
     pub(crate) fn mcp_tool_cache(&self) -> &McpToolCache { &self.inner.mcp_tools }
-
-    pub async fn fetch_media_catalog_snapshot(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &PluginInputRequest<'_>,
-    ) -> Result<tuliprox_media_server::MediaServerCatalogSnapshot, String> {
-        media_provider::fetch_media_catalog_snapshot(&self.dispatcher(), plugin, ctx, request).await
-    }
-
-    pub async fn resolve_stream(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &shared::model::PluginStreamRequest<'_>,
-    ) -> Result<shared::model::PluginStreamTarget, String> {
-        crate::media_resolve::resolve_stream(&self.dispatcher(), &self.inner.resolve_cache, plugin, ctx, request).await
-    }
-
-    pub async fn resolve_image(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &shared::model::PluginImageRequest<'_>,
-    ) -> Result<shared::model::PluginStreamTarget, String> {
-        crate::media_resolve::resolve_image(&self.dispatcher(), &self.inner.resolve_cache, plugin, ctx, request).await
-    }
-
-    pub fn input_form_secret_paths(&self, plugin_id: &str) -> Option<Vec<String>> {
-        let snapshot = self.registry().snapshot();
-        let record = snapshot.get(plugin_id)?;
-        record.manifest.as_ref()?;
-        Some(record.input_form_secret_paths.clone())
-    }
-
-    pub fn is_options_rpc(&self, plugin_id: &str, method: &str) -> bool {
-        let snapshot = self.registry().snapshot();
-        let Some(record) = snapshot.get(plugin_id) else {
-            return false;
-        };
-        record.is_options_rpc(method)
-    }
 }
 
 impl PluginSystem {
@@ -335,51 +288,6 @@ impl PluginHost for PluginSystem {
         report: &mut PluginRunReport,
     ) -> Option<String> {
         epg_hooks::enrich_metadata(&self.dispatcher(), ctx, item, metadata_json, report).await
-    }
-
-    async fn fetch_playlist(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &PluginInputRequest<'_>,
-    ) -> Result<Vec<PlaylistItem>, String> {
-        input_provider::fetch_playlist(&self.dispatcher(), plugin, ctx, request).await
-    }
-
-    async fn fetch_media_catalog(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &PluginInputRequest<'_>,
-    ) -> Result<Vec<PlaylistGroup>, String> {
-        media_provider::fetch_media_catalog(&self.dispatcher(), plugin, ctx, request).await
-    }
-
-    async fn resolve_stream(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &shared::model::PluginStreamRequest<'_>,
-    ) -> Result<shared::model::PluginStreamTarget, String> {
-        self.resolve_stream(plugin, ctx, request).await
-    }
-
-    async fn resolve_image(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &shared::model::PluginImageRequest<'_>,
-    ) -> Result<shared::model::PluginStreamTarget, String> {
-        self.resolve_image(plugin, ctx, request).await
-    }
-
-    async fn fetch_epg(
-        &self,
-        plugin: &str,
-        ctx: &HookCtx<'_>,
-        request: &PluginInputRequest<'_>,
-    ) -> Result<Vec<(PluginEpgChannel, Vec<EpgProgramme>)>, String> {
-        input_provider::fetch_epg(&self.dispatcher(), plugin, ctx, request).await
     }
 
     fn output_format(&self, plugin: &str) -> Option<String> {

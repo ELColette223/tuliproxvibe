@@ -793,7 +793,9 @@ pub async fn update_series_metadata<P: PluginHost>(
                 let canonical_series_id = existing_item.as_ref().map_or(series_id, |item| item.get_virtual_id().get());
                 match series_properties_from_provider_info(&content, canonical_series_id) {
                     Ok(series_properties) => {
-                        debug!("Series {display_id}: building props from info using canonical series id {canonical_series_id}");
+                        debug!(
+                            "Series {display_id}: building props from info using canonical series id {canonical_series_id}"
+                        );
                         props = Some(series_properties);
                         fetched_new = true;
                         properties_updated = true;
@@ -856,13 +858,11 @@ pub async fn update_series_metadata<P: PluginHost>(
 
         if missing_fact_policy.should_try_tmdb_supplier(properties.tmdb.is_none(), properties.release_date.is_none()) {
             let config = app_config.config.load();
-            let library_config = config.library.as_ref();
             let metadata_update_config = config.metadata_update.as_ref();
             let tmdb_storage = metadata_update_config
                 .filter(|cfg| cfg.tmdb.enabled)
                 .map(|cfg| MetadataStorage::new(std::path::PathBuf::from(&cfg.cache_path)));
-            let meta_resolver =
-                MetadataResolver::from_config(library_config, metadata_update_config, client.clone(), tmdb_storage);
+            let meta_resolver = MetadataResolver::from_config(metadata_update_config, client.clone(), tmdb_storage);
 
             let mut meta = None;
             let mut tried_title = false;

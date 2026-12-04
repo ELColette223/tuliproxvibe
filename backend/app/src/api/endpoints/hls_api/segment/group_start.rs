@@ -2,12 +2,10 @@ use crate::{
     api::{
         api_utils::{
             failover_group::{
-                member_needs_stalker_resolution, member_stream_channel, resolve_hls_group_entry,
-                resolve_hls_group_entry_with_probe, GroupSelectionFailure, GroupSelectionRequest,
-                ResolvedGroupPlayback, SelectionMode,
+                member_stream_channel, resolve_hls_group_entry, resolve_hls_group_entry_with_probe,
+                GroupSelectionFailure, GroupSelectionRequest, ResolvedGroupPlayback, SelectionMode,
             },
-            member_playback_url, record_connect_failed_attempt, resolve_stalker_stream_for_account,
-            select_provider_stream_url, stalker_stream_kind, ConnectFailedAttempt,
+            record_connect_failed_attempt, select_provider_stream_url, ConnectFailedAttempt,
         },
         model::AppState,
     },
@@ -114,14 +112,13 @@ pub(in crate::api::endpoints::hls_api) async fn build_hls_group_member_origin_ur
     target: &ConfigTarget,
     input: &Arc<ConfigInput>,
     member: &GroupMember,
-    allocated_provider: &Arc<str>,
+    _allocated_provider: &Arc<str>,
     selected_provider_config: Option<&Arc<ProviderConfig>>,
 ) -> Option<String> {
-    let raw_member_url = member_playback_url(app_state, input, member, allocated_provider).await?;
-    Some(
-        format_member_origin_url(app_state, target, input, member, raw_member_url.as_ref(), selected_provider_config)
-            .await,
-    )
+    if member.url.is_empty() {
+        return None;
+    }
+    Some(format_member_origin_url(app_state, target, input, member, &member.url, selected_provider_config).await)
 }
 
 /// Checks if a live failover-group shared cache session is currently reusable.
@@ -299,7 +296,7 @@ pub(in crate::api::endpoints::hls_api) async fn probe_selected_manifest(
     }
 
     let probe_work = async {
-        let initial_url = build_hls_group_member_origin_url(
+        let request_url = build_hls_group_member_origin_url(
             app_state,
             target,
             input,
@@ -310,50 +307,13 @@ pub(in crate::api::endpoints::hls_api) async fn probe_selected_manifest(
         .await
         .ok_or(FailureClass::Transport)?;
 
-        let mut source = InputSource::for_request_url(input, initial_url.clone());
+        let mut source = InputSource::for_request_url(input, request_url.clone());
         source.headers.retain(|name, _| !name.eq_ignore_ascii_case("user-agent"));
-        let mut download_result = super::legacy::download_legacy_hls_manifest(app_state, &source, &headers).await;
-        let mut playlist_kind =
-            download_result.as_ref().map_or(HlsPlaylistKind::Invalid, |(content, _, _)| classify_hls_playlist(content));
-
-        let mut final_request_url = initial_url.clone();
-        let is_rejected = super::entry::hls_download_rejects_link(download_result.as_ref().map(|_| playlist_kind));
-
-        if is_rejected && member_needs_stalker_resolution(input, &member.url, &allocated) {
-            if let Some((_, fresh_raw_url)) = resolve_stalker_stream_for_account(
-                app_state,
-                input,
-                &allocated,
-                member.provider_id,
-                stalker_stream_kind(member.cluster, member.item_type),
-                true,
-            )
-            .await
-            {
-                let fresh_url = format_member_origin_url(
-                    app_state,
-                    target,
-                    input,
-                    member,
-                    &fresh_raw_url,
-                    if map_account { cfg } else { None },
-                )
-                .await;
-                if fresh_url != initial_url {
-                    let mut fresh_source = InputSource::for_request_url(input, fresh_url.clone());
-                    fresh_source.headers.retain(|name, _| !name.eq_ignore_ascii_case("user-agent"));
-                    download_result =
-                        super::legacy::download_legacy_hls_manifest(app_state, &fresh_source, &headers).await;
-                    playlist_kind = download_result
-                        .as_ref()
-                        .map_or(HlsPlaylistKind::Invalid, |(content, _, _)| classify_hls_playlist(content));
-                    final_request_url = fresh_url;
-                }
-            }
-        }
-
         let (content, response_url, response_headers) =
-            download_result.map_err(|err| classify_hls_download_error(&err))?;
+            super::legacy::download_legacy_hls_manifest(app_state, &source, &headers)
+                .await
+                .map_err(|err| classify_hls_download_error(&err))?;
+        let playlist_kind = classify_hls_playlist(&content);
 
         match playlist_kind {
             HlsPlaylistKind::Invalid => Err(FailureClass::Stream),
@@ -361,7 +321,7 @@ pub(in crate::api::endpoints::hls_api) async fn probe_selected_manifest(
                 if media_playlist_has_segments(&content) {
                     Ok(ProbedManifest {
                         content,
-                        request_url: final_request_url,
+                        request_url,
                         response_url,
                         response_headers,
                         playlist_kind: HlsPlaylistKind::Media,
@@ -389,7 +349,7 @@ pub(in crate::api::endpoints::hls_api) async fn probe_selected_manifest(
                 {
                     Ok(ProbedManifest {
                         content,
-                        request_url: final_request_url,
+                        request_url,
                         response_url,
                         response_headers,
                         playlist_kind: HlsPlaylistKind::Master,

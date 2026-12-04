@@ -18,7 +18,6 @@ const IPCHECK: &str = "ipcheck";
 const VIDEO: &str = "video";
 const METADATA_UPDATE: &str = "metadata_update";
 const HDHOMERUN: &str = "hdhomerun";
-const LIBRARY: &str = "library";
 const MCP: &str = "mcp";
 const SOURCES: &str = "sources";
 const API_USERS: &str = "api_users";
@@ -40,7 +39,6 @@ pub enum SetupStep {
     Video,
     MetadataUpdate,
     HdHomerun,
-    Library,
     Mcp,
     Sources,
     ApiUsers,
@@ -52,7 +50,7 @@ pub enum SetupStep {
 
 impl SetupStep {
     #[cfg(test)]
-    pub const ALL_VARIANTS: [Self; 19] = [
+    pub const ALL_VARIANTS: [Self; 18] = [
         Self::Welcome,
         Self::Api,
         Self::WebUi,
@@ -65,7 +63,6 @@ impl SetupStep {
         Self::Video,
         Self::MetadataUpdate,
         Self::HdHomerun,
-        Self::Library,
         Self::Mcp,
         Self::Sources,
         Self::ApiUsers,
@@ -74,7 +71,7 @@ impl SetupStep {
         Self::Finish,
     ];
 
-    pub const ORDER: [Self; 19] = [
+    pub const ORDER: [Self; 18] = [
         Self::Welcome,
         Self::Api,
         Self::WebUi,
@@ -87,7 +84,6 @@ impl SetupStep {
         Self::Video,
         Self::MetadataUpdate,
         Self::HdHomerun,
-        Self::Library,
         Self::Mcp,
         Self::Sources,
         Self::ApiUsers,
@@ -135,7 +131,6 @@ impl SetupStep {
             Self::Video => "SETUP.LABEL.VIDEO",
             Self::MetadataUpdate => "SETUP.LABEL.METADATA_UPDATE",
             Self::HdHomerun => "SETUP.LABEL.HDHOMERUN",
-            Self::Library => "SETUP.LABEL.LIBRARY",
             Self::Mcp => "SETUP.LABEL.MCP",
             Self::Sources => "SETUP.LABEL.SOURCES",
             Self::ApiUsers => "SETUP.LABEL.API_USERS",
@@ -159,7 +154,6 @@ impl SetupStep {
             Self::Video => "SETUP.DESC.VIDEO",
             Self::MetadataUpdate => "SETUP.DESC.METADATA_UPDATE",
             Self::HdHomerun => "SETUP.DESC.HDHOMERUN",
-            Self::Library => "SETUP.DESC.LIBRARY",
             Self::Mcp => "SETUP.DESC.MCP",
             Self::Sources => "SETUP.DESC.SOURCES",
             Self::ApiUsers => "SETUP.DESC.API_USERS",
@@ -182,7 +176,6 @@ impl SetupStep {
             Self::Video => Some(ConfigPage::Recording),
             Self::MetadataUpdate => Some(ConfigPage::MetadataUpdate),
             Self::HdHomerun => Some(ConfigPage::HdHomerun),
-            Self::Library => Some(ConfigPage::Library),
             Self::Mcp => Some(ConfigPage::Mcp),
             Self::Schedules => Some(ConfigPage::Schedules),
             Self::Welcome | Self::Sources | Self::ApiUsers | Self::Plugins | Self::Finish => None,
@@ -205,7 +198,6 @@ impl SetupStep {
             SetupStep::Video => VIDEO,
             SetupStep::MetadataUpdate => METADATA_UPDATE,
             SetupStep::HdHomerun => HDHOMERUN,
-            SetupStep::Library => LIBRARY,
             SetupStep::Mcp => MCP,
             SetupStep::Sources => SOURCES,
             SetupStep::ApiUsers => API_USERS,

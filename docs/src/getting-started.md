@@ -11,13 +11,16 @@
 7. [Mappings](configuration/mapping-dsl.md)
 8. [Secrets & Environment Variables](configuration/secrets.md) — inject provider and user credentials safely
 
-## Run Tuliprox via docker compose
+## Run Tuliprox via Docker Compose
+
+Build an image from this checkout as shown in [Build & Deploy](./build-and-deploy.md#standard-build). The example
+uses that local `tuliprox-fork:local` tag. An upstream image may accept a different set of inputs.
 
 ```yaml
 services:
   tuliprox:
     container_name: tuliprox
-    image: ghcr.io/euzu/tuliprox-alpine:latest
+    image: tuliprox-fork:local
     working_dir: /app
     volumes:
       - /opt/tuliprox/config:/app/config
@@ -44,11 +47,11 @@ Open the Web UI afterward and continue with the configuration.
 
 For a new setup, the usual first goal is:
 
-1. add one working input
-2. create one target
-3. confirm playlist output
-4. confirm one stream works
-5. only then add mapping, filtering, reverse proxy and metadata features
+1. Add one [supported input](configuration/source.md#2-inputs-data-sources-inputs): Xtream, Xtream Batch, Jellyfin or Emby.
+2. Create one target with a client output such as Xtream or M3U. M3U output does not require an M3U input.
+3. Create a player account for the target and confirm the catalog loads.
+4. Confirm one stream plays.
+5. Add mapping, filtering, reverse proxy and metadata features as needed.
 
 That keeps failures local and makes provider-specific issues much easier to diagnose.
 
@@ -101,8 +104,6 @@ Options:
   -l, --log-level <LOG_LEVEL>
   --genpwd
   --healthcheck
-  --scan-library
-  --force-library-rescan
   --dbx
   --dbm
   --dbms

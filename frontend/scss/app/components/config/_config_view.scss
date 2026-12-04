@@ -285,49 +285,6 @@
   }
 }
 
-.tp__library-config-view {
-  &__header {
-    display: flex;
-    flex-flow: column;
-    gap: var(--gap-default);
-    box-sizing: border-box;
-  }
-
-  &__card-header {
-    display: flex;
-    flex-flow: row;
-    width: 100%;
-    gap: var(--gap-default);
-    box-sizing: border-box;
-    align-items: center;
-
-    &-toolbar {
-      display: flex;
-      flex-flow: row;
-      justify-content: flex-end;
-      align-items: center;
-    }
-  }
-
-  &__list {
-    display: flex;
-    flex-flow: row;
-    gap: var(--gap-default);
-
-    &-item {
-      font-size: var(--font-size-md);
-      color: var(--text-color);
-    }
-  }
-
-  &__editor-row {
-    display: flex;
-    flex-flow: row wrap;
-    gap: var(--gap-default);
-    box-sizing: border-box;
-  }
-}
-
 .tp__form-page {
   display: flex;
   flex-flow: column;

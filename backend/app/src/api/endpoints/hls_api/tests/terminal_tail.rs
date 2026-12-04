@@ -159,7 +159,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn recovery_before_cutover_f
     let input = ConfigInput {
         id: 1,
         name: Arc::from("recovery-regression-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: origin.base_url.clone(),
         max_connections: 1,
         enabled: true,
@@ -389,7 +389,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn stale_origin_fixture() ->
     let input = ConfigInput {
         id: 1,
         name: Arc::from("reachable-stale-origin-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: servers.pinned.base_url.clone(),
         max_connections: 1,
         enabled: true,
@@ -716,7 +716,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn prepared_terminal_cutover
     let input = ConfigInput {
         id: 1,
         name: Arc::from("terminal-regression-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: origin.base_url.clone(),
         max_connections: 1,
         enabled: true,
@@ -1170,7 +1170,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn publication_fixture_with_
     let input = ConfigInput {
         id: 1,
         name: Arc::from("publication-late-request-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Jellyfin,
         url: origin.base_url.clone(),
         max_connections: 1,
         enabled: true,
@@ -1191,7 +1191,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn publication_fixture_with_
     let mut user = ProxyUserCredentials::default();
     user.username = "hls-user".to_string();
     user.password = "hls-pass".to_string();
-    let entry_path = super::super::build_virtual_hls_entry_path(&target, &input, &user, 12345);
+    let entry_path = super::super::build_virtual_hls_entry_path(&target, &user, 12345);
     let entry_response = super::super::handle_hls_stream_request(
         &test_fingerprint(),
         &app_state,

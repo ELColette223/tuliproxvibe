@@ -3,7 +3,7 @@ name = "tuliprox-iptv"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Provider clients for Xtream, M3U and Stalker portals"
+description = "Xtream playlist provider and IPTV URL utilities"
 
 [lints]
 workspace = true
@@ -16,8 +16,6 @@ shared = { workspace = true }
 tuliprox-core = { workspace = true }
 tuliprox-parser = { workspace = true }
 tuliprox-repository = { workspace = true }
-base64.workspace = true
-bytes.workspace = true
 chrono.workspace = true
 futures.workspace = true
 log.workspace = true
@@ -25,9 +23,7 @@ parking_lot.workspace = true
 reqwest = { workspace = true, features = ["default", "json", "stream", "rustls", "socks", "form", "query"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value", "preserve_order"] }
-thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "fs", "time", "macros"] }
-tokio-util = { workspace = true, features = ["io", "io-util"] }
 url.workspace = true
 
 [dev-dependencies]

@@ -21,7 +21,6 @@ pub(in crate::api::panel_api::tests) fn source_alias(name: &str, exp_date: Optio
         max_connections: 1,
         exp_date,
         enabled: true,
-        stalker: None,
     }
 }
 

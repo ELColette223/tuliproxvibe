@@ -3,9 +3,11 @@
 This page takes you from this repository to a running plugin that renames one playlist group. You need only this
 checkout and this page. Every command is meant to be pasted into one shell session, in order. If you open a new
 shell part-way through, run the `export` block below again (and, from step 5 on, the `refresh` helper).
+The example uses a bundled loopback-only Xtream catalog stub and generates M3U output; it does not contact a provider
+or require playable media.
 
 What you build is a plugin from `plugins/examples/template`. Its `playlist.after-filter` hook renames the group named
-by the setting `rename_from` to the value of `rename_to`. This quickstart sets `News` to `Plugin News`. The plugin has
+by the setting `rename_from` to the value of `rename_to`. This quickstart sets `Provider Sports` to `Plugin Sports`. The plugin has
 no capabilities, so it cannot reach the network or storage.
 
 ## Prerequisites
@@ -119,8 +121,13 @@ EOF
 cat > "$TULIPROX_HOME/config/source.yml" <<EOF
 inputs:
   - name: quick-in
-    type: m3u
-    url: file://$TULIPROX_HOME/playlist.m3u
+    type: xtream
+    url: http://127.0.0.1:18973
+    username: demo
+    password: demo
+    options:
+      skip_vod: true
+      skip_series: true
 sources:
   - inputs:
       - quick-in
@@ -149,19 +156,12 @@ user:
         status: Active
 EOF
 
-cat > "$TULIPROX_HOME/playlist.m3u" <<EOF
-#EXTM3U
-#EXTINF:-1 tvg-id="news.one" group-title="News",News One
-http://127.0.0.1:9/news-one.ts
-#EXTINF:-1 tvg-id="sport.one" group-title="Sport",Sport One
-http://127.0.0.1:9/sport-one.ts
-EOF
 ```
 
 About these files:
 
-- The input and the user follow `plugins/examples/hf-epg-matcher/demo/source.yml` and `api-proxy.yml`. The `message`
-  line of the server entry is required: without it the server fails with ``missing field `message` ``.
+- The input uses the bundled Xtream stub and publishes to a separate M3U output. The server entry in `api-proxy.yml`
+  requires a `message` field.
 - `web_ui: {enabled: true}` with no `auth` block means the web API has no authentication, so no token is needed in
   this quickstart. Do not add `auth: {enabled: false}` alone: the server then fails with `missing field issuer`.
 - `web_ui.enabled` is what mounts the `/api/v1` routes that this page calls. `web_root` only has to be an existing
@@ -173,9 +173,13 @@ About these files:
 
 ## 5. Start the server and take a baseline
 
-Start the server in the background with its log in a file:
+Start the Xtream stub on loopback first, then start Tuliprox. Both write logs to the quickstart directory:
 
 ```sh
+nohup python3 -I "$REPO/plugins/examples/sports-enricher/mock/xtream_provider.py" --port 18973 > "$TULIPROX_HOME/mock.log" 2>&1 &
+echo $! > "$TULIPROX_HOME/mock.pid"
+for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:18973/_stats && break; sleep 1; done
+
 nohup "$REPO/target/release/tuliprox" -s -p "$TULIPROX_HOME/config" -H "$TULIPROX_HOME" > "$LOG" 2>&1 &
 echo $! > "$TULIPROX_HOME/server.pid"
 for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8901/api/v1/status && break; sleep 1; done
@@ -212,7 +216,7 @@ refresh
 curl -s "http://127.0.0.1:8901/get.php?username=demo&password=demo&type=m3u_plus"
 ```
 
-The two entries carry `group-title="News"` and `group-title="Sport"`. `/get.php` with a user from `api-proxy.yml` is
+The `Eurosport Tennis HD` entry carries `group-title="Provider Sports"`. `/get.php` with a user from `api-proxy.yml` is
 how the target's M3U is served.
 
 ## 6. Upload the package
@@ -266,7 +270,7 @@ The body wraps the values in a `settings` object. They are checked against `conf
 ```sh
 curl -s -X PUT http://127.0.0.1:8901/api/v1/plugins/my-plugin/settings \
   -H 'Content-Type: application/json' \
-  -d '{"settings": {"rename_from": "News", "rename_to": "Plugin News"}}'
+  -d '{"settings": {"rename_from": "Provider Sports", "rename_to": "Plugin Sports"}}'
 echo
 ```
 
@@ -292,15 +296,15 @@ refresh
 curl -s "http://127.0.0.1:8901/get.php?username=demo&password=demo&type=m3u_plus"
 ```
 
-The `News One` entry now carries `group-title="Plugin News"`, and `Sport One` keeps `group-title="Sport"`. That is the
-result of the quickstart: the plugin changed the playlist.
+The `Eurosport Tennis HD` entry now carries `group-title="Plugin Sports"`: the playlist hook changed the output
+without supplying an input.
 
 ## How to tell it worked
 
-- The playlist from step 10 has `Plugin News` where step 5 had `News`.
+- The playlist from step 10 has `Plugin Sports` where step 5 had `Provider Sports`.
 - `curl -s http://127.0.0.1:8901/api/v1/plugins` lists `my-plugin` with `"state": "enabled"`.
 - `curl -s http://127.0.0.1:8901/api/v1/plugins/my-plugin/stats` shows `"calls":1` and, under `hooks`, the entry
-  `{"hook":"after-filter","kept":2,"dropped":0,"modified":1,...}`.
+  `{"hook":"after-filter","kept":1,"dropped":0,"modified":1,...}`.
 
 ## If it did not work
 
@@ -325,7 +329,7 @@ The line reads ``plugin `my-plugin` is invalid: <reason>``. Other things to chec
 ## Stop the server
 
 ```sh
-kill "$(cat "$TULIPROX_HOME/server.pid")"
+kill "$(cat "$TULIPROX_HOME/server.pid")" "$(cat "$TULIPROX_HOME/mock.pid")"
 ```
 
 Everything this page created is under `$QUICKSTART`, plus the package and build output in `$REPO/target`. To remove

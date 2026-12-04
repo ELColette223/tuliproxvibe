@@ -70,12 +70,14 @@ entries still appear.
 
 ## Browsing and compatibility
 
-The Marketplace lists plugins from all enabled sources. You can filter them by:
+The Marketplace lists plugins from all enabled sources. A listing is not a guarantee that an upstream plugin works
+in this fork: plugins that rely on providing their own input cannot be used as sources. Output renderers and other
+[non-input hooks](./hooks.md) remain available.
 
-- Search text. Every word has to start a word in the plugin's id, name, description, author or category, in any order, so
-  `youtube input` and `input youtube` find the same plugin, `live tv` finds the category `live-tv`, and `tube` does not
-  find a plugin that merely says "YouTube". A prefix is enough (`play` finds "playlists"); the middle of a word does not
-  match.
+You can filter listings by:
+
+- Search text. Every word has to start a word in the plugin's ID, name, description, author or category, in any order.
+  For example, `epg matcher` and `matcher epg` return the same matches, and `play` matches `playlists` but `lists` does not.
 - Category. The chips under the search list `All` and every category of the current search with its count. Choosing a
   category does not remove the other chips, and the counts follow the search and the source.
 - Source.

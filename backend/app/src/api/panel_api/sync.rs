@@ -348,8 +348,6 @@ pub(super) async fn sync_panel_api_for_input_on_boot(
                                             if let Some(csv_path) = csv_path.as_ref() {
                                                 let batch_type = if input.input_type == InputType::Xtream {
                                                     InputType::XtreamBatch
-                                                } else if input.input_type == InputType::M3u {
-                                                    InputType::M3uBatch
                                                 } else {
                                                     input.input_type
                                                 };
@@ -474,8 +472,6 @@ pub(super) async fn sync_panel_api_for_input_on_boot(
                                 if let Some(csv_path) = csv_path.as_ref() {
                                     let batch_type = if input.input_type == InputType::Xtream {
                                         InputType::XtreamBatch
-                                    } else if input.input_type == InputType::M3u {
-                                        InputType::M3uBatch
                                     } else {
                                         input.input_type
                                     };
@@ -867,8 +863,6 @@ pub(super) async fn sync_panel_api_for_input_on_boot(
                                 if let Some(csv_path) = csv_path.as_ref() {
                                     let batch_type = if input.input_type == InputType::Xtream {
                                         InputType::XtreamBatch
-                                    } else if input.input_type == InputType::M3u {
-                                        InputType::M3uBatch
                                     } else {
                                         input.input_type
                                     };
@@ -971,8 +965,6 @@ pub(super) async fn sync_panel_api_for_input_on_boot(
                     if let Some(csv_path) = csv_path.as_ref() {
                         let batch_type = if input.input_type == InputType::Xtream {
                             InputType::XtreamBatch
-                        } else if input.input_type == InputType::M3u {
-                            InputType::M3uBatch
                         } else {
                             input.input_type
                         };

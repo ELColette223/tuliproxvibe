@@ -3,6 +3,7 @@ use shared::utils::sanitize_sensitive_info;
 
 const REDACTED_VALUE: &str = "***";
 
+// Keep masking legacy credentials even when their provider is no longer supported.
 const SENSITIVE_QUERY_KEYS: &[&str] = &[
     "token",
     "access_token",

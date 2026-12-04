@@ -45,7 +45,7 @@ This is the schema of the template, `plugins/examples/template/config-schema.jso
 ## Supported schema subset
 
 The validator in `shared/src/utils/plugin_schema.rs` accepts a subset of JSON Schema. The server checks settings and
-rpc payloads with it, and the source editor checks the `plugin_config` of an input or output with the same code
+rpc payloads with it, and the source editor checks the `plugin_config` of a plugin output with the same code
 before it applies the form, so both report the same violations.
 
 - Types: `string`, `number`, `integer`, `boolean`, `null`, `object`, `array`. A list of one type and `null`
@@ -70,8 +70,8 @@ Use `properties` for every field. Keep one flat object or a small nested one, as
 
 ### How the form renders a schema
 
-`SchemaForm` (`frontend/src/app/components/plugins/schema_form.rs`) renders the plugin's settings and its input and
-output forms. Fields appear in the order the schema lists them. A string is a text box (`format: email`, `uri` and
+`SchemaForm` (`frontend/src/app/components/plugins/schema_form.rs`) renders the plugin's settings and its output forms.
+Fields appear in the order the schema lists them. A string is a text box (`format: email`, `uri` and
 `date` use the browser's matching input), an integer or number a number box, a boolean a switch, an `enum` a select,
 an array of scalars a tag list, an array whose `items` is an `enum` a multi-select, and an object a collapsible group,
 which may hold further groups. An array of objects or of arrays is not rendered.
@@ -288,136 +288,70 @@ The DTO is `PluginConfigExtensionDto` in `shared/src/model/plugins_dto.rs`.
 <!-- UNVERIFIED: how the web UI renders an extension inside its section. The manifest side is checked in code and in
 unit tests. The rendering is frontend behaviour that this page did not exercise in a browser. -->
 
-## Input and output forms
+<a id="input-and-output-forms"></a>
 
-A plugin that provides a `type: plugin` input or output can describe the fields its own instances need with
-`ui.input_form` and `ui.output_form`.
+## Output forms
+
+A plugin with `output.render` can describe per-output settings using `ui.output_form`. For example, in its manifest:
 
 ```yaml
+provides: { output_format: line-list }
+hooks: [output.render]
 ui:
-  input_form:
-    - id: main            # shown inside the host's Main panel
-      schema: forms/input.json
-    - id: options         # shown inside the host's Options panel
-      schema: forms/options.json
-    - id: filters         # a panel of its own, titled by the plugin
-      title_key: form.filters
-      schema: forms/filters.json
   output_form:
     - id: main
       schema: forms/output.json
+    - id: layout
+      title_key: form.layout
+      schema: forms/layout.json
 ```
 
-- Each entry has an `id`, a package-relative `schema`, and optionally a `title` or `title_key`. Ids are kebab case and
-  unique per form.
-- `icon` names an icon of the web UI's icon set for the panel's sidebar entry (the default is `Options`; the Main
-  panel keeps the host's icon). `description` or `description_key` is shown above the section's fields.
-- `actions` adds buttons under the section's fields, see [Form actions](#form-actions).
-- The schema is the same draft 2020-12 subset `SchemaForm` renders and the settings schemas use: an object schema,
-  no `oneOf`/`anyOf`/`allOf`/`$ref`/conditional keywords, the UI hints of
-  [How the form renders a schema](#how-the-form-renders-a-schema), and a `title`/`description` that is a locale key
-  is translated.
-- When the user applies the form, every value they left alone that has a `default` is filled in, and the whole
-  `plugin_config` is checked against all of the form's sections together. A violation keeps the form open, switches
-  to the panel of the first one and shows each message under its field; the messages then follow the user's edits.
-- `main` and `options` extend the host's own panels. The host always shows the fields every input or output has:
-  for an input the plugin, name, enabled, sequential group, max connections, priority, cache duration, url and playback
-  provider; for an output the plugin, file name and filter. Any other id adds a panel after them.
-- Secrets in input forms: `writeOnly: true` (or `format: password`) is supported on string properties in
-  `ui.input_form`. Secret properties must not carry a `default`. The values are stored in `source.yml` under the
-  input's `plugin_config`. On read routes, the API masks stored literal secrets with `********` (`REDACTED_SECRET`).
-  On save, a masked sentinel value is merged with the stored value from `source.yml`; entering a new literal string
-  produces a literal secret warning in the log. Values referencing `${env:VAR}` are kept as references in the API and
-  are resolved when handed to the plugin (during fetch, resolve, or RPC input context). The host scrubs these
-  credentials, secret-looking options, and `writeOnly` form secrets from guest RPC results and MCP tool answers. It
-  also redacts them from guest log lines during RPC calls, catalog updates (`fetch-catalog`), and media resolution
-  (`resolve-stream`, `resolve-image`). Output forms (`ui.output_form`) keep refusing secrets: a target secret belongs
-  in the plugin's settings.
-- Dynamic options via `x-options-rpc`: A string property in `ui.input_form` can specify `"x-options-rpc": "<export>"`.
-  The named export must exist in `ui.rpc_exports`, have `kind: read`, and specify `input_scoped: true`. The export
-  returns a list of option objects `[{"value": string, "label": string}]` (or `{"options": [...]}`). The host caps
-  the list at 1000 items and caps string lengths at 1024 characters. In the web UI, the field renders as a select dropdown
-  with on-demand loading and a refresh button; if the RPC call fails or returns an invalid shape, the field falls back
-  to a plain text input so typed values remain usable. The current unsaved form fields are passed as `input_draft`.
-  A call with `input_draft` needs the permission to edit sources (`403` otherwise). Masked secrets in a draft are
-  filled in from the stored input of the same name and plugin only while the draft's `url` equals the stored `url`;
-  otherwise they are empty, so a changed URL never receives a saved secret.
+- Each section has a unique kebab-case `id` and a package-relative `schema`. `title` or `title_key`, `icon`,
+  `description` or `description_key`, and [actions](#form-actions) are optional.
+- The form uses the [same JSON Schema subset as plugin settings](#supported-schema-subset). The host applies field
+  defaults and validates `plugin_config` against all sections before saving. Errors appear under the relevant fields.
+- `main` and `options` extend the host's panels. The standard Plugin, File name and Filter fields remain available.
+- Output forms reject secrets. Store deployment-wide values and secrets in the plugin's settings instead.
 
-The values are stored per input or output, in `plugin_config`:
+The target stores per-output values under `plugin_config` in `source.yml`:
 
 ```yaml
-inputs:
-  - name: youtube-news
-    type: plugin
-    plugin: youtube-input
-    url: "https://www.youtube.com/@tagesschau"
+output:
+  - type: plugin
+    plugin: line-list
+    filename: channels.txt
     plugin_config:
-      mode: live_only
-      max_uploads: 5
+      include_groups: true
 ```
 
-The host hands them to the plugin as `input-request.options` / `output-request.options`, which the ABI already
-carries. A string value keeps its text, any other value is its JSON text (`true`, `10`, `["a"]`), and a nested object
-is flattened with dotted keys, so `auth.user` arrives as one option named `auth.user`. The plugin reads the keys it
-declares; unknown keys are the plugin's to ignore.
-
-A list therefore arrives as its JSON text, not as a repeated option: `["https://a","https://b"]` is one option named
-after the property. A plugin that declares an array field parses it (`serde_json::from_str::<Vec<String>>`), so it
-should accept a plain comma-separated string as well — hand-written YAML often uses one.
-
-The usual split: values that describe the deployment belong in the plugin's settings, values that describe one input or
-output in its form. A plugin whose whole configuration is per-instance declares no settings schema at all — then the
-Plugin Manager's settings dialog says so and points at the input form, and `GET …/settings` returns `schema: null`.
-`youtube-input` works this way: every field it needs is on each input.
-
-Declaring a field both as a setting and in the form is supported: the setting is the default, an empty field keeps it,
-and the plugin writes that fallback. Host-side settings are never plugin settings — the update policy and the boot
-update budget live in `plugins:`, not in a package.
+The renderer receives these in `output-request.options`: string values are passed as text, other values as JSON text,
+and nested objects are flattened into dotted keys (`layout.separator`, for example). The plugin decides how settings
+and per-output options interact.
 
 ## Source editor tiles
 
-Every enabled input provider (`input.fetch`) gets its own tile in the **Inputs** group of the source editor sidebar,
-and every enabled output renderer (`output.render`) one in the **Output** group. Dropping the tile, or tapping it on a
-phone, adds a `type: plugin` input or output that already names the plugin, so its form opens with the plugin's
-fields. The plugin can still be changed in the form's **Plugin** field.
+Each enabled `output.render` plugin gets a tile in the editor's **Output** group. Selecting the tile adds a `type: plugin`
+output with the plugin already filled in. The Plugin field can select a different renderer.
 
-The tile works without any manifest entry: it is titled with the plugin's `name` and its tooltip is the plugin's
-`description`. `ui.input_tile` and `ui.output_tile` change that:
+The tile defaults to the plugin's name and description. Override them with `ui.output_tile`:
 
 ```yaml
 ui:
   locales: [en, de]
-  input_tile:
-    title: YouTube              # at most 40 characters; default: the plugin's name
-    title_key: tile.title       # translated title, from ui/locales
-    icon: PlayCircle            # an icon name of the web UI's icon set
-    description: Channels, playlists and live streams   # tooltip; default: the plugin's description
+  output_tile:
+    title: Channel list
+    title_key: tile.title
+    icon: Playlist
+    description: Render a text channel list
     description_key: tile.description
 ```
 
-- Every field is optional. `title` must not contain control characters. The tooltip is cut at 512 characters.
-- `title_key` and `description_key` need `ui.locales`, like every other key.
-- `ui.input_tile` needs the hook `input.fetch` and `ui.output_tile` needs `output.render`; a manifest that declares one
-  without its hook is refused.
-- `icon` names an icon the web UI already has (for example `PlayCircle`, `Live`, `Movie`, `Playlist`, `Streams`). An
-  unknown name shows no icon; it is never loaded as an image.
-- A disabled or failed provider has no tile. When the list of plugins is loaded and no provider is installed, the
-  group shows a greyed-out **Plugin** tile with a note instead. Until the list is loaded, and for a user who may not
-  read the system, the generic **Plugin** tile stays, with the plugin chosen in the form.
+Each field is optional. Titles are at most 40 characters with no control characters; tooltips are capped at 512
+characters. Locale keys need `ui.locales`, and an unrecognized Web UI icon is ignored. `ui.output_tile` requires
+`output.render`. `GET /api/v1/plugins/ui` includes the renderer tile as `outputTile`.
 
-On the canvas a plugin block shows the plugin's tile title where other blocks show their type. A block whose plugin
-cannot run gets a red badge and a dashed border, and its tooltip says why: no plugin chosen, the plugin is not
-installed (or not loaded), it is disabled or failed, or it no longer provides inputs or outputs. The block is kept as
-it is, and saving still goes through the server's own check.
-
-`GET /api/v1/plugins/ui` lists every input and output provider, with or without a `ui:` part, and sends the resolved
-tile as `inputTile` / `outputTile` (`PluginSourceTileDto` in `shared/src/model/plugins_dto.rs`).
-
-This is not the `source-editor-tile` [contribution slot](./custom-ui.md#slots): that one is a sandboxed frame on the
-canvas, shared by every contributing plugin, and is not an input or output.
-
-`plugin_config` is refused on any other input type, and a plugin input still rejects the built-in downloader fields
-(aliases, `media_server`, `panel_api`, `stalker`, provider failover definitions).
+This tile is distinct from the `source-editor-tile` [contribution slot](./custom-ui.md#slots), which adds a sandboxed
+frame to the canvas rather than a target output block.
 
 ## Config tabs
 
@@ -432,26 +366,27 @@ canvas, shared by every contributing plugin, and is not an input or output.
 ### Form actions
 
 A section can carry buttons that call one of the plugin's [rpc exports](./custom-ui.md#rpc_exports) with the values the form holds
-now, before they are saved, for example to test a connection or to preview what an input would fetch.
+now, before they are saved, for example to preview an output format.
 
 ```yaml
-hooks: [input.fetch, rpc.call]
+provides: { output_format: line-list }
+hooks: [output.render, rpc.call]
 ui:
   rpc_exports:
-    - { name: check-channel, kind: read }
-  input_form:
+    - { name: preview, kind: read }
+  output_form:
     - id: main
-      schema: forms/input.json
+      schema: forms/output.json
       actions:
-        - id: check
-          title: Check channel
-          title_key: form.check
-          rpc: check-channel
+        - id: preview
+          title: Preview output
+          title_key: form.preview
+          rpc: preview
 ```
 
 - `id` is kebab case and unique in the section, `title` (at most 40 characters) is required, `title_key` translates it,
   and `rpc` must name an entry of `ui.rpc_exports`.
-- The payload is `{"form": "input" | "output", "section": "<section id>", "action": "<action id>", "config": {…}}`,
+- The payload is `{"form": "output", "section": "<section id>", "action": "<action id>", "config": {…}}`,
   with `config` the unsaved `plugin_config`. An export with an `input_schema` must accept that shape.
 - The answer is shown under the buttons: a string as text, `{"message": "…", "ok": false}` as its message (an error
   when `ok` is `false`), `null` as "Done.", anything else as formatted JSON. Line breaks in a text answer are kept.

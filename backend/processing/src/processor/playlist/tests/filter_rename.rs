@@ -163,12 +163,10 @@ fn filter_skipped_clusters_removes_cached_groups() {
 #[test]
 fn quality_rejection_keeps_a_usable_input_ready() {
     let mut result = InputDownloadResult {
-        authoritative_library: false,
         errors: Vec::new(),
         source: MemoryPlaylistSource::new(vec![test_group(XtreamCluster::Video, "retained-vod", "provider-a")])
             .into_source(),
         storage_error: None,
-        partial: false,
         quality_rejections: vec![ClusterUpdateRejection {
             cluster: XtreamCluster::Video,
             current_count: 12_543,
@@ -183,19 +181,13 @@ fn quality_rejection_keeps_a_usable_input_ready() {
 
     assert_eq!(result.job_state(), InputJobState::Ready);
     assert!(result.errors.is_empty());
-    assert!(!result.partial);
     assert_eq!(result.quality_rejections.len(), 1);
 }
 
 #[test]
-fn quality_rejection_marks_the_run_partial_without_reusing_stalker_partial() {
+fn quality_rejection_makes_run_partial_without_technical_failure() {
     let quality_rejection = PlaylistRunSignals { has_quality_rejections: true, ..PlaylistRunSignals::default() };
-    assert!(!quality_rejection.has_pending_stalker_refresh);
     assert_eq!(quality_rejection.state(), PlaylistUpdateState::Partial);
-
-    let stalker_partial = PlaylistRunSignals { has_pending_stalker_refresh: true, ..PlaylistRunSignals::default() };
-    assert!(!stalker_partial.has_quality_rejections);
-    assert_eq!(stalker_partial.state(), PlaylistUpdateState::Partial);
 
     let technical_failure = PlaylistRunSignals { has_error: true, ..quality_rejection };
     assert_eq!(technical_failure.state(), PlaylistUpdateState::Failure);

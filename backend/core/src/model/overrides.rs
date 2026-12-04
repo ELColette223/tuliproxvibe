@@ -1,49 +1,9 @@
 use crate::model::ConfigInput;
-use shared::{
-    model::{
-        FieldDelta, InputType, ItemOverride, LiveStreamProperties, OverrideItemKind, PlaylistItemHeader,
-        PlaylistItemType, SeriesStreamProperties, StreamProperties, VideoStreamProperties,
-    },
-    utils::{extract_id_from_url, extract_numeric_id_from_url, override_url_hash},
+use shared::model::{
+    FieldDelta, ItemOverride, LiveStreamProperties, OverrideItemKind, PlaylistItemHeader, PlaylistItemType,
+    SeriesStreamProperties, StreamProperties, VideoStreamProperties,
 };
 use std::{collections::HashMap, sync::Arc};
-use url::Url;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum IdSource {
-    Provider,
-    UrlNumeric,
-    Attribute,
-    UrlHash,
-}
-
-#[inline]
-fn is_short_hash_shape(s: &str) -> bool { s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()) }
-
-/// Classifies the identity origin of an item from its id, url, and input type.
-pub fn classify_id_parts(id: &str, url: &str, input_type: InputType) -> IdSource {
-    if !input_type.is_m3u() {
-        return IdSource::Provider;
-    }
-    let numeric_url_id = extract_numeric_id_from_url(url);
-    if let Some(num) = numeric_url_id.filter(|&id| id > 0) {
-        if id.parse::<u32>().ok() == Some(num) {
-            return IdSource::UrlNumeric;
-        }
-    } else if numeric_url_id == Some(0) && id == "0" {
-        return IdSource::UrlHash;
-    }
-
-    if is_short_hash_shape(id) && id == extract_id_from_url(url) {
-        return IdSource::UrlHash;
-    }
-    IdSource::Attribute
-}
-
-/// Classifies the identity origin of an item header.
-pub fn classify_id(header: &PlaylistItemHeader, input_type: InputType) -> IdSource {
-    classify_id_parts(&header.id, &header.url, input_type)
-}
 
 /// The identity of an item override within a parent input.
 ///
@@ -61,36 +21,9 @@ impl OverrideKey {
     pub fn new(kind: OverrideItemKind, id: impl Into<Arc<str>>) -> Self { Self { kind, id: id.into() } }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ParentInfo {
-    parent_name: Arc<str>,
-    input_type: InputType,
-    credentials: Arc<[Arc<str>]>,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct InputAliasMap {
-    runtime_to_parent: HashMap<Arc<str>, Arc<ParentInfo>>,
-}
-
-fn extract_query_credentials(url: &str, creds: &mut Vec<Arc<str>>) {
-    if let Ok(parsed) = Url::parse(url) {
-        for (k, v) in parsed.query_pairs() {
-            let v_trim = v.trim();
-            if (k.eq_ignore_ascii_case("username") || k.eq_ignore_ascii_case("password")) && !v_trim.is_empty() {
-                creds.push(Arc::from(v_trim));
-            }
-        }
-    } else if let Some((_path, query)) = url.split_once('?') {
-        for pair in query.split('&') {
-            if let Some((k, v)) = pair.split_once('=') {
-                let v_trim = v.trim();
-                if (k.eq_ignore_ascii_case("username") || k.eq_ignore_ascii_case("password")) && !v_trim.is_empty() {
-                    creds.push(Arc::from(v_trim));
-                }
-            }
-        }
-    }
+    runtime_to_parent: HashMap<Arc<str>, Arc<str>>,
 }
 
 impl InputAliasMap {
@@ -98,58 +31,11 @@ impl InputAliasMap {
         let mut runtime_to_parent = HashMap::new();
 
         for input in inputs {
-            let mut creds: Vec<Arc<str>> = Vec::new();
-
-            if let Some(ref u) = input.username {
-                let u_trim = u.trim();
-                if !u_trim.is_empty() {
-                    creds.push(Arc::from(u_trim));
-                }
-            }
-            if let Some(ref p) = input.password {
-                let p_trim = p.trim();
-                if !p_trim.is_empty() {
-                    creds.push(Arc::from(p_trim));
-                }
-            }
-            extract_query_credentials(&input.url, &mut creds);
+            runtime_to_parent.insert(Arc::clone(&input.name), Arc::clone(&input.name));
 
             if let Some(ref aliases) = input.aliases {
                 for alias in aliases {
-                    if let Some(ref u) = alias.username {
-                        let u_trim = u.trim();
-                        if !u_trim.is_empty() {
-                            creds.push(Arc::from(u_trim));
-                        }
-                    }
-                    if let Some(ref p) = alias.password {
-                        let p_trim = p.trim();
-                        if !p_trim.is_empty() {
-                            creds.push(Arc::from(p_trim));
-                        }
-                    }
-                    extract_query_credentials(&alias.url, &mut creds);
-                }
-            }
-
-            let mut unique_creds = Vec::new();
-            for c in creds {
-                if !unique_creds.iter().any(|existing: &Arc<str>| existing.as_ref() == c.as_ref()) {
-                    unique_creds.push(c);
-                }
-            }
-
-            let parent_info = Arc::new(ParentInfo {
-                parent_name: Arc::clone(&input.name),
-                input_type: input.input_type,
-                credentials: unique_creds.into(),
-            });
-
-            runtime_to_parent.insert(Arc::clone(&input.name), Arc::clone(&parent_info));
-
-            if let Some(ref aliases) = input.aliases {
-                for alias in aliases {
-                    runtime_to_parent.insert(Arc::clone(&alias.name), Arc::clone(&parent_info));
+                    runtime_to_parent.insert(Arc::clone(&alias.name), Arc::clone(&input.name));
                 }
             }
         }
@@ -157,27 +43,13 @@ impl InputAliasMap {
         Self { runtime_to_parent }
     }
 
-    pub fn parent_of(&self, runtime: &str) -> Option<&str> {
-        self.runtime_to_parent.get(runtime).map(|info| info.parent_name.as_ref())
-    }
-
-    pub fn credentials_for(&self, runtime: &str) -> Option<&[Arc<str>]> {
-        self.runtime_to_parent.get(runtime).map(|info| &info.credentials[..])
-    }
-
-    pub fn input_type_of(&self, runtime: &str) -> Option<InputType> {
-        self.runtime_to_parent.get(runtime).map(|info| info.input_type)
-    }
-
-    pub fn parent_info(&self, runtime: &str) -> Option<(&str, &[Arc<str>])> {
-        self.runtime_to_parent.get(runtime).map(|info| (info.parent_name.as_ref(), &info.credentials[..]))
-    }
+    pub fn parent_of(&self, runtime: &str) -> Option<&str> { self.runtime_to_parent.get(runtime).map(AsRef::as_ref) }
 }
 
-/// Computes the override key for an item from its id, url, input name, item type, and alias map.
+/// Computes the override key for an item from its id, input name, item type, and alias map.
 pub fn override_key_for(
     id: &Arc<str>,
-    url: &str,
+    _url: &str,
     input_name: &str,
     item_type: PlaylistItemType,
     aliases: &InputAliasMap,
@@ -185,21 +57,9 @@ pub fn override_key_for(
     if id.is_empty() {
         return None;
     }
-    let parent_info = aliases.runtime_to_parent.get(input_name)?;
-
-    let id_source = classify_id_parts(id, url, parent_info.input_type);
-    let key_id = if id_source == IdSource::UrlHash {
-        let Some(hash) = override_url_hash(url, &parent_info.credentials[..]) else {
-            log::debug!("Failed to compute canonical override url hash for item {id}");
-            return None;
-        };
-        Arc::from(hash.as_str())
-    } else {
-        Arc::clone(id)
-    };
-
+    aliases.parent_of(input_name)?;
     let kind = OverrideItemKind::from(item_type);
-    Some(OverrideKey { kind, id: key_id })
+    Some(OverrideKey { kind, id: Arc::clone(id) })
 }
 
 /// Computes the override key for a playlist item header.

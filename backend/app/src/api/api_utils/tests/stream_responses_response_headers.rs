@@ -106,10 +106,10 @@ fn session_headers_are_dropped_when_allocation_leaves_owner_or_forced_provider()
 
 #[test]
 fn media_server_playback_urls_are_proxy_only_redirect_guard_candidates() {
-    let plex_input = ConfigInput { input_type: InputType::Plex, ..ConfigInput::default() };
+    let plex_input = ConfigInput { input_type: InputType::Jellyfin, ..ConfigInput::default() };
     let emby_input = ConfigInput { input_type: InputType::Emby, ..ConfigInput::default() };
     let jellyfin_input = ConfigInput { input_type: InputType::Jellyfin, ..ConfigInput::default() };
-    let m3u_input = ConfigInput { input_type: InputType::M3u, ..ConfigInput::default() };
+    let m3u_input = ConfigInput { input_type: InputType::Xtream, ..ConfigInput::default() };
 
     assert!(is_media_server_playback_url(
         &plex_input,
@@ -143,7 +143,7 @@ fn media_server_playback_urls_are_proxy_only_redirect_guard_candidates() {
 fn test_resolve_request_url_for_logging_respects_sanitization_setting() {
     let _sanitize = crate::api::model::lock_sanitize_flag(true);
 
-    let m3u_input = ConfigInput { input_type: InputType::M3u, ..ConfigInput::default() };
+    let m3u_input = ConfigInput { input_type: InputType::Xtream, ..ConfigInput::default() };
     let media_ref = "media-server://plex/server/rating?part_key=%2Flibrary%2Fparts%2Fsecret_key";
     let standard_url = "http://provider.example/live/stream.m3u8";
     let transport_stream_url = "http://provider.example/session/auth-path/stream.ts?opaque=synthetic-opaque";

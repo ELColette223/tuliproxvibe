@@ -1,0 +1,406 @@
+[
+  {
+    "progress": [
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 8,
+        "target": "xtream",
+        "message": "Input 'xtream' cluster 'live' rejected: current=100 candidate=1 threshold=95 quality=1; retaining previous cluster"
+      },
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 8,
+        "state": "Partial",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true,
+              "source": "provider",
+              "baseline_count": 100,
+              "candidate_count": 1,
+              "active_count": 100,
+              "threshold": 95,
+              "quality": 1,
+              "decision": "rejected",
+              "technical_state": "succeeded"
+            },
+            {
+              "cluster": "Video",
+              "requested": false
+            },
+            {
+              "cluster": "Series",
+              "requested": false
+            }
+          ]
+        },
+        "detail": "input_completed_partially",
+        "target": "xtream",
+        "message": "Input 'xtream' completed partially"
+      },
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 7,
+        "state": "Partial",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true
+            },
+            {
+              "cluster": "Video",
+              "requested": true,
+              "source": "provider",
+              "candidate_count": 0,
+              "active_count": 0,
+              "decision": "accepted",
+              "technical_state": "succeeded"
+            },
+            {
+              "cluster": "Series",
+              "requested": true,
+              "source": "provider",
+              "candidate_count": 0,
+              "active_count": 0,
+              "decision": "accepted",
+              "technical_state": "succeeded"
+            }
+          ],
+          "source": "provider"
+        },
+        "detail": "input_completed_partially",
+        "target": "companion",
+        "message": "Input 'companion' completed partially"
+      },
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 9,
+        "state": "Failure",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            },
+            {
+              "cluster": "Video",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            },
+            {
+              "cluster": "Series",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            }
+          ]
+        },
+        "detail": "input_failed",
+        "failure_reason": "repository Network error: can't read input url:",
+        "target": "failed-companion",
+        "message": "Input 'failed-companion' failed during update"
+      }
+    ],
+    "completed": {
+      "run_id": "xtream-completion-run",
+      "execution_order": 1,
+      "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+      "state": "Failure"
+    },
+    "persisted_input_result": {
+      "state": "Partial",
+      "timestamp": 1
+    }
+  },
+  {
+    "progress": [
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 8,
+        "state": "Success",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true,
+              "source": "provider",
+              "baseline_count": 100,
+              "candidate_count": 100,
+              "active_count": 100,
+              "threshold": 95,
+              "quality": 100,
+              "decision": "accepted",
+              "technical_state": "succeeded"
+            },
+            {
+              "cluster": "Video",
+              "requested": false
+            },
+            {
+              "cluster": "Series",
+              "requested": false
+            }
+          ]
+        },
+        "detail": "input_completed_successfully",
+        "target": "xtream",
+        "message": "Input 'xtream' completed successfully"
+      },
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 7,
+        "state": "Success",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true
+            },
+            {
+              "cluster": "Video",
+              "requested": true,
+              "source": "provider",
+              "candidate_count": 0,
+              "active_count": 0,
+              "decision": "accepted",
+              "technical_state": "succeeded"
+            },
+            {
+              "cluster": "Series",
+              "requested": true,
+              "source": "provider",
+              "candidate_count": 0,
+              "active_count": 0,
+              "decision": "accepted",
+              "technical_state": "succeeded"
+            }
+          ],
+          "source": "provider"
+        },
+        "detail": "input_completed_successfully",
+        "target": "companion",
+        "message": "Input 'companion' completed successfully"
+      },
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 9,
+        "state": "Failure",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            },
+            {
+              "cluster": "Video",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            },
+            {
+              "cluster": "Series",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            }
+          ]
+        },
+        "detail": "input_failed",
+        "failure_reason": "repository Network error: can't read input url:",
+        "target": "failed-companion",
+        "message": "Input 'failed-companion' failed during update"
+      }
+    ],
+    "completed": {
+      "run_id": "xtream-completion-run",
+      "execution_order": 1,
+      "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+      "state": "Failure"
+    },
+    "persisted_input_result": {
+      "state": "Success",
+      "timestamp": 1
+    }
+  },
+  {
+    "progress": [
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 8,
+        "state": "Failure",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true,
+              "source": "provider",
+              "threshold": 95,
+              "decision": "technical_error",
+              "technical_state": "failed"
+            },
+            {
+              "cluster": "Video",
+              "requested": false
+            },
+            {
+              "cluster": "Series",
+              "requested": false
+            }
+          ]
+        },
+        "detail": "input_failed",
+        "failure_reason": "repository XTream error: Failed to map to xtream streams live for input xtream: expected ident at line 1 column 2",
+        "target": "xtream",
+        "message": "Input 'xtream' failed during update"
+      },
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 7,
+        "state": "Failure",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true,
+              "source": "provider",
+              "candidate_count": 1,
+              "decision": "accepted"
+            },
+            {
+              "cluster": "Video",
+              "requested": true,
+              "source": "provider",
+              "candidate_count": 0,
+              "decision": "accepted"
+            },
+            {
+              "cluster": "Series",
+              "requested": true,
+              "source": "provider",
+              "candidate_count": 0,
+              "decision": "accepted"
+            }
+          ],
+          "source": "provider"
+        },
+        "detail": "input_failed",
+        "failure_reason": "repository XTream error: Failed to map to xtream streams live for input xtream: expected ident at line 1 column 2",
+        "target": "companion",
+        "message": "Input 'companion' failed during update"
+      },
+      {
+        "run_id": "xtream-completion-run",
+        "execution_order": 1,
+        "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+        "input_id": 9,
+        "state": "Failure",
+        "input_telemetry": {
+          "refresh_policy": {
+            "cache": "respect",
+            "quality": "enforce"
+          },
+          "clusters": [
+            {
+              "cluster": "Live",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            },
+            {
+              "cluster": "Video",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            },
+            {
+              "cluster": "Series",
+              "requested": true,
+              "source": "provider",
+              "decision": "technical_error",
+              "technical_state": "failed"
+            }
+          ]
+        },
+        "detail": "input_failed",
+        "failure_reason": "repository Network error: can't read input url:",
+        "target": "failed-companion",
+        "message": "Input 'failed-companion' failed during update"
+      }
+    ],
+    "completed": {
+      "run_id": "xtream-completion-run",
+      "execution_order": 1,
+      "scope_revision": "\"b38f38ff8be03c9377508c7980eac8c5961348d4e0c01b34c746b9c6c095a08a\"",
+      "state": "Failure"
+    },
+    "persisted_input_result": {
+      "state": "Failure",
+      "timestamp": 1
+    }
+  }
+]

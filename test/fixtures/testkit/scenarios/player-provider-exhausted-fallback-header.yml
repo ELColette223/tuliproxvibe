@@ -24,8 +24,8 @@ actors:
     user_agent: tuliprox-testkit/viewer-c
     client_ip: { mode: forwarded, value: 10.30.0.12 }
 channels:
-  channel-x: { origin_marker: 17, protocol: m3u }
-  channel-y: { origin_marker: 18, protocol: m3u }
+  channel-x: { origin_marker: 17, protocol: xtream_ts }
+  channel-y: { origin_marker: 18, protocol: xtream_ts }
 steps:
   - command_id: start-viewer-a
     start:

@@ -193,26 +193,6 @@ $port-size: 10px;
     background-color: var(--brick-input-xtream-background-color);
   }
 
-  &-InputM3u   {
-    border-color: var(--brick-input-m3u-border-color);
-    background-color: var(--brick-input-m3u-background-color);
-  }
-
-  &-InputLibrary {
-    border-color: var(--brick-input-library-border-color);
-    background-color: var(--brick-input-library-background-color);
-  }
-
-  &-InputStaged {
-    border-color: var(--brick-input-staged-border-color);
-    background-color: var(--brick-input-staged-background-color);
-  }
-
-  &-InputStalker {
-    border-color: var(--brick-input-stalker-border-color);
-    background-color: var(--brick-input-stalker-background-color);
-  }
-
   &-InputMediaServer,
   &-InputJellyfin {
     border-color: var(--brick-input-jellyfin-border-color);
@@ -222,15 +202,6 @@ $port-size: 10px;
   &-InputEmby {
     border-color: var(--brick-input-emby-border-color);
     background-color: var(--brick-input-emby-background-color);
-  }
-
-  &-InputPlex {
-    border-color: var(--brick-input-plex-border-color);
-    background-color: var(--brick-input-plex-background-color);
-  }
-  &-InputPlugin {
-    border-color: var(--brick-plugin-border-color);
-    background-color: var(--brick-plugin-background-color);
   }
 
   &-Target {
@@ -334,21 +305,6 @@ $port-size: 10px;
     @include brick-handle-input-color(var(--brick-input-xtream-background-color), var(--brick-input-xtream-border-color));
   }
 
-  &-InputM3u {
-    @include brick-handle-input-color(var(--brick-input-m3u-background-color), var(--brick-input-m3u-border-color));
-  }
-
-  &-InputLibrary {
-    @include brick-handle-input-color(var(--brick-input-library-background-color), var(--brick-input-library-border-color));
-  }
-
-  &-InputStaged {
-    @include brick-handle-input-color(var(--brick-input-staged-background-color), var(--brick-input-staged-border-color));
-  }
-
-  &-InputStalker {
-    @include brick-handle-input-color(var(--brick-input-stalker-background-color), var(--brick-input-stalker-border-color));
-  }
   &-InputMediaServer,
   &-InputJellyfin {
     @include brick-handle-input-color(var(--brick-input-jellyfin-background-color), var(--brick-input-jellyfin-border-color));
@@ -356,13 +312,6 @@ $port-size: 10px;
 
   &-InputEmby {
     @include brick-handle-input-color(var(--brick-input-emby-background-color), var(--brick-input-emby-border-color));
-  }
-
-  &-InputPlex {
-    @include brick-handle-input-color(var(--brick-input-plex-background-color), var(--brick-input-plex-border-color));
-  }
-  &-InputPlugin {
-    @include brick-handle-input-color(var(--brick-plugin-background-color), var(--brick-plugin-border-color));
   }
 
   &-Target {

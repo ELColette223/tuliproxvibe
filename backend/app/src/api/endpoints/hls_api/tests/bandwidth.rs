@@ -44,7 +44,7 @@ pub(in crate::api::endpoints::hls_api::tests) fn prepare_test_live_bitrate_repos
 ) {
     let storage_path =
         crate::repository::build_input_storage_path(&input.name, storage_root.to_string_lossy().as_ref());
-    let database_path = crate::repository::get_input_m3u_playlist_file_path(&storage_path, &input.name);
+    let database_path = crate::repository::xtream_get_file_path(&storage_path, shared::model::XtreamCluster::Live);
     match repository_state {
         TestLiveBitrateRepositoryState::MissingDatabase | TestLiveBitrateRepositoryState::PermanentlyInapplicable => {}
         TestLiveBitrateRepositoryState::RepositoryIoError => {
@@ -56,9 +56,9 @@ pub(in crate::api::endpoints::hls_api::tests) fn prepare_test_live_bitrate_repos
         | TestLiveBitrateRepositoryState::Update => {
             std::fs::create_dir_all(&storage_path).expect("input storage");
             let (stream_ref, stored_bitrate) = match repository_state {
-                TestLiveBitrateRepositoryState::MissingStreamItem => ("different-channel", 0),
-                TestLiveBitrateRepositoryState::ExistingHigher => ("channel-a", 3_000_000),
-                TestLiveBitrateRepositoryState::Update => ("channel-a", 0),
+                TestLiveBitrateRepositoryState::MissingStreamItem => ("43", 0),
+                TestLiveBitrateRepositoryState::ExistingHigher => ("42", 3_000_000),
+                TestLiveBitrateRepositoryState::Update => ("42", 0),
                 TestLiveBitrateRepositoryState::MissingDatabase
                 | TestLiveBitrateRepositoryState::PermanentlyInapplicable
                 | TestLiveBitrateRepositoryState::RepositoryIoError => unreachable!(),
@@ -69,7 +69,8 @@ pub(in crate::api::endpoints::hls_api::tests) fn prepare_test_live_bitrate_repos
                 ..Default::default()
             })));
             let mut tree = crate::repository::BPlusTree::new();
-            tree.insert(Arc::clone(&item.provider_id), item);
+            let key = item.provider_id.parse::<u32>().unwrap();
+            tree.insert(key, shared::model::XtreamPlaylistItem::from(&shared::model::PlaylistItem::from(&item)));
             tree.store(&database_path).expect("input tree");
         }
     }
@@ -80,7 +81,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn prepare_runtime_bandwidth
     input: &ConfigInput,
     manifest_rendered_at_ms: u64,
 ) -> HlsSessionHandle {
-    let origin_source = super::super::build_hls_origin_source(input, "channel-a");
+    let origin_source = super::super::build_hls_origin_source(input, "42");
     let (session, _) = app_state
         .hls
         .proxy
@@ -123,9 +124,9 @@ pub(in crate::api::endpoints::hls_api::tests) async fn hls_runtime_bandwidth_man
         id: 7,
         name: Arc::from(repository_state.input_name()),
         input_type: if matches!(repository_state, TestLiveBitrateRepositoryState::PermanentlyInapplicable) {
-            InputType::Library
+            InputType::Jellyfin
         } else {
-            InputType::M3u
+            InputType::Xtream
         },
         ..ConfigInput::default()
     };
@@ -145,7 +146,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn hls_runtime_bandwidth_man
             "hls-user".to_string(),
             "hls-session-token".to_string(),
             input.id,
-            "channel-a".to_string(),
+            "42".to_string(),
             12345,
             now_ms,
             60_000,
@@ -183,7 +184,7 @@ pub(in crate::api::endpoints::hls_api::tests) async fn hls_runtime_bandwidth_man
         repository_state,
         TestLiveBitrateRepositoryState::ExistingHigher | TestLiveBitrateRepositoryState::Update
     ) {
-        crate::repository::load_input_live_bitrate_bps(&app_state.app_config, &input, "channel-a")
+        crate::repository::load_input_live_bitrate_bps(&app_state.app_config, &input, "42")
             .await
             .expect("stored bitrate read")
     } else {
@@ -245,17 +246,19 @@ async fn hls_runtime_bandwidth_persistence_is_entry_gated_and_deduplicated() {
     let input = ConfigInput {
         id: 7,
         name: Arc::from("runtime-bandwidth-input"),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         ..ConfigInput::default()
     };
     let storage_path = crate::repository::build_input_storage_path(&input.name, temp.path().to_string_lossy().as_ref());
     std::fs::create_dir_all(&storage_path).expect("input storage");
-    let item = test_m3u_hls_item(&input, 12345, "channel-a", "http://origin.test/live.m3u8");
+    let item = test_m3u_hls_item(&input, 12345, "42", "http://origin.test/live.m3u8");
     let mut tree = crate::repository::BPlusTree::new();
-    tree.insert(Arc::clone(&item.provider_id), item);
-    tree.store(&crate::repository::get_input_m3u_playlist_file_path(&storage_path, &input.name)).expect("input tree");
+    let key = item.provider_id.parse::<u32>().unwrap();
+    tree.insert(key, shared::model::XtreamPlaylistItem::from(&shared::model::PlaylistItem::from(&item)));
+    tree.store(&crate::repository::xtream_get_file_path(&storage_path, shared::model::XtreamCluster::Live))
+        .expect("input tree");
 
-    let origin_source = super::super::build_hls_origin_source(&input, "channel-a");
+    let origin_source = super::super::build_hls_origin_source(&input, "42");
     let (session, _) = app_state
         .hls
         .proxy
@@ -285,7 +288,7 @@ async fn hls_runtime_bandwidth_persistence_is_entry_gated_and_deduplicated() {
     )
     .is_none());
     assert_eq!(
-        crate::repository::load_input_live_bitrate_bps(&app_state.app_config, &input, "channel-a")
+        crate::repository::load_input_live_bitrate_bps(&app_state.app_config, &input, "42")
             .await
             .expect("unknown bitrate read"),
         None
@@ -300,7 +303,7 @@ async fn hls_runtime_bandwidth_persistence_is_entry_gated_and_deduplicated() {
     task.await.expect("runtime persistence completion");
 
     assert_eq!(
-        crate::repository::load_input_live_bitrate_bps(&app_state.app_config, &input, "channel-a")
+        crate::repository::load_input_live_bitrate_bps(&app_state.app_config, &input, "42")
             .await
             .expect("persisted bitrate read"),
         Some(2_000_000)
@@ -362,7 +365,7 @@ fn hls_master_playlist_response_diagnostic_reports_complete_response_contract_fo
 #[test]
 fn hls_entry_stream_context_keeps_only_positive_live_bitrate() {
     let input = ConfigInput { name: Arc::from("m3u-input"), ..ConfigInput::default() };
-    let mut item = test_m3u_hls_item(&input, 1001, "channel-a", "http://origin.example.com/live.m3u8");
+    let mut item = test_m3u_hls_item(&input, 1001, "42", "http://origin.example.com/live.m3u8");
     item.additional_properties = Some(StreamProperties::Live(Box::new(shared::model::LiveStreamProperties {
         bitrate: 2_500_000,
         ..shared::model::LiveStreamProperties::default()
@@ -370,7 +373,7 @@ fn hls_entry_stream_context_keeps_only_positive_live_bitrate() {
 
     let context = super::super::HlsEntryStreamContext::from_playlist_item(&item).expect("entry stream context");
     assert_eq!(context.virtual_id(), 1001);
-    assert_eq!(context.stream_ref(), "channel-a");
+    assert_eq!(context.stream_ref(), "42");
     assert_eq!(context.known_bitrate_bps(), Some(2_500_000));
 
     if let Some(StreamProperties::Live(properties)) = item.additional_properties.as_mut() {
@@ -395,25 +398,25 @@ async fn hls_cache_entry_prefers_item_bitrate_then_loads_db_without_target_rebui
     let mut user = ProxyUserCredentials::default();
     user.username = "hls-user".to_string();
     let input =
-        ConfigInput { id: 9, name: Arc::from("m3u-input"), input_type: InputType::M3u, ..ConfigInput::default() };
-    let mut stored_item = test_m3u_hls_item(&input, 70001, "channel-a", "http://origin.example.com/live.m3u8");
+        ConfigInput { id: 9, name: Arc::from("m3u-input"), input_type: InputType::Xtream, ..ConfigInput::default() };
+    let mut stored_item = test_m3u_hls_item(&input, 70001, "42", "http://origin.example.com/live.m3u8");
     stored_item.additional_properties = Some(StreamProperties::Live(Box::new(shared::model::LiveStreamProperties {
         bitrate: 2_500_000,
         ..shared::model::LiveStreamProperties::default()
     })));
     let input_storage = crate::repository::build_input_storage_path(&input.name, &temp.path().to_string_lossy());
     std::fs::create_dir_all(&input_storage).expect("input storage");
-    let db_path = crate::repository::get_input_m3u_playlist_file_path(&input_storage, &input.name);
+    let db_path = crate::repository::xtream_get_file_path(&input_storage, shared::model::XtreamCluster::Live);
     let mut tree = crate::repository::BPlusTree::new();
-    tree.insert(Arc::<str>::from("channel-a"), stored_item);
-    tree.store(&db_path).expect("input M3U metadata");
+    tree.insert(42, shared::model::XtreamPlaylistItem::from(&shared::model::PlaylistItem::from(&stored_item)));
+    tree.store(&db_path).expect("input Xtream metadata");
     let request_url = "http://origin.example.com/live.m3u8";
 
     let db_response = super::super::create_hls_cache_entry_master_playlist_response(
         &app_state,
         &test_fingerprint(),
         &user,
-        super::super::build_hls_origin_source(&input, "channel-a"),
+        super::super::build_hls_origin_source(&input, "42"),
         70001,
         None,
         None,
@@ -442,7 +445,7 @@ async fn hls_cache_entry_prefers_item_bitrate_then_loads_db_without_target_rebui
         &app_state,
         &test_fingerprint_with_addr(test_addr_with_port(55127)),
         &user,
-        super::super::build_hls_origin_source(&input, "channel-a"),
+        super::super::build_hls_origin_source(&input, "42"),
         70001,
         None,
         Some(3_000_000),
@@ -461,7 +464,7 @@ async fn hls_cache_entry_prefers_item_bitrate_then_loads_db_without_target_rebui
         &app_state,
         &test_fingerprint_with_addr(test_addr_with_port(55128)),
         &user,
-        super::super::build_hls_origin_source(&input, "channel-a"),
+        super::super::build_hls_origin_source(&input, "42"),
         70001,
         None,
         None,

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     api::model::{ProviderStreamCustomReason, ProviderStreamState},
-    model::{ConfigInput, ConfigInputAlias, SourcesConfig},
+    model::SourcesConfig,
 };
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -48,7 +48,6 @@ async fn resolve_streaming_strategy_honors_forced_provider_fallback_policy() {
         &input,
         StreamingAcquireOptions {
             force_provider: Some(&pinned_provider),
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -77,7 +76,6 @@ async fn resolve_streaming_strategy_honors_forced_provider_fallback_policy() {
         &input,
         StreamingAcquireOptions {
             force_provider: Some(&pinned_provider),
-            stream_url_owner: None,
             allow_forced_provider_fallback: true,
             allow_provider_grace: false,
             user_priority: 0,
@@ -310,7 +308,6 @@ async fn resolve_streaming_strategy_rewrites_stale_alias_url_to_selected_main_pr
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -334,76 +331,6 @@ async fn resolve_streaming_strategy_rewrites_stale_alias_url_to_selected_main_pr
 }
 
 #[tokio::test]
-async fn resolve_streaming_strategy_rewrites_opaque_m3u_token_after_alias_allocation() {
-    let app_config = create_test_dual_provider_app_config();
-    let input = Arc::new(ConfigInput {
-        id: 1,
-        name: "provider-a".intern(),
-        input_type: InputType::M3u,
-        url: "http://playlist.example/a.m3u?token=provider-a-token".to_string(),
-        enabled: true,
-        max_connections: 1,
-        aliases: Some(vec![ConfigInputAlias {
-            id: 2,
-            name: "provider-b".intern(),
-            url: "http://playlist.example/b.m3u?token=provider-b-token".to_string(),
-            username: None,
-            password: None,
-            max_connections: 0,
-            priority: 1,
-            exp_date: None,
-            enabled: true,
-            stalker: None,
-        }]),
-        ..ConfigInput::default()
-    });
-    app_config.sources.store(Arc::new(SourcesConfig { inputs: vec![Arc::clone(&input)], ..SourcesConfig::default() }));
-    let app_state = create_test_app_state_for_config(Arc::new(app_config));
-    let provider_a = "provider-a".intern();
-    let busy_addr: SocketAddr = "127.0.0.1:55306".parse().unwrap_or_else(|_| unreachable!());
-    let alias_addr: SocketAddr = "127.0.0.1:55307".parse().unwrap_or_else(|_| unreachable!());
-
-    let busy = app_state.active_provider.acquire_exact_connection_with_grace(
-        &provider_a,
-        &busy_addr,
-        false,
-        0,
-        crate::api::model::ConnectionKind::Normal,
-    );
-    assert!(busy.is_some(), "setup should occupy provider A");
-
-    let strategy = resolve_streaming_strategy(
-        &app_state,
-        "http://stream.example/channel/segment.ts?token=provider-a-token",
-        &create_test_fingerprint(alias_addr),
-        &input,
-        StreamingAcquireOptions {
-            force_provider: None,
-            stream_url_owner: None,
-            allow_forced_provider_fallback: false,
-            allow_provider_grace: false,
-            user_priority: 0,
-            connection_kind: crate::api::model::ConnectionKind::Normal,
-            session_owner: Some("live-session"),
-            playback_kind: crate::model::PlaybackKind::LiveTs,
-            accept_requested_stream_url: false,
-            capacity_wait_timeout: None,
-        },
-        None,
-    )
-    .await;
-
-    let ProviderStreamState::Available(Some(provider), url) = strategy.provider_stream_state else {
-        panic!("request should allocate provider B")
-    };
-    assert_eq!(provider.as_ref(), "provider-b");
-    assert_eq!(url.as_ref(), "http://stream.example/channel/segment.ts?token=provider-b-token");
-
-    app_state.active_provider.release_connection(&busy_addr);
-    app_state.active_provider.release_connection(&alias_addr);
-}
-
-#[tokio::test]
 async fn resolve_streaming_strategy_rejects_unmapped_provider_url() {
     let app_state = create_test_dual_provider_app_state();
     let input_name = "provider_1".intern();
@@ -418,7 +345,6 @@ async fn resolve_streaming_strategy_rejects_unmapped_provider_url() {
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -456,7 +382,6 @@ async fn resolve_streaming_strategy_accepts_media_server_stream_ref_without_requ
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,
@@ -494,7 +419,6 @@ async fn resolve_streaming_strategy_accepts_session_requested_stream_url() {
         &input,
         StreamingAcquireOptions {
             force_provider: None,
-            stream_url_owner: None,
             allow_forced_provider_fallback: false,
             allow_provider_grace: false,
             user_priority: 0,

@@ -88,7 +88,6 @@ mod tests {
             max_connections: 5,
             exp_date: None,
             enabled: false,
-            stalker: None,
         }]);
         // The disabled alias and the disabled input must not add spare capacity.
         let disabled_input =

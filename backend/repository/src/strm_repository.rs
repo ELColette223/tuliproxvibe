@@ -1569,7 +1569,7 @@ mod tests {
 
         ConfigInput {
             name: Arc::from("input-a"),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             headers: HashMap::new(),
             url: "http://input.example.com".to_string(),
             provider_configs: Some(vec![Arc::new(provider)]),

@@ -1,7 +1,6 @@
 use crate::model::{
-    user_command::UserCommand, ActiveUserConnectionChange, ConfigType, LibraryScanProgressEvent, PermissionSet,
-    PlaylistUpdateProgressEvent, PlaylistUpdateRunStateEvent, QueueRevision, RecordingTaskDto, RoleSet, StatusCheck,
-    StreamMeterEntry, SystemInfo,
+    user_command::UserCommand, ActiveUserConnectionChange, ConfigType, PermissionSet, PlaylistUpdateProgressEvent,
+    PlaylistUpdateRunStateEvent, QueueRevision, RecordingTaskDto, RoleSet, StatusCheck, StreamMeterEntry, SystemInfo,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -100,7 +99,6 @@ pub enum ProtocolMessage {
     PlaylistUpdateProgressResponse(PlaylistUpdateProgressEvent),
     UserActionResponse(bool),
     SystemInfoResponse(SystemInfo),
-    LibraryScanProgressResponse(LibraryScanProgressEvent),
     StreamMeterBatchResponse(Vec<StreamMeterEntry>),
     /// Owner-filtered recording snapshot. The frontend requests one on
     /// connect and after a revision gap; the server publishes a full

@@ -12,14 +12,7 @@ pub const BLOCK_PORT_HEIGHT: f32 = 10.0;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub enum BlockType {
     InputXtream,
-    InputM3u,
-    InputLibrary,
     InputMediaServer,
-    InputStalker,
-    InputStaged,
-    /// A `type: plugin` input: the id of the providing plugin lives in
-    /// `ConfigInputDto::plugin` and is picked in the source editor.
-    InputPlugin,
     Target,
     OutputM3u,
     OutputXtream,
@@ -33,16 +26,9 @@ pub enum BlockType {
 // Define string constants
 impl BlockType {
     pub const INPUT_XTREAM: &'static str = "InputXtream";
-    pub const INPUT_M3U: &'static str = "InputM3u";
-    pub const INPUT_LIBRARY: &'static str = "InputLibrary";
     pub const INPUT_MEDIA_SERVER: &'static str = "InputMediaServer";
     pub const INPUT_EMBY: &'static str = "InputEmby";
     pub const INPUT_JELLYFIN: &'static str = "InputJellyfin";
-    pub const INPUT_SILO: &'static str = "InputSilo";
-    pub const INPUT_PLEX: &'static str = "InputPlex";
-    pub const INPUT_STALKER: &'static str = "InputStalker";
-    pub const INPUT_STAGED: &'static str = "InputStaged";
-    pub const INPUT_PLUGIN: &'static str = "InputPlugin";
     pub const TARGET: &'static str = "Target";
     pub const OUTPUT_M3U: &'static str = "OutputM3u";
     pub const OUTPUT_XTREAM: &'static str = "OutputXtream";
@@ -50,18 +36,7 @@ impl BlockType {
     pub const OUTPUT_STRM: &'static str = "OutputStrm";
     pub const OUTPUT_PLUGIN: &'static str = "OutputPlugin";
 
-    pub fn is_input(&self) -> bool {
-        matches!(
-            self,
-            Self::InputXtream
-                | Self::InputM3u
-                | Self::InputLibrary
-                | Self::InputMediaServer
-                | Self::InputStalker
-                | Self::InputStaged
-                | Self::InputPlugin
-        )
-    }
+    pub fn is_input(&self) -> bool { matches!(self, Self::InputXtream | Self::InputMediaServer) }
 
     pub fn is_target(&self) -> bool { matches!(self, Self::Target) }
 
@@ -72,58 +47,37 @@ impl BlockType {
         )
     }
 
-    pub fn is_chainable_input(&self) -> bool { matches!(self, Self::InputM3u | Self::InputXtream) }
-
-    /// A `type: plugin` input or output: the block names the plugin it runs on.
-    pub fn is_plugin(&self) -> bool { matches!(self, Self::InputPlugin | Self::OutputPlugin) }
+    /// A plugin output names the plugin that renders it.
+    pub fn is_plugin(&self) -> bool { matches!(self, Self::OutputPlugin) }
 
     /// Left port — block can receive a connection.
-    pub fn has_input_port(&self) -> bool { self.is_target() || self.is_output() || self.is_chainable_input() }
+    pub fn has_input_port(&self) -> bool { self.is_target() || self.is_output() }
 
     /// Right port — block can be the source of a connection.
     pub fn has_output_port(&self) -> bool { self.is_target() || self.is_input() }
 }
 
-// Convert from String to BlockType
-impl From<&str> for BlockType {
-    fn from(s: &str) -> Self {
-        match s {
-            BlockType::INPUT_XTREAM => BlockType::InputXtream,
-            BlockType::INPUT_M3U => BlockType::InputM3u,
-            BlockType::INPUT_LIBRARY => BlockType::InputLibrary,
-            BlockType::INPUT_MEDIA_SERVER
-            | BlockType::INPUT_EMBY
-            | BlockType::INPUT_JELLYFIN
-            | BlockType::INPUT_SILO
-            | BlockType::INPUT_PLEX => BlockType::InputMediaServer,
-            BlockType::INPUT_STALKER => BlockType::InputStalker,
-            BlockType::INPUT_STAGED => BlockType::InputStaged,
-            BlockType::INPUT_PLUGIN => BlockType::InputPlugin,
-            BlockType::TARGET => BlockType::Target,
-            BlockType::OUTPUT_M3U => BlockType::OutputM3u,
-            BlockType::OUTPUT_XTREAM => BlockType::OutputXtream,
-            BlockType::OUTPUT_HDHOMERUN => BlockType::OutputHdHomeRun,
-            BlockType::OUTPUT_STRM => BlockType::OutputStrm,
-            BlockType::OUTPUT_PLUGIN => BlockType::OutputPlugin,
-            _ => BlockType::Target, // fallback
-        }
+impl BlockType {
+    pub fn from_tile_name(name: &str) -> Option<Self> {
+        Some(match name {
+            Self::INPUT_XTREAM => Self::InputXtream,
+            Self::INPUT_MEDIA_SERVER | Self::INPUT_EMBY | Self::INPUT_JELLYFIN => Self::InputMediaServer,
+            Self::TARGET => Self::Target,
+            Self::OUTPUT_M3U => Self::OutputM3u,
+            Self::OUTPUT_XTREAM => Self::OutputXtream,
+            Self::OUTPUT_HDHOMERUN => Self::OutputHdHomeRun,
+            Self::OUTPUT_STRM => Self::OutputStrm,
+            Self::OUTPUT_PLUGIN => Self::OutputPlugin,
+            _ => return None,
+        })
     }
-}
-
-impl From<String> for BlockType {
-    fn from(s: String) -> Self { BlockType::from(s.as_str()) }
 }
 
 impl From<InputType> for BlockType {
     fn from(s: InputType) -> Self {
         match s {
-            InputType::M3uBatch | InputType::M3u => BlockType::InputM3u,
             InputType::XtreamBatch | InputType::Xtream => BlockType::InputXtream,
-            InputType::Library => BlockType::InputLibrary,
-            InputType::Emby | InputType::Jellyfin | InputType::Silo | InputType::Plex => BlockType::InputMediaServer,
-            InputType::Stalker | InputType::StalkerBatch => BlockType::InputStalker,
-            InputType::Staged => BlockType::InputStaged,
-            InputType::Plugin => BlockType::InputPlugin,
+            InputType::Emby | InputType::Jellyfin => BlockType::InputMediaServer,
         }
     }
 }
@@ -133,12 +87,7 @@ impl fmt::Display for BlockType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
             BlockType::InputXtream => Self::INPUT_XTREAM,
-            BlockType::InputM3u => Self::INPUT_M3U,
-            BlockType::InputLibrary => Self::INPUT_LIBRARY,
             BlockType::InputMediaServer => Self::INPUT_MEDIA_SERVER,
-            BlockType::InputStalker => Self::INPUT_STALKER,
-            BlockType::InputStaged => Self::INPUT_STAGED,
-            BlockType::InputPlugin => Self::INPUT_PLUGIN,
             BlockType::Target => Self::TARGET,
             BlockType::OutputM3u => Self::OUTPUT_M3U,
             BlockType::OutputXtream => Self::OUTPUT_XTREAM,
@@ -152,7 +101,7 @@ impl fmt::Display for BlockType {
 pub(crate) type BlockId = u16;
 
 /// What a sidebar tile adds: a block type and, for a plugin tile, the plugin
-/// the new input or output runs on.
+/// the new output runs on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockSpec {
     pub block_type: BlockType,
@@ -169,7 +118,7 @@ impl BlockSpec {
     }
 
     /// The `text/plain` payload of a sidebar drag: `InputXtream`, or
-    /// `InputPlugin:youtube-input` for a plugin tile. A plugin id never holds a
+    /// `OutputPlugin:csv-out` for a plugin tile. A plugin id never holds a
     /// `:`, so the first one splits.
     pub fn to_drag_data(&self) -> String {
         match &self.plugin {
@@ -179,16 +128,12 @@ impl BlockSpec {
     }
 
     /// The inverse of [`Self::to_drag_data`]. A plugin id on a block type that
-    /// takes none, or a blank one, is dropped.
-    pub fn from_drag_data(data: &str) -> Self {
+    /// takes none, or a blank one, is dropped. Unknown tiles are ignored.
+    pub fn from_drag_data(data: &str) -> Option<Self> {
         let (block_type, plugin_id) = data.split_once(':').unwrap_or((data, ""));
-        let block_type = BlockType::from(block_type.trim());
+        let block_type = BlockType::from_tile_name(block_type.trim())?;
         let plugin_id = plugin_id.trim();
-        if plugin_id.is_empty() {
-            Self::of(block_type)
-        } else {
-            Self::with_plugin(block_type, plugin_id)
-        }
+        Some(if plugin_id.is_empty() { Self::of(block_type) } else { Self::with_plugin(block_type, plugin_id) })
     }
 }
 
@@ -283,23 +228,34 @@ mod tests {
     fn block_specs_round_trip_through_the_drag_payload() {
         let plain = BlockSpec::of(BlockType::InputXtream);
         assert_eq!(plain.to_drag_data(), "InputXtream");
-        assert_eq!(BlockSpec::from_drag_data("InputXtream"), plain);
-
-        let input = BlockSpec::with_plugin(BlockType::InputPlugin, "youtube-input");
-        assert_eq!(input.to_drag_data(), "InputPlugin:youtube-input");
-        assert_eq!(BlockSpec::from_drag_data("InputPlugin:youtube-input"), input);
+        assert_eq!(BlockSpec::from_drag_data("InputXtream"), Some(plain));
 
         let output = BlockSpec::with_plugin(BlockType::OutputPlugin, "csv-out");
-        assert_eq!(BlockSpec::from_drag_data(&output.to_drag_data()), output);
+        assert_eq!(BlockSpec::from_drag_data(&output.to_drag_data()), Some(output));
+    }
+
+    #[test]
+    fn removed_input_tiles_are_not_accepted_as_drag_payloads() {
+        for payload in [
+            "InputM3u",
+            "InputLibrary",
+            "InputStalker",
+            "InputStaged",
+            "InputPlex",
+            "InputSilo",
+            "InputPlugin:youtube-input",
+        ] {
+            assert!(BlockSpec::from_drag_data(payload).is_none(), "{payload}");
+        }
     }
 
     #[test]
     fn a_plugin_id_only_sticks_to_plugin_blocks() {
-        assert_eq!(BlockSpec::with_plugin(BlockType::InputM3u, "x").plugin, None);
-        assert_eq!(BlockSpec::from_drag_data("InputM3u:x"), BlockSpec::of(BlockType::InputM3u));
-        assert_eq!(BlockSpec::from_drag_data("InputPlugin:  "), BlockSpec::of(BlockType::InputPlugin));
-        assert_eq!(BlockSpec::from_drag_data("InputPlugin"), BlockSpec::of(BlockType::InputPlugin));
-        assert!(BlockType::InputPlugin.is_plugin() && BlockType::OutputPlugin.is_plugin());
+        assert_eq!(BlockSpec::with_plugin(BlockType::InputXtream, "x").plugin, None);
+        assert_eq!(BlockSpec::from_drag_data("InputXtream:x"), Some(BlockSpec::of(BlockType::InputXtream)));
+        assert_eq!(BlockSpec::from_drag_data("OutputPlugin:  "), Some(BlockSpec::of(BlockType::OutputPlugin)));
+        assert_eq!(BlockSpec::from_drag_data("OutputPlugin"), Some(BlockSpec::of(BlockType::OutputPlugin)));
+        assert!(BlockType::OutputPlugin.is_plugin());
         assert!(!BlockType::InputXtream.is_plugin() && !BlockType::Target.is_plugin());
     }
 
@@ -307,28 +263,21 @@ mod tests {
     fn media_server_input_types_map_to_media_server_block() {
         assert_eq!(BlockType::from(InputType::Emby), BlockType::InputMediaServer);
         assert_eq!(BlockType::from(InputType::Jellyfin), BlockType::InputMediaServer);
-        assert_eq!(BlockType::from(InputType::Silo), BlockType::InputMediaServer);
-        assert_eq!(BlockType::from(InputType::Plex), BlockType::InputMediaServer);
     }
 
     #[test]
-    fn media_server_source_editor_block_is_input() {
-        assert!(BlockType::InputMediaServer.is_input());
+    fn provider_blocks_can_feed_targets_but_have_no_incoming_port() {
+        for kind in [BlockType::InputXtream, BlockType::InputMediaServer] {
+            assert!(kind.is_input());
+            assert!(kind.has_output_port());
+            assert!(!kind.has_input_port());
+        }
     }
 
     #[test]
     fn legacy_block_type_strings_map_to_media_server() {
-        assert_eq!(BlockType::from("InputMediaServer"), BlockType::InputMediaServer);
-        assert_eq!(BlockType::from("InputEmby"), BlockType::InputMediaServer);
-        assert_eq!(BlockType::from("InputJellyfin"), BlockType::InputMediaServer);
-        assert_eq!(BlockType::from("InputSilo"), BlockType::InputMediaServer);
-        assert_eq!(BlockType::from("InputPlex"), BlockType::InputMediaServer);
-    }
-
-    #[test]
-    fn stalker_input_types_share_source_editor_block() {
-        assert_eq!(BlockType::from(InputType::Stalker), BlockType::InputStalker);
-        assert_eq!(BlockType::from(InputType::StalkerBatch), BlockType::InputStalker);
-        assert!(BlockType::InputStalker.is_input());
+        assert_eq!(BlockType::from_tile_name("InputMediaServer"), Some(BlockType::InputMediaServer));
+        assert_eq!(BlockType::from_tile_name("InputEmby"), Some(BlockType::InputMediaServer));
+        assert_eq!(BlockType::from_tile_name("InputJellyfin"), Some(BlockType::InputMediaServer));
     }
 }

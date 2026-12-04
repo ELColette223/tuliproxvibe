@@ -10,19 +10,10 @@ pub struct InputTypeViewProps {
 #[must_use]
 pub const fn input_type_label_key(input_type: InputType) -> &'static str {
     match input_type {
-        InputType::M3u => "LABEL.M3U",
         InputType::Xtream => "LABEL.XTREAM",
-        InputType::M3uBatch => "LABEL.M3U_BATCH",
         InputType::XtreamBatch => "LABEL.XTREAM_BATCH",
-        InputType::Stalker => "LABEL.STALKER",
-        InputType::StalkerBatch => "LABEL.STALKER_BATCH",
-        InputType::Library => "LABEL.LIBRARY",
         InputType::Emby => "LABEL.EMBY",
         InputType::Jellyfin => "LABEL.JELLYFIN",
-        InputType::Silo => "LABEL.SILO",
-        InputType::Plex => "LABEL.PLEX",
-        InputType::Staged => "LABEL.STAGED",
-        InputType::Plugin => "LABEL.PLUGIN",
     }
 }
 
@@ -41,25 +32,14 @@ mod tests {
 
     #[test]
     fn every_input_type_label_exists_in_each_supported_locale() {
-        let input_types = [
-            InputType::M3u,
-            InputType::Xtream,
-            InputType::M3uBatch,
-            InputType::XtreamBatch,
-            InputType::Stalker,
-            InputType::StalkerBatch,
-            InputType::Library,
-            InputType::Emby,
-            InputType::Jellyfin,
-            InputType::Silo,
-            InputType::Plex,
-            InputType::Staged,
-            InputType::Plugin,
-        ];
+        let input_types = [InputType::Xtream, InputType::XtreamBatch, InputType::Emby, InputType::Jellyfin];
         for locale in [
             include_str!("../../../../../public/assets/i18n/en.json"),
             include_str!("../../../../../public/assets/i18n/ar.json"),
+            include_str!("../../../../../public/assets/i18n/de.json"),
+            include_str!("../../../../../public/assets/i18n/es.json"),
             include_str!("../../../../../public/assets/i18n/ru.json"),
+            include_str!("../../../../../public/assets/i18n/tr.json"),
         ] {
             let translations: serde_json::Value = serde_json::from_str(locale).unwrap();
             for input_type in input_types {

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn pipeline_transparency_known_cluster_failure_keeps_quality_decision_and_neutralizes_overlay() {
+fn pipeline_transparency_known_cluster_failure_keeps_quality_decision() {
     let input = input(InputType::Xtream);
     let acceptance = ClusterUpdateAcceptance {
         cluster: XtreamCluster::Series,
@@ -30,15 +30,11 @@ fn pipeline_transparency_known_cluster_failure_keeps_quality_decision_and_neutra
     let snapshot = persisted_cluster_snapshot(shows, context);
     assert_eq!(snapshot.technical_state, Some(PersistedPlaylistUpdateTechnicalState::Failed));
     assert_eq!(snapshot.quality.unwrap().decision, PersistedPlaylistUpdateQualityDecision::Accepted);
-    neutralize_overlaid_cluster_facts(telemetry, ClusterFlags::Series);
-    let overlaid = cluster(telemetry, XtreamCluster::Series);
-    assert_eq!(overlaid.technical_state, None);
-    assert_eq!(persisted_cluster_snapshot(overlaid, context).technical_state, None);
 }
 
 #[test]
 fn pipeline_transparency_telemetry_does_not_assign_an_unscoped_error_to_multiple_clusters() {
-    let input = input(InputType::Stalker);
+    let input = input(InputType::Xtream);
     let fetch = PlaylistFetch::failed(TuliproxError::Download("provider unavailable".to_string()));
 
     let telemetry = input_telemetry_for_fetch(

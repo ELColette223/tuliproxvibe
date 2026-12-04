@@ -247,7 +247,10 @@ async fn source_reload_prunes_removed_inputs_from_maintenance() {
                 .iter()
                 .map(|name| ConfigInputDto {
                     name: (*name).to_string().into(),
-                    url: "http://localhost/playlist.m3u".to_string(),
+                    input_type: shared::model::InputType::Xtream,
+                    url: "http://localhost".to_string(),
+                    username: Some("user".to_string()),
+                    password: Some("pass".to_string()),
                     ..Default::default()
                 })
                 .collect(),
@@ -289,8 +292,8 @@ async fn source_reload_survives_a_deleted_plugin_and_rejects_new_missing_ones_un
     let input = |name: &str, plugin: Option<&str>| {
         Arc::new(ConfigInput {
             name: Arc::from(name),
-            input_type: if plugin.is_some() { shared::model::InputType::Plugin } else { shared::model::InputType::M3u },
-            plugin: plugin.map(Arc::from),
+            input_type: shared::model::InputType::Xtream,
+            managed_channels: plugin.into_iter().map(|id| shared::model::PluginRef::new(id).unwrap()).collect(),
             url: "http://localhost/playlist.m3u".to_string(),
             enabled: true,
             ..ConfigInput::default()

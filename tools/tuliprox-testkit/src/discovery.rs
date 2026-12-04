@@ -83,10 +83,16 @@ fn marker_from_extinf(line: &str) -> Option<u32> {
 
 fn name_from_extinf(line: &str) -> Option<String> {
     let value = line.split("tvg-id=\"").nth(1)?.split('"').next()?;
-    value.strip_prefix("test-vod-").map(str::to_owned).or_else(|| {
-        let title = line.split("tvg-name=\"").nth(1)?.split('"').next()?;
-        (title == "Test Series S01E01").then(|| "episode.mkv".to_owned())
-    })
+    if let Some(name) = value.strip_prefix("test-vod-") {
+        return Some(name.to_owned());
+    }
+    let name = line.split("tvg-name=\"").nth(1).and_then(|part| part.split('"').next()).unwrap_or_default();
+    let title = line.rsplit_once(',').map_or("", |(_, title)| title.trim());
+    match (name, title) {
+        ("Test Movie", _) | (_, "Test Movie") => Some("movie.mkv".to_owned()),
+        _ if name == "Test Series S01E01" || title.contains("Test Series") => Some("episode.mkv".to_owned()),
+        _ => None,
+    }
 }
 
 /// Extract the numeric virtual ID from the last path segment of a URL.

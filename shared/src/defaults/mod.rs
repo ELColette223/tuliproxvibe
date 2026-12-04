@@ -78,8 +78,8 @@ mod epg;
 mod hdhomerun;
 mod hls;
 mod imdb;
-mod library;
 mod mcp;
+mod media;
 mod media_server;
 mod metadata;
 mod monitoring;
@@ -92,7 +92,7 @@ mod tmdb;
 mod trakt;
 
 pub use self::{
-    auth::*, epg::*, hdhomerun::*, hls::*, imdb::*, library::*, mcp::*, media_server::*, metadata::*, monitoring::*,
+    auth::*, epg::*, hdhomerun::*, hls::*, imdb::*, mcp::*, media::*, media_server::*, metadata::*, monitoring::*,
     network::*, paths::*, primitives::*, qos::*, stream_history::*, tmdb::*, trakt::*,
 };
 
@@ -100,7 +100,7 @@ pub use self::{
 /// Re-exports the flat items under a logical group so callers asking
 /// "what is the default for HLS?" can grep one place.
 pub mod config {
-    pub use super::{auth::*, hdhomerun::*, hls::*, library::*, mcp::*, media_server::*};
+    pub use super::{auth::*, hdhomerun::*, hls::*, mcp::*, media::*, media_server::*};
 }
 
 /// External-service defaults (epg, metadata, tmdb, trakt).

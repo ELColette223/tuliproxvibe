@@ -2,16 +2,15 @@ use crate::{
     api::{
         api_utils::{
             admission_failure_response, archive_member_order, blocks_new_playback, coalesce_byte_stream,
-            create_m3u_catchup_session_key, create_playback_session_fingerprint, create_session_fingerprint,
-            evaluate_free_join,
+            create_m3u_catchup_session_key, create_playback_session_fingerprint, evaluate_free_join,
             failover_group::{handle_stream_failure_for_group, resolve_playback_source},
             force_provider_stream_response, get_session_reservation_ttl_secs, get_user_target,
             get_user_target_by_credentials, is_running_playback, is_seekable_media_request, is_session_based_playback,
-            is_stream_share_enabled, local_stream_response, maintenance_rejection_response, redirect_response,
-            reentry_suppressed_response, resolve_initial_stalker_playback_url, resource_proxy_response,
-            resource_redirect_or_proxy, separate_number_and_remainder, should_allow_exhausted_shared_reconnect,
-            stream_response_with_provider_handle, try_option_bad_request, try_result_bad_request, try_result_not_found,
-            try_unwrap_body, PlaybackSource, RedirectParams, StreamPlaybackOutcome,
+            is_stream_share_enabled, maintenance_rejection_response, redirect_response, reentry_suppressed_response,
+            resource_proxy_response, resource_redirect_or_proxy, separate_number_and_remainder,
+            should_allow_exhausted_shared_reconnect, stream_response_with_provider_handle, try_option_bad_request,
+            try_result_bad_request, try_result_not_found, try_unwrap_body, PlaybackSource, RedirectParams,
+            StreamPlaybackOutcome,
         },
         endpoints::{
             hls_api::{
@@ -216,7 +215,7 @@ pub(in crate::api) async fn m3u_api_stream_loaded_dedicated(
     fingerprint: &Fingerprint,
     req_headers: &axum::http::HeaderMap,
     app_state: &Arc<AppState>,
-    mut pli: shared::model::M3uPlaylistItem,
+    pli: shared::model::M3uPlaylistItem,
     input: Arc<crate::model::ConfigInput>,
     stream_ext: Option<&str>,
     archive_discriminator: Option<&str>,
@@ -323,79 +322,11 @@ pub(in crate::api) async fn m3u_api_stream_loaded_dedicated(
         );
     }
 
-    if pli.item_type.is_local() {
-        let playback_session_token = create_session_fingerprint(fingerprint, &user.username, virtual_id.get(), false);
-        let user_session =
-            app_state.active_users.get_and_update_user_session(&user.username, &playback_session_token).await;
-        let playback_id = crate::api::api_utils::effective_playback_id_for_user(
-            &app_state.app_config.config.load(),
-            &user,
-            req_headers,
-        );
-        let (admission, _grace_mode, request_class) =
-            crate::api::api_utils::resolve_playback_request_admission_with_playback_id(
-                &app_state.admission_ctx(),
-                &user,
-                fingerprint,
-                user_session.as_ref(),
-                playback_session_token.as_str(),
-                false,
-                crate::api::api_utils::EvictionReentryGuard::Session(playback_session_token.as_str()),
-                false,
-                false,
-                playback_id,
-            )
-            .await;
-        if admission.is_reentry_suppressed() {
-            return StreamPlaybackOutcome::failure(reentry_suppressed_response(), FailureClass::Capacity);
-        }
-        return StreamPlaybackOutcome::success(
-            local_stream_response(
-                fingerprint,
-                app_state,
-                pli.to_stream_channel(target.id),
-                req_headers,
-                &input,
-                &target,
-                &user,
-                admission.permission(),
-                admission.kind().unwrap_or(crate::api::model::ConnectionKind::Normal),
-                Some(playback_session_token.as_str()),
-                Some(request_class),
-                true,
-            )
-            .await
-            .into_response(),
-        );
-    }
-
     let cluster = pli.item_type.cluster();
-    if !is_group {
-        pli.url = match resolve_initial_stalker_playback_url(
-            app_state,
-            &input,
-            &user,
-            pli.get_provider_id().unwrap_or_default(),
-            cluster,
-            pli.item_type,
-            &pli.url,
-        )
-        .await
-        {
-            Ok(url) => url,
-            Err(err) => {
-                error!("Failed to resolve initial Stalker playback URL: {}", sanitize_sensitive_info(&err.to_string()));
-                return StreamPlaybackOutcome::failure(
-                    axum::http::StatusCode::BAD_GATEWAY.into_response(),
-                    FailureClass::Transport,
-                );
-            }
-        };
-    }
 
     let stream_channel = || {
         let mut channel = pli.to_stream_channel(target.id);
-        if input.input_type == shared::model::InputType::Xtream && pli.item_type == PlaylistItemType::Video {
+        if input.input_type.is_xtream() && pli.item_type == PlaylistItemType::Video {
             if let Some(provider_id) = pli.get_input_stream_id().and_then(|id| id.parse().ok()) {
                 channel.provider_id = provider_id;
             }
@@ -663,7 +594,7 @@ pub(in crate::api) async fn m3u_api_stream_loaded_dedicated(
                 FailureClass::Capacity,
             );
         };
-        let original_hls_entry_path = build_virtual_hls_entry_path(&target, &input, &user, pli.virtual_id.get());
+        let original_hls_entry_path = build_virtual_hls_entry_path(&target, &user, pli.virtual_id.get());
         return StreamPlaybackOutcome::success(
             handle_hls_stream_request(
                 fingerprint,

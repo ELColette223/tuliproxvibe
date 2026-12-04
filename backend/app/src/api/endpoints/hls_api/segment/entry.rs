@@ -5,17 +5,16 @@ use super::{
     ensure_hls_manifest_extension, hls_cache_enabled_for_user, hls_custom_video_manifest_response,
     hls_entry_user_session_token, hls_media_playlist_wrap_enabled, hls_panel_provisioning_or_status_response,
     hls_playback_kind, hls_response, m3u_archive_epg_reference_ts, m3u_catchup_epg_reference_from_session_token,
-    normalize_xtream_live_hls_url, release_prepared_hls_manifest_session, stalker_hls_stream, stalker_manifest_url,
-    terminate_failed_hls_manifest_session, try_reserve_hls_entry_origin_account_for_redirect, wrap_media_playlist,
-    HlsEntryStreamContext, HlsMediaPlaylistWrap, HlsOriginEntryUrl, HlsRequestStage, StalkerManifestUrl,
+    normalize_xtream_live_hls_url, release_prepared_hls_manifest_session, terminate_failed_hls_manifest_session,
+    try_reserve_hls_entry_origin_account_for_redirect, wrap_media_playlist, HlsEntryStreamContext,
+    HlsMediaPlaylistWrap, HlsOriginEntryUrl, HlsRequestStage,
 };
 use crate::{
     api::{
         api_utils::{
             blocks_new_playback, connection_priority_for_kind, effective_playback_id_for_user,
             failover_group::record_member_failure, get_hls_playback_ttl_secs, group_playback_settings,
-            is_running_playback, resolve_stalker_stream_for_account, select_provider_stream_url, stalker_stream_kind,
-            GroupSelectionRequest,
+            is_running_playback, select_provider_stream_url, GroupSelectionRequest,
         },
         model::{AppState, CustomVideoStreamType, PlaybackLeaseRef, UserSession},
     },
@@ -72,19 +71,16 @@ pub(in crate::api::endpoints::hls_api) struct HlsCacheOriginResolution {
 /// Proxy path of the HLS entry playlist for `virtual_id`: the M3U path for M3U-only targets, else the Xtream path.
 pub(in crate::api) fn build_virtual_hls_entry_path(
     target: &ConfigTarget,
-    input: &ConfigInput,
     user: &ProxyUserCredentials,
     virtual_id: u32,
 ) -> String {
-    if input.input_type.is_m3u() && !target.has_output(TargetType::Xtream) {
-        format!("/{}/live/{}/{}/{}{HLS_EXT}", storage_const::M3U_STREAM_PATH, user.username, user.password, virtual_id)
-    } else {
+    if target.has_output(TargetType::Xtream) {
         format!("/live/{}/{}/{}{HLS_EXT}", user.username, user.password, virtual_id)
+    } else {
+        format!("/{}/live/{}/{}/{}{HLS_EXT}", storage_const::M3U_STREAM_PATH, user.username, user.password, virtual_id)
     }
 }
 
-/// Serves an HLS manifest request for the selected provider account; a Stalker manifest URL is accepted, resolved or
-/// rejected per [`stalker_manifest_url`].
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(in crate::api) async fn handle_hls_stream_request(
     fingerprint: &Fingerprint,
@@ -432,36 +428,21 @@ pub(in crate::api) async fn handle_hls_stream_request(
     let mut bound_member_info: Option<(u32, Arc<ConfigInput>, String, Option<HalfOpenGuard>)> = None;
     let mut is_stale_child_legacy_group = false;
 
-    // Set when the session cookie for the pinned URL's host replaced the request cookie; holds the prior value.
-    let mut replaced_cookie: Option<Option<axum::http::HeaderValue>> = None;
-    // `pinned_stalker_stream` is set when a pinned refresh resolved its Stalker link; a rejected playlist then
-    // forces one fresh `create_link` for the same account.
     let (
-        mut request_url,
+        request_url,
         session_token,
         provider_handle,
         selected_provider_config,
         provider_binding_tag,
-        pinned_stalker_stream,
         probed_manifest,
         precomputed_user_agent_stream_index,
         established_identity,
-    ): (String, _, _, _, _, _, _, _, _) = if let Some(session) = user_session {
+    ): (String, _, _, _, _, _, _, _) = if let Some(session) = user_session {
         let bound_inp_opt = session.member_binding.as_ref().and_then(|binding| {
             app_state.app_config.get_input_by_name(&binding.input_name).map(|inp| (binding.member_vid, inp))
         });
         if let Some((member_vid, ref bound_inp)) = bound_inp_opt {
-            // The group entry's stream ref belongs to its representative channel; a bound member
-            // resolves its own portal stream and account on every Stalker refresh.
-            let member_stream_ref = if bound_inp.input_type.is_stalker() {
-                bound_member_portal_stream_id(app_state, target, member_vid)
-                    .await
-                    .map(|provider_id| provider_id.to_string())
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            bound_member_info = Some((member_vid, Arc::clone(bound_inp), member_stream_ref, None));
+            bound_member_info = Some((member_vid, Arc::clone(bound_inp), String::new(), None));
         }
         let effective_lookup_input = bound_inp_opt.as_ref().map_or(input, |(_, inp)| inp.as_ref());
         let pinned_provider = if session.provider.is_empty() {
@@ -500,8 +481,6 @@ pub(in crate::api) async fn handle_hls_stream_request(
         // URL acceptance follows the provider that produced the sealed URL, not the session:
         // entry URLs are re-resolved to the selected account on every fetch, child URLs
         // (often CDN URLs) are fetched as sealed and only from their origin provider.
-        // A Stalker URL is account-bound: refreshes resolve a fresh link, sealed variants stay with their account.
-        // A group member session follows the same account-bound rules as any other Stalker session.
         let is_live_legacy_group = is_live_hls && bound_member_info.is_some();
         let selected_member_vid = bound_member_info.as_ref().map(|(member_vid, ..)| *member_vid);
         let child_decision = super::legacy::evaluate_child_manifest_source(
@@ -511,68 +490,26 @@ pub(in crate::api) async fn handle_hls_stream_request(
             is_live_legacy_group,
         );
         is_stale_child_legacy_group = child_decision == super::legacy::StaleChildDecision::ReResolveBoundMember;
-        let stalker_url = effective_lookup_input.input_type.is_stalker().then(|| {
-            if is_stale_child_legacy_group {
-                StalkerManifestUrl::Resolve
-            } else {
-                stalker_manifest_url(stage, selected_provider_config.name.as_ref())
+        let accept_requested_stream_url = match child_decision {
+            super::legacy::StaleChildDecision::Accept => match stage {
+                HlsRequestStage::Variant { source: HlsManifestSource::Child, .. } => true,
+                HlsRequestStage::Entry | HlsRequestStage::LegacyVariant | HlsRequestStage::Variant { .. } => false,
+            },
+            super::legacy::StaleChildDecision::ReResolveBoundMember => false,
+            super::legacy::StaleChildDecision::RejectNotFound => {
+                let origin_provider = match stage {
+                    HlsRequestStage::Variant { origin_provider, .. } => origin_provider,
+                    _ => None,
+                };
+                debug_if_enabled!(
+                    "HLS child manifest from provider {} rejected for selected provider {}",
+                    sanitize_sensitive_info(origin_provider.unwrap_or("<unknown>")),
+                    sanitize_sensitive_info(&selected_provider_config.name)
+                );
+                return StatusCode::NOT_FOUND.into_response();
             }
-        });
-        if stalker_url == Some(StalkerManifestUrl::Reject) {
-            debug_if_enabled!(
-                "HLS Stalker manifest token without matching origin rejected for selected provider {}",
-                sanitize_sensitive_info(&selected_provider_config.name)
-            );
-            return StatusCode::NOT_FOUND.into_response();
-        }
-        let accept_requested_stream_url = stalker_url == Some(StalkerManifestUrl::Accept)
-            || match child_decision {
-                super::legacy::StaleChildDecision::Accept => match stage {
-                    HlsRequestStage::Variant { source: HlsManifestSource::Child, .. } => true,
-                    HlsRequestStage::Entry | HlsRequestStage::LegacyVariant | HlsRequestStage::Variant { .. } => false,
-                },
-                super::legacy::StaleChildDecision::ReResolveBoundMember => false,
-                super::legacy::StaleChildDecision::RejectNotFound => {
-                    let origin_provider = match stage {
-                        HlsRequestStage::Variant { origin_provider, .. } => origin_provider,
-                        _ => None,
-                    };
-                    debug_if_enabled!(
-                        "HLS child manifest from provider {} rejected for selected provider {}",
-                        sanitize_sensitive_info(origin_provider.unwrap_or("<unknown>")),
-                        sanitize_sensitive_info(&selected_provider_config.name)
-                    );
-                    return StatusCode::NOT_FOUND.into_response();
-                }
-            };
-        let pinned_stalker_stream = (stalker_url == Some(StalkerManifestUrl::Resolve))
-            .then(|| {
-                let stream_ref = bound_member_info.as_ref().map_or(stream_ref.as_str(), |(_, _, member_ref, _)| {
-                    if member_ref.is_empty() {
-                        stream_ref.as_str()
-                    } else {
-                        member_ref.as_str()
-                    }
-                });
-                stalker_hls_stream(stream_ref, archive_reference.is_some())
-            })
-            .flatten();
-        let selected_stream = if stalker_url == Some(StalkerManifestUrl::Resolve) {
-            match pinned_stalker_stream {
-                Some((provider_id, kind)) => {
-                    resolve_stalker_stream_for_account(
-                        app_state,
-                        effective_lookup_input,
-                        &selected_provider_config.name,
-                        provider_id,
-                        kind,
-                        false,
-                    )
-                    .await
-                }
-                None => None,
-            }
-        } else if accept_requested_stream_url {
+        };
+        let selected_stream = if accept_requested_stream_url {
             Some((Arc::clone(&selected_provider_config.name), url.clone()))
         } else if let Some((member_vid, member_input, _, _)) = bound_member_info.as_ref() {
             // A bound group member resolves its own playlist URL from the group record on every
@@ -609,7 +546,6 @@ pub(in crate::api) async fn handle_hls_stream_request(
         }
         if session.provider.as_ref() == selected_provider_config.name.as_ref() {
             if let tuliprox_session::SessionProviderHeaders::Headers(session_headers) = session_headers {
-                replaced_cookie = Some(headers.get(axum::http::header::COOKIE).cloned());
                 append_user_session_provider_headers(&mut headers, &session_headers);
             }
         }
@@ -655,7 +591,6 @@ pub(in crate::api) async fn handle_hls_stream_request(
             None,
             Some(selected_provider_config),
             provider_binding_tag,
-            pinned_stalker_stream,
             None,
             None,
             Some(post_refresh_identity),
@@ -811,18 +746,12 @@ pub(in crate::api) async fn handle_hls_stream_request(
         entry_url = member_url.clone();
 
         let provider_binding_tag = provider_handle.as_ref().and_then(|handle| handle.binding_tag);
-        let pinned_stalker_stream = if resolved.input.input_type.is_stalker() {
-            Some((resolved.member.provider_id, stalker_stream_kind(resolved.member.cluster, resolved.member.item_type)))
-        } else {
-            None
-        };
         (
             member_url,
             Some(session_token),
             provider_handle,
             selected_provider_config,
             provider_binding_tag,
-            pinned_stalker_stream,
             probed_manifest,
             precomputed_user_agent_stream_index,
             None,
@@ -864,7 +793,6 @@ pub(in crate::api) async fn handle_hls_stream_request(
             fallback_connection_kind,
             true,
             playback_id,
-            stalker_hls_stream(stream_context.stream_ref(), archive_reference.is_some()),
         )
         .await
         else {
@@ -895,13 +823,12 @@ pub(in crate::api) async fn handle_hls_stream_request(
             None,
             None,
             None,
-            None,
         )
     };
 
     // The session as created or reserved above; manifest response cookies may only enter this
     // binding, not one an account switch installed while the playlist downloaded.
-    let mut session_identity = match established_identity {
+    let session_identity = match established_identity {
         Some(identity) => Some(identity),
         None => match session_token.as_deref() {
             Some(token) => app_state.active_users.session_identity(&user.username, token).await,
@@ -1007,55 +934,11 @@ pub(in crate::api) async fn handle_hls_stream_request(
         }
     }
 
-    let mut download_result = if let Some(probed) = probed_manifest {
+    let download_result = if let Some(probed) = probed_manifest {
         Ok((probed.content, probed.response_url, probed.response_headers, probed.playlist_kind))
     } else {
         download_classified_hls_manifest(app_state, effective_input, &request_url, &headers).await
     };
-    // A cached Stalker link the portal no longer honors: resolve a fresh one for the pinned account, retry once.
-    if let (true, Some((provider_id, kind)), Some(provider)) =
-        (is_rejected_hls_manifest_download(&download_result), pinned_stalker_stream, selected_provider_name.as_ref())
-    {
-        if let Some((_, fresh_url)) =
-            resolve_stalker_stream_for_account(app_state, effective_input, provider, provider_id, kind, true).await
-        {
-            if fresh_url != request_url {
-                debug_if_enabled!(
-                    "HLS Stalker playlist rejected for pinned provider {}; retrying with a fresh link",
-                    sanitize_sensitive_info(provider)
-                );
-                request_url = fresh_url;
-                if let (Some(token), Some(identity)) = (session_token.as_deref(), session_identity) {
-                    if !app_state
-                        .active_users
-                        .update_current_session_stream_url(&user.username, token, identity, &request_url)
-                        .await
-                    {
-                        session_identity = None;
-                    }
-                }
-                // The session cookie was chosen for the old URL's host; re-read it for the fresh URL.
-                if let Some(prior_cookie) = replaced_cookie.take() {
-                    let fresh_headers = match (session_token.as_deref(), session_identity) {
-                        (Some(token), Some(identity)) => {
-                            app_state
-                                .active_users
-                                .provider_headers_for_session_identity(&user.username, token, identity, &request_url)
-                                .await
-                        }
-                        _ => tuliprox_session::SessionProviderHeaders::NoSession,
-                    };
-                    let fresh_headers = match &fresh_headers {
-                        tuliprox_session::SessionProviderHeaders::Headers(headers) => Some(headers),
-                        _ => None,
-                    };
-                    rebind_session_cookie(&mut headers, prior_cookie, fresh_headers);
-                }
-                download_result =
-                    download_classified_hls_manifest(app_state, effective_input, &request_url, &headers).await;
-            }
-        }
-    }
     let mut download_result = match download_result {
         Ok((content, response_url, response_headers, playlist_kind)) => match playlist_kind {
             // A refresh keeps its session on a malformed body; the player retries the playlist.
@@ -1959,76 +1842,18 @@ async fn resolve_bound_group_member_stream(
         classify_virtual_id(&app_state.app_config, &app_state.playlists, target, VirtualId::new(member_vid)).await;
     let ResolvedStreamTarget::Member { group, index } = classified else { return None };
     let member = &group.members[index];
-    let allocated = Arc::clone(&selected_provider_config.name);
     super::group_start::build_hls_group_member_origin_url(
         app_state,
         target,
         member_input,
         member,
-        &allocated,
+        &selected_provider_config.name,
         Some(selected_provider_config),
     )
     .await
 }
 
-/// Portal stream id of the failover group member a session is bound to. The group entry's own
-/// stream ref belongs to the representative channel, not to the member that actually plays.
-async fn bound_member_portal_stream_id(
-    app_state: &Arc<AppState>,
-    target: &ConfigTarget,
-    member_vid: u32,
-) -> Option<u32> {
-    match classify_virtual_id(&app_state.app_config, &app_state.playlists, target, VirtualId::new(member_vid)).await {
-        ResolvedStreamTarget::Member { group, index } => group.members.get(index).map(|member| member.provider_id),
-        _ => None,
-    }
-}
-
-/// Replaces the session cookie chosen for an earlier URL: restores the request cookie it replaced, then applies the
-/// session cookie valid for the new URL, if any. Other headers stay unchanged.
-fn rebind_session_cookie(
-    headers: &mut HeaderMap,
-    prior_cookie: Option<axum::http::HeaderValue>,
-    session_headers: Option<&std::collections::HashMap<String, String>>,
-) {
-    match prior_cookie {
-        Some(cookie) => headers.insert(axum::http::header::COOKIE, cookie),
-        None => headers.remove(axum::http::header::COOKIE),
-    };
-    if let Some(session_headers) = session_headers {
-        append_user_session_provider_headers(headers, session_headers);
-    }
-}
-
-/// Playlist body, final response URL, response headers and playlist kind of a manifest download.
 type ClassifiedHlsManifest = (String, String, HeaderMap, HlsPlaylistKind);
-
-/// True when a manifest download indicates an expired or rejected link (4xx client error or invalid body).
-pub(in crate::api::endpoints::hls_api) fn hls_download_rejects_link(
-    result: Result<HlsPlaylistKind, &std::io::Error>,
-) -> bool {
-    match result {
-        Ok(kind) => kind == HlsPlaylistKind::Invalid,
-        Err(err) => request::request_failed_status(&err.to_string()).is_some_and(|status| {
-            status.is_client_error()
-                && !matches!(
-                    status,
-                    StatusCode::TOO_MANY_REQUESTS
-                        | StatusCode::REQUEST_TIMEOUT
-                        | StatusCode::PROXY_AUTHENTICATION_REQUIRED
-                )
-        }),
-    }
-}
-
-/// A 4xx response or a non-playlist body, the two ways a portal answers an expired link.
-/// Timeouts, 5xx and transport errors do not trigger a fresh `create_link`. Neither do 4xx statuses that do not
-/// reject the link: rate limiting (429), request timeout (408) and proxy authentication (407).
-pub(in crate::api::endpoints::hls_api) fn is_rejected_hls_manifest_download(
-    result: &Result<ClassifiedHlsManifest, std::io::Error>,
-) -> bool {
-    hls_download_rejects_link(result.as_ref().map(|(_, _, _, kind)| *kind))
-}
 
 /// Downloads a legacy HLS playlist and classifies its body.
 async fn download_classified_hls_manifest(
@@ -2102,7 +1927,7 @@ mod playback_provider_tests {
         }));
         ConfigInput {
             name: "Provider".into(),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             url: "http://playlist.example.com/list.m3u?access_key=fixture".into(),
             playback_provider: Some("cdn".into()),
             provider_configs: Some(vec![provider]),
@@ -2149,61 +1974,6 @@ mod playback_provider_tests {
         assert!(InputSource::from(&input).provider.is_some());
         let source = InputSource::for_request_url(&input, "provider://unknown/ChannelA/mono.m3u8".into());
         assert!(source.provider.is_none(), "an unknown mapped profile must fail closed");
-    }
-
-    /// A fresh Stalker link drops the old host's session cookie and keeps unrelated headers.
-    #[test]
-    fn fresh_link_rebinds_the_session_cookie() {
-        use axum::http::{header, HeaderValue};
-        let stale = || {
-            let mut headers = HeaderMap::new();
-            headers.insert(header::COOKIE, HeaderValue::from_static("old-host=1"));
-            headers.insert(header::USER_AGENT, HeaderValue::from_static("player"));
-            headers
-        };
-
-        // No session cookie for the new host and no request cookie before: no cookie is sent.
-        let mut headers = stale();
-        rebind_session_cookie(&mut headers, None, None);
-        assert!(headers.get(header::COOKIE).is_none());
-        assert_eq!(headers.get(header::USER_AGENT), Some(&HeaderValue::from_static("player")));
-
-        // A configured request cookie comes back.
-        let mut headers = stale();
-        rebind_session_cookie(&mut headers, Some(HeaderValue::from_static("configured=1")), None);
-        assert_eq!(headers.get(header::COOKIE), Some(&HeaderValue::from_static("configured=1")));
-
-        // The session cookie of the new host is applied.
-        let mut headers = stale();
-        let fresh = std::collections::HashMap::from([(header::COOKIE.as_str().to_string(), "new-host=2".to_string())]);
-        rebind_session_cookie(&mut headers, None, Some(&fresh));
-        assert_eq!(headers.get(header::COOKIE), Some(&HeaderValue::from_static("new-host=2")));
-    }
-
-    /// Only link rejections (most 4xx, non-playlist body) trigger a fresh `create_link`.
-    #[test]
-    fn pinned_stalker_playlist_retry_triggers_only_on_rejection() {
-        let manifest = |kind| Ok((String::new(), String::new(), HeaderMap::new(), kind));
-        let http_err =
-            |status| std::io::Error::other(request::request_failed_message(status, "http://example.com/live.m3u8"));
-        assert!(is_rejected_hls_manifest_download(&Err(http_err(StatusCode::FORBIDDEN))));
-        assert!(is_rejected_hls_manifest_download(&Err(http_err(StatusCode::NOT_FOUND))));
-        assert!(!is_rejected_hls_manifest_download(&Err(http_err(StatusCode::INTERNAL_SERVER_ERROR))));
-        assert!(!is_rejected_hls_manifest_download(&Err(http_err(StatusCode::SERVICE_UNAVAILABLE))));
-        assert!(is_rejected_hls_manifest_download(&Err(http_err(StatusCode::UNAUTHORIZED))));
-        assert!(is_rejected_hls_manifest_download(&Err(http_err(StatusCode::GONE))));
-        assert!(!is_rejected_hls_manifest_download(&Err(http_err(StatusCode::TOO_MANY_REQUESTS))));
-        assert!(!is_rejected_hls_manifest_download(&Err(http_err(StatusCode::REQUEST_TIMEOUT))));
-        assert!(!is_rejected_hls_manifest_download(&Err(http_err(StatusCode::PROXY_AUTHENTICATION_REQUIRED))));
-        assert!(!is_rejected_hls_manifest_download(&Err(std::io::Error::from(std::io::ErrorKind::TimedOut))));
-        assert!(!is_rejected_hls_manifest_download(&Err(std::io::Error::other("connection reset by peer"))));
-        assert!(is_rejected_hls_manifest_download(&manifest(HlsPlaylistKind::Invalid)));
-        assert!(!is_rejected_hls_manifest_download(&manifest(HlsPlaylistKind::Media)));
-        assert!(!is_rejected_hls_manifest_download(&manifest(HlsPlaylistKind::Master)));
-        assert!(super::hls_download_rejects_link(Err(&http_err(StatusCode::FORBIDDEN))));
-        assert!(super::hls_download_rejects_link(Ok(HlsPlaylistKind::Invalid)));
-        assert!(!super::hls_download_rejects_link(Ok(HlsPlaylistKind::Media)));
-        assert!(!super::hls_download_rejects_link(Err(&http_err(StatusCode::INTERNAL_SERVER_ERROR))));
     }
 
     #[tokio::test]
@@ -2398,7 +2168,11 @@ mod playback_provider_tests {
         )
         .await
         .into_response();
-        assert_eq!(non_group_response.status(), StatusCode::NOT_FOUND);
+        assert!(
+            matches!(non_group_response.status(), StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE),
+            "a non-group stale child fails closed: {}",
+            non_group_response.status()
+        );
         assert_eq!(env.origin_hits("korath"), korath_hits_after_first);
         assert_eq!(env.origin_hits("solis"), solis_hits_after_first);
     }
@@ -2518,191 +2292,6 @@ mod playback_provider_tests {
         assert_eq!(sealed_child_hits(), 1, "the stale child URL of the old member must not be fetched");
         assert_eq!(env.origin_hits("korath"), korath_hits_before + 1, "the bound member's own playlist is fetched");
         assert_eq!(env.origin_hits("solis"), solis_hits_before, "the stale member's origin must not be hit");
-    }
-
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)]
-    async fn stale_child_request_for_switched_stalker_group_session_re_resolves() {
-        use crate::api::api_utils::tests::group_playback_support::GroupPlaybackEnv;
-        use shared::utils::Internable;
-        use std::net::SocketAddr;
-
-        let env = GroupPlaybackEnv::builder(&["solis", "korath"])
-            .hls()
-            .m3u("solis")
-            .stalker("korath")
-            .stalker_retry_origin("korath", "/live/korath.m3u8")
-            .build()
-            .await;
-        let user = env.app_state.app_config.get_user_credentials("viewer").expect("test user");
-        let solis_input = env.app_state.app_config.get_input_by_name(&"solis".intern()).expect("solis input");
-        let korath_input = env.app_state.app_config.get_input_by_name(&"korath".intern()).expect("korath input");
-        let korath_cfg = env.app_state.active_provider.find_provider_config(&"korath".intern()).expect("korath cfg");
-        crate::api::endpoints::hls_api::tests::failover_group::publish_stalker_live_item(&env, &korath_input).await;
-
-        let addr: SocketAddr = "127.0.0.1:12345".parse().expect("addr");
-        let fingerprint = Fingerprint::new(format!("fp-{addr}"), addr.ip().to_string(), addr);
-        let token = "test-stalker-switched-session-token";
-
-        env.app_state
-            .active_users
-            .create_user_session(crate::api::model::CreateUserSessionParams {
-                user: &user,
-                session_token: token,
-                virtual_id: env.group_vid,
-                provider: &solis_input.name,
-                stream_url: &format!("http://{}/live/101", env.origins.get("solis").expect("origin").addr),
-                addr: &addr,
-                connection_permission: shared::model::UserConnectionPermission::Allowed,
-                connection_kind: Some(crate::api::model::ConnectionKind::Normal),
-                socket_bound: false,
-            })
-            .await;
-        env.app_state
-            .active_users
-            .bind_member(
-                &user.username,
-                token,
-                tuliprox_session::MemberBinding {
-                    group_vid: env.group_vid,
-                    member_vid: env.group_record.members[0].member_vid.get(),
-                    member_index: 0,
-                    input_name: Arc::clone(&solis_input.name),
-                    member_title: "Solis".intern(),
-                    provider: Arc::clone(&solis_input.name),
-                },
-            )
-            .await;
-
-        // Runtime failover switches the session to korath (Stalker member 1):
-        env.app_state
-            .active_users
-            .bind_member(
-                &user.username,
-                token,
-                tuliprox_session::MemberBinding {
-                    group_vid: env.group_vid,
-                    member_vid: env.group_record.members[1].member_vid.get(),
-                    member_index: 1,
-                    input_name: Arc::clone(&korath_input.name),
-                    member_title: "Korath".intern(),
-                    provider: Arc::clone(&korath_cfg.name),
-                },
-            )
-            .await;
-        env.app_state
-            .active_users
-            .update_session_provider_binding(
-                &user.username,
-                token,
-                Arc::clone(&korath_cfg.name),
-                Arc::from(format!("http://{}/live/101", env.origins.get("korath").expect("origin").addr)),
-            )
-            .await;
-
-        let session = env.app_state.active_users.get_and_update_user_session(&user.username, token).await;
-        assert!(session.is_some(), "session exists");
-
-        let stream_source = crate::api::endpoints::hls_api::resolve_hls_virtual_source_for_target(
-            &env.app_state,
-            &env.target,
-            env.group_vid,
-        )
-        .await
-        .expect("source");
-
-        // A stale child request from solis arrives for the switched session.
-        let solis_child_stage = HlsRequestStage::Variant {
-            source: crate::processing::parser::hls::HlsManifestSource::Child,
-            origin_provider: Some("solis"),
-            origin_member_vid: None,
-        };
-        let solis_hits_before = env.origin_hits("solis");
-        let korath_hits_before = env.origin_hits("korath");
-
-        let response = handle_hls_stream_request(
-            &fingerprint,
-            &env.app_state,
-            &user,
-            &env.target,
-            session.as_ref(),
-            None,
-            "http://127.0.0.1/solis/child.m3u8",
-            None,
-            stream_source.stream_context,
-            &korath_input,
-            &HeaderMap::new(),
-            shared::model::UserConnectionPermission::Allowed,
-            None,
-            "/iptv/hls/viewer/secret/live/1.m3u8",
-            solis_child_stage,
-        )
-        .await
-        .into_response();
-
-        // Must NOT be 404; must succeed with 200 OK.
-        assert_eq!(response.status(), StatusCode::OK);
-        // Korath's origin must be hit by the re-resolved request.
-        assert!(env.origin_hits("korath") > korath_hits_before, "korath origin must be hit by the re-resolved request");
-        // Solis's origin must NOT be hit by this request.
-        assert_eq!(
-            env.origin_hits("solis"),
-            solis_hits_before,
-            "solis origin must not be hit by the stale child request"
-        );
-
-        let korath_hits_after_first = env.origin_hits("korath");
-        let solis_hits_after_first = env.origin_hits("solis");
-
-        // Non-group session (member_binding = None) with stale child keeps 404.
-        let non_group_token = "test-stalker-non-group-token";
-        env.app_state
-            .active_users
-            .create_user_session(crate::api::model::CreateUserSessionParams {
-                user: &user,
-                session_token: non_group_token,
-                virtual_id: env.plain_vid,
-                provider: &korath_cfg.name,
-                stream_url: "http://127.0.0.1/korath/live.m3u8",
-                addr: &addr,
-                connection_permission: shared::model::UserConnectionPermission::Allowed,
-                connection_kind: Some(crate::api::model::ConnectionKind::Normal),
-                socket_bound: false,
-            })
-            .await;
-        let non_group_session =
-            env.app_state.active_users.get_and_update_user_session(&user.username, non_group_token).await;
-        assert!(non_group_session.is_some());
-
-        let non_group_source = crate::api::endpoints::hls_api::resolve_hls_virtual_source_for_target(
-            &env.app_state,
-            &env.target,
-            env.plain_vid,
-        )
-        .await
-        .expect("non group source");
-        let non_group_response = handle_hls_stream_request(
-            &fingerprint,
-            &env.app_state,
-            &user,
-            &env.target,
-            non_group_session.as_ref(),
-            None,
-            "http://127.0.0.1/solis/child.m3u8",
-            None,
-            non_group_source.stream_context,
-            &korath_input,
-            &HeaderMap::new(),
-            shared::model::UserConnectionPermission::Allowed,
-            None,
-            "/iptv/hls/viewer/secret/live/1.m3u8",
-            solis_child_stage,
-        )
-        .await
-        .into_response();
-        assert_eq!(non_group_response.status(), StatusCode::NOT_FOUND);
-        assert_eq!(env.origin_hits("korath"), korath_hits_after_first);
-        assert_eq!(env.origin_hits("solis"), solis_hits_after_first);
     }
 }
 

@@ -2,9 +2,9 @@ mod vod_catchup;
 
 use super::{
     empty_stream_info_response, get_xtream_player_api_stream_url, is_hls_playback_request, override_live_hls_extension,
-    recording_input_matches, resolve_m3u_xtream_timeshift, resolve_xtream_playback_extension,
-    should_check_category_streams, xtream_get_catchup_response, xtream_get_short_epg, xtream_player_api_stream,
-    xtream_player_api_stream_with_token, ApiStreamContext, ApiStreamRequest, XtreamApiTimeShiftRequest,
+    recording_input_matches, resolve_xtream_playback_extension, should_check_category_streams,
+    xtream_get_catchup_response, xtream_get_short_epg, xtream_player_api_stream, ApiStreamContext, ApiStreamRequest,
+    XtreamApiTimeShiftRequest,
 };
 use crate::{
     api::model::{create_test_app_state, AppState, PlaylistStorage, PlaylistXtreamStorage, UserApiRequest},
@@ -24,8 +24,8 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 use shared::{
     foundation::Filter,
     model::{
-        ClusterFlags, InputType, PlaylistItemType, ProcessingOrder, ProxyUserStatus, StreamProperties, UUIDType,
-        VideoStreamProperties, VirtualId, XtreamCluster, XtreamPlaylistItem,
+        ClusterFlags, InputType, PlaylistItemType, ProcessingOrder, StreamProperties, UUIDType, VideoStreamProperties,
+        VirtualId, XtreamCluster, XtreamPlaylistItem,
     },
     utils::Internable,
 };
@@ -106,12 +106,12 @@ async fn vod_category_stream_scan_decision_requires_filter_or_hidden_vod_source(
 fn live_hls_override_is_scoped_to_enabled_xtream_live_requests() {
     let enabled_xtream = provider_input_with_flag(InputType::Xtream, true);
     let disabled_xtream = provider_input_with_flag(InputType::Xtream, false);
-    let enabled_m3u = provider_input_with_flag(InputType::M3u, true);
+    let enabled_media = provider_input_with_flag(InputType::Jellyfin, true);
     let cases = [
         (ApiStreamContext::Live, &enabled_xtream, Some(".m3u8"), Some(".ts")),
         (ApiStreamContext::LiveAlt, &enabled_xtream, Some(".m3u8"), Some(".ts")),
         (ApiStreamContext::Live, &disabled_xtream, Some(".m3u8"), Some(".m3u8")),
-        (ApiStreamContext::Live, &enabled_m3u, Some(".m3u8"), Some(".m3u8")),
+        (ApiStreamContext::Live, &enabled_media, Some(".m3u8"), Some(".m3u8")),
         (ApiStreamContext::Timeshift, &enabled_xtream, Some(".m3u8"), Some(".m3u8")),
         (ApiStreamContext::Movie, &enabled_xtream, Some(".m3u8"), Some(".m3u8")),
         (ApiStreamContext::Series, &enabled_xtream, Some(".m3u8"), Some(".m3u8")),
@@ -292,7 +292,26 @@ async fn xtream_short_epg_returns_imported_ics_programme_for_matching_channel_id
     assert_eq!(decode_listing_text("description"), "Imported from ICS");
 }
 
-fn m3u_catchup_item(name: &str, input_name: &str, url: &str, catchup_source: Option<&str>) -> XtreamPlaylistItem {
+fn xtream_catchup_input() -> ConfigInput {
+    ConfigInput {
+        name: "catchup-origin".intern(),
+        input_type: InputType::Xtream,
+        url: "http://provider.example".to_string(),
+        username: Some("alice".to_string()),
+        password: Some("secret".to_string()),
+        ..ConfigInput::default()
+    }
+}
+
+fn xtream_timeshift_item() -> XtreamPlaylistItem {
+    let mut item =
+        xtream_catchup_item("Live TV", "catchup-origin", "http://provider.example/live/alice/secret/100.ts", None);
+    item.provider_id = 100;
+    item.input_stream_id = "100".intern();
+    item
+}
+
+fn xtream_catchup_item(name: &str, input_name: &str, url: &str, catchup_source: Option<&str>) -> XtreamPlaylistItem {
     XtreamPlaylistItem {
         virtual_id: VirtualId::new(100),
         provider_id: 0,
@@ -439,54 +458,10 @@ async fn build_short_epg_app_state(
 }
 
 #[tokio::test]
-async fn xtream_short_epg_emits_has_archive_for_m3u_with_bridge_template() {
-    let dir = tempdir().expect("temp dir");
-    let input = m3u_timeshift_input();
-    let item = m3u_catchup_item(
-        "Formula 1",
-        &input.name,
-        "channel/index.m3u8",
-        Some("http://provider.example/channel/video-{utc}-{duration}.m3u8"),
-    );
-    let (app_state, target) = build_short_epg_app_state(&dir, item, Some(input)).await;
-    let mut user = ProxyUserCredentials::default();
-    user.output_clusters = ClusterFlags::all();
-
-    let response = xtream_get_short_epg(&app_state, &user, &target, "100", 4).await.into_response();
-    let body = response_body_text(response).await.expect("body");
-    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
-
-    assert_eq!(json["epg_listings"][0]["has_archive"], 1);
-}
-
-#[tokio::test]
-async fn xtream_short_epg_omits_has_archive_for_m3u_with_unsupported_catchup() {
-    let dir = tempdir().expect("temp dir");
-    let input = m3u_timeshift_input();
-    let item = m3u_catchup_item(
-        "Formula 1",
-        &input.name,
-        "channel/index.m3u8",
-        Some("http://provider.example/channel/${timestamp}.m3u8"),
-    );
-    let (app_state, target) = build_short_epg_app_state(&dir, item, Some(input)).await;
-    let mut user = ProxyUserCredentials::default();
-    user.output_clusters = ClusterFlags::all();
-
-    let body = response_body_text(xtream_get_short_epg(&app_state, &user, &target, "100", 4).await.into_response())
-        .await
-        .expect("body");
-    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
-
-    assert!(json["epg_listings"][0].get("has_archive").is_none());
-}
-
-#[tokio::test]
 async fn xtream_short_epg_emits_has_archive_for_native_xtream_input() {
     let dir = tempdir().expect("temp dir");
-    let mut input = m3u_timeshift_input();
-    input.input_type = InputType::Xtream;
-    let item = m3u_catchup_item("Formula 1", &input.name, "channel/index.m3u8", None);
+    let input = xtream_catchup_input();
+    let item = xtream_catchup_item("Formula 1", &input.name, "channel/index.m3u8", None);
     let (app_state, target) = build_short_epg_app_state(&dir, item, Some(input)).await;
     let mut user = ProxyUserCredentials::default();
     user.output_clusters = ClusterFlags::all();
@@ -503,10 +478,9 @@ async fn xtream_short_epg_emits_has_archive_for_native_xtream_input() {
 async fn xtream_catchup_table_is_served_from_local_epg() {
     let dir = tempdir().expect("temp dir");
     // The input points at an unreachable provider: a provider request would fail the call.
-    let mut input = m3u_timeshift_input();
-    input.input_type = InputType::Xtream;
+    let mut input = xtream_catchup_input();
     input.url = "http://127.0.0.1:9".to_string();
-    let item = m3u_catchup_item("Formula 1", &input.name, "channel/index.m3u8", None);
+    let item = xtream_catchup_item("Formula 1", &input.name, "channel/index.m3u8", None);
     let (app_state, target) = build_short_epg_app_state(&dir, item, Some(input)).await;
     let mut user = ProxyUserCredentials::default();
     user.output_clusters = ClusterFlags::all();
@@ -529,10 +503,9 @@ async fn xtream_catchup_table_is_served_from_local_epg() {
 #[tokio::test]
 async fn xtream_catchup_table_archive_without_duration_uses_one_day_window() {
     let dir = tempdir().expect("temp dir");
-    let mut input = m3u_timeshift_input();
-    input.input_type = InputType::Xtream;
+    let mut input = xtream_catchup_input();
     input.url = "http://127.0.0.1:9".to_string();
-    let mut item = m3u_catchup_item("Formula 1", &input.name, "channel/index.m3u8", None);
+    let mut item = xtream_catchup_item("Formula 1", &input.name, "channel/index.m3u8", None);
     if let Some(StreamProperties::Live(live)) = item.additional_properties.as_mut() {
         live.tv_archive_duration = None;
     }
@@ -770,7 +743,7 @@ fn non_live_playback_extension_prefers_canonical_item_extension_over_client_over
 #[test]
 fn media_server_xtream_playback_uses_internal_stream_ref_even_with_direct_pms_url_credentials() {
     let input = ConfigInput {
-        input_type: InputType::Plex,
+        input_type: InputType::Jellyfin,
         url: "http://pms-user:pms-pass@pms.example.invalid:32400".to_string(),
         ..ConfigInput::default()
     };
@@ -779,18 +752,6 @@ fn media_server_xtream_playback_uses_internal_stream_ref_even_with_direct_pms_ur
 
     let resolved = get_xtream_player_api_stream_url(&input, ApiStreamContext::Movie, "813563.mkv", &fallback)
         .expect("media-server fallback should be preserved");
-
-    assert_eq!(resolved, fallback);
-}
-
-#[test]
-fn media_plugin_xtream_playback_uses_internal_stream_ref() {
-    let input =
-        ConfigInput { input_type: InputType::Plugin, plugin: Some("my-media-plugin".into()), ..ConfigInput::default() };
-    let fallback = Arc::<str>::from("media-server://plugin/my-media-plugin/movie-1?stream_key=stream-1");
-
-    let resolved = get_xtream_player_api_stream_url(&input, ApiStreamContext::Movie, "813563.mkv", &fallback)
-        .expect("media plugin fallback should be preserved");
 
     assert_eq!(resolved, fallback);
 }
@@ -809,807 +770,6 @@ fn catchup_playback_extension_preserves_requested_adaptive_extension_for_underly
     pli.xtream_cluster = XtreamCluster::Live;
 
     assert_eq!(resolve_xtream_playback_extension(Some(".m3u8"), &pli).as_deref(), Some(".m3u8"));
-}
-
-fn m3u_timeshift_input() -> ConfigInput {
-    ConfigInput {
-        id: 0,
-        name: "m3u-flussonic".intern(),
-        input_type: InputType::M3u,
-        url: "http://provider.example".to_string(),
-        username: Some("alice".to_string()),
-        password: Some("secret".to_string()),
-        ..ConfigInput::default()
-    }
-}
-
-fn m3u_timeshift_item() -> XtreamPlaylistItem {
-    XtreamPlaylistItem {
-        virtual_id: VirtualId::new(100),
-        provider_id: 0,
-        name: "Live TV".intern(),
-        logo: "".intern(),
-        logo_small: "".intern(),
-        group: "Live".intern(),
-        title: "".intern(),
-        parent_code: "".intern(),
-        rec: "".intern(),
-        url: "channel/index.m3u8".intern(),
-        epg_channel_id: None,
-        xtream_cluster: XtreamCluster::Live,
-        additional_properties: Some(StreamProperties::Live(Box::new(shared::model::LiveStreamProperties {
-            name: "Live TV".intern(),
-            stream_id: 100,
-            tv_archive: Some(1),
-            tv_archive_duration: Some(7),
-            catchup: Some(shared::model::CatchupProperties {
-                mode: Some("flussonic".intern()),
-                source: Some("http://provider.example/channel/video-{utc}-{duration}.m3u8".intern()),
-                ..shared::model::CatchupProperties::default()
-            }),
-            ..shared::model::LiveStreamProperties::default()
-        }))),
-        item_type: PlaylistItemType::Live,
-        category_id: 1,
-        input_name: "m3u-flussonic".intern(),
-        channel_no: 1,
-        source_ordinal: 0,
-        input_stream_id: "100".intern(),
-        upstream_user_agent: None,
-        input_url: "".intern(),
-    }
-}
-
-#[test]
-fn m3u_timeshift_resolver_returns_resolved_url_for_flussonic_template() {
-    let input = m3u_timeshift_input();
-    let item = m3u_timeshift_item();
-
-    let resolved = resolve_m3u_xtream_timeshift(&input, &item, "60/2024-01-01:00-00")
-        .expect("resolver ok")
-        .expect("M3U input handled by bridge");
-
-    assert_eq!(resolved.url, "http://provider.example/channel/video-1704067200-3600.m3u8");
-    assert_ne!(resolved.discriminator.len(), 0);
-}
-
-#[test]
-fn m3u_timeshift_resolver_distinguishes_time_windows() {
-    let input = m3u_timeshift_input();
-    let item = m3u_timeshift_item();
-
-    let first = resolve_m3u_xtream_timeshift(&input, &item, "60/2024-01-01:00-00").expect("first ok").expect("some");
-    let second = resolve_m3u_xtream_timeshift(&input, &item, "60/2024-01-01:01-00").expect("second ok").expect("some");
-
-    assert_ne!(first.url, second.url);
-    assert_ne!(first.discriminator, second.discriminator);
-    let fp = Fingerprint::new("fp".to_string(), "127.0.0.1".to_string(), "127.0.0.1:0".parse().unwrap());
-    assert_ne!(
-        crate::api::api_utils::create_m3u_catchup_session_key(&fp, "alice", 100, &first.discriminator),
-        crate::api::api_utils::create_m3u_catchup_session_key(&fp, "alice", 100, &second.discriminator),
-    );
-}
-
-#[test]
-fn m3u_timeshift_resolver_rejects_missing_catchup_metadata() {
-    let mut item = m3u_timeshift_item();
-    if let Some(StreamProperties::Live(live)) = item.additional_properties.as_mut() {
-        live.catchup = None;
-    }
-    let input = m3u_timeshift_input();
-
-    let err =
-        resolve_m3u_xtream_timeshift(&input, &item, "60/2024-01-01:00-00").expect_err("missing catchup must error");
-    assert_eq!(err.kind(), shared::error::ErrorKind::ApiXtream);
-}
-
-#[test]
-fn m3u_timeshift_resolver_returns_none_for_non_m3u_input() {
-    let mut input = m3u_timeshift_input();
-    input.input_type = InputType::Xtream;
-    let item = m3u_timeshift_item();
-
-    let resolved = resolve_m3u_xtream_timeshift(&input, &item, "60/2024-01-01:00-00")
-        .expect("non-M3U inputs are skipped, not errored");
-    assert!(resolved.is_none(), "non-M3U input must be skipped by helper");
-}
-
-#[test]
-fn m3u_timeshift_stream_url_uses_resolved_archive_for_credential_bearing_input() {
-    let input = m3u_timeshift_input();
-    let resolved_url: Arc<str> = Arc::from("http://provider.example/channel/video-1704067200-3600.m3u8");
-
-    let url =
-        get_xtream_player_api_stream_url(&input, ApiStreamContext::Timeshift, "60/2024-01-01:00-00", &resolved_url)
-            .expect("resolved archive URL must win for M3U timeshift");
-
-    assert_eq!(url, resolved_url);
-    assert!(!url.contains("alice"));
-    assert!(!url.contains("secret"));
-}
-
-fn setup_flussonic_archive_timeshift_fixture() -> (ConfigInput, i64, String) {
-    let profile = Arc::new(crate::model::ConfigProvider::from(&shared::model::ConfigProviderDto {
-        name: "cdn".into(),
-        urls: vec!["https://a.example.com/media".into(), "https://b.example.com/media".into()],
-        provider_url_selection_policy: shared::model::ProviderUrlSelectionPolicy::RestartFromFirst,
-        dns: None,
-    }));
-    let input = ConfigInput {
-        id: 1,
-        name: "m3u-flussonic".intern(),
-        input_type: InputType::M3u,
-        url: "http://playlist.example.com/list.m3u".to_string(),
-        playback_provider: Some("cdn".into()),
-        provider_configs: Some(vec![profile]),
-        ..ConfigInput::default()
-    };
-    let start = chrono::Utc::now().timestamp() - 86400;
-    let action_path = format!("120/{start}");
-    (input, start, action_path)
-}
-
-fn bounded_flussonic_timeshift_item(
-    live_url: &str,
-    stored_source: Option<&str>,
-    max_duration_secs: Option<u32>,
-) -> XtreamPlaylistItem {
-    let mut item = m3u_timeshift_item();
-    item.url = live_url.intern();
-    if let Some(StreamProperties::Live(live)) = item.additional_properties.as_mut() {
-        live.catchup = Some(shared::model::CatchupProperties {
-            mode: Some("fs".intern()),
-            source: stored_source.map(Internable::intern),
-            flussonic_archive_max_duration_secs: max_duration_secs,
-            ..shared::model::CatchupProperties::default()
-        });
-    }
-    item
-}
-
-#[test]
-fn m3u_timeshift_resolver_follows_playback_provider_for_generated_archive() {
-    let (mut input, start, action_path) = setup_flussonic_archive_timeshift_fixture();
-
-    let cases = [
-        (
-            "case a: stored mirror B template",
-            true,
-            "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D",
-            Some(1800),
-            format!("provider://cdn/Channel_A/archive-{start}-1800.m3u8?sig=%2B%2F%3D"),
-            Some(format!("archive|{start}|1800")),
-        ),
-        (
-            "case b: stored mirror A template",
-            true,
-            "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://a.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D",
-            Some(1800),
-            format!("provider://cdn/Channel_A/archive-{start}-1800.m3u8?sig=%2B%2F%3D"),
-            Some(format!("archive|{start}|1800")),
-        ),
-        (
-            "case c: explicit source without marker",
-            true,
-            "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D",
-            None,
-            format!("https://b.example.com/media/Channel_A/archive-{start}-7200.m3u8?sig=%2B%2F%3D"),
-            None,
-        ),
-        (
-            "case d: foreign host",
-            true,
-            "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://foreign.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D",
-            Some(1800),
-            format!("https://foreign.example.com/media/Channel_A/archive-{start}-1800.m3u8?sig=%2B%2F%3D"),
-            Some(format!("archive|{start}|1800")),
-        ),
-        (
-            "case e: other channel",
-            true,
-            "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://b.example.com/media/Channel_B/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D",
-            Some(1800),
-            format!("https://b.example.com/media/Channel_B/archive-{start}-1800.m3u8?sig=%2B%2F%3D"),
-            Some(format!("archive|{start}|1800")),
-        ),
-        (
-            "case f: other query encoding",
-            true,
-            "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2b%2F%3D",
-            Some(1800),
-            format!("https://b.example.com/media/Channel_A/archive-{start}-1800.m3u8?sig=%2b%2F%3D"),
-            Some(format!("archive|{start}|1800")),
-        ),
-        (
-            "case g: unmapped live item",
-            true,
-            "https://b.example.com/media/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D",
-            Some(1800),
-            format!("https://b.example.com/media/Channel_A/archive-{start}-1800.m3u8?sig=%2B%2F%3D"),
-            Some(format!("archive|{start}|1800")),
-        ),
-        (
-            "case h: playback_provider disabled",
-            false,
-            "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-            "https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D",
-            Some(1800),
-            format!("https://b.example.com/media/Channel_A/archive-{start}-1800.m3u8?sig=%2B%2F%3D"),
-            Some(format!("archive|{start}|1800")),
-        ),
-    ];
-
-    for (label, provider_enabled, live_url, stored_source, marker, expected_url, expected_discriminator) in cases {
-        input.playback_provider = provider_enabled.then(|| "cdn".into());
-        let item = bounded_flussonic_timeshift_item(live_url, Some(stored_source), marker);
-        let resolved = resolve_m3u_xtream_timeshift(&input, &item, &action_path)
-            .expect("resolver ok")
-            .expect("M3U input handled by bridge");
-        assert_eq!(resolved.url, expected_url, "{label}: url mismatch");
-        if let Some(expected_disc) = expected_discriminator {
-            assert_eq!(resolved.discriminator, expected_disc, "{label}: discriminator mismatch");
-        } else {
-            assert_eq!(resolved.discriminator, shared::utils::short_hash(&expected_url), "{label}: hash mismatch");
-        }
-    }
-
-    input.playback_provider = Some("cdn".into());
-    let item = bounded_flussonic_timeshift_item(
-        "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-        Some("https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D"),
-        Some(1800),
-    );
-    assert!(resolve_m3u_xtream_timeshift(&input, &item, "0/2024-01-01:00-00").is_err(), "zero duration must fail");
-    assert!(resolve_m3u_xtream_timeshift(&input, &item, "60/9999999999").is_err(), "future timestamp must fail");
-}
-
-#[tokio::test]
-async fn m3u_timeshift_supports_archive_accepts_mapped_explicit_and_unmapped_items() {
-    let dir = tempdir().expect("temp dir");
-    let config = Config { storage_dir: dir.path().to_string_lossy().into_owned(), ..Config::default() };
-    let app_state = create_test_app_state(config);
-    let (input, _, _) = setup_flussonic_archive_timeshift_fixture();
-    let target = Arc::new(short_epg_target());
-    let sources = SourcesConfig {
-        inputs: vec![Arc::new(input)],
-        sources: vec![crate::model::ConfigSource { inputs: vec!["m3u-flussonic".intern()], targets: vec![target] }],
-        ..SourcesConfig::default()
-    };
-    app_state.app_config.sources.store(Arc::new(sources));
-
-    let mapped = bounded_flussonic_timeshift_item(
-        "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-        Some("https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D"),
-        Some(1800),
-    );
-    let explicit = bounded_flussonic_timeshift_item(
-        "provider://cdn/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-        Some("https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D"),
-        None,
-    );
-    let unmapped = bounded_flussonic_timeshift_item(
-        "https://b.example.com/media/Channel_A/mono.m3u8?sig=%2B%2F%3D",
-        Some("https://b.example.com/media/Channel_A/archive-{utc}-{duration}.m3u8?sig=%2B%2F%3D"),
-        Some(1800),
-    );
-
-    for (label, item) in [("mapped", mapped), ("explicit", explicit), ("unmapped", unmapped)] {
-        assert!(super::single_item_supports_archive(&app_state, &item), "{label}: single_item_supports_archive");
-        let member = crate::repository::GroupMember {
-            member_vid: item.virtual_id,
-            provider_id: item.provider_id,
-            input_name: item.input_name.clone(),
-            url: item.url.clone(),
-            cluster: item.xtream_cluster,
-            item_type: item.item_type,
-            title: item.name.clone(),
-            input_stream_id: item.input_stream_id.clone(),
-            additional_properties: item.additional_properties.clone(),
-            archive: None,
-            epg_channel_id: item.epg_channel_id.clone(),
-            input_url: item.input_url.clone(),
-            upstream_user_agent: None,
-        };
-        assert!(super::member_supports_archive(&app_state, &member), "{label}: member_supports_archive");
-    }
-}
-
-const M3U_TIMESHIFT_START: i64 = 1_704_067_200;
-const M3U_TIMESHIFT_DURATION: u32 = 1800;
-const M3U_TIMESHIFT_QUERY: &str = "sig=%2B%2F%3D";
-
-type MirrorHits = (usize, Vec<String>);
-
-fn parse_http_request_target(buf: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(buf).ok()?;
-    let line = text.lines().next()?;
-    let mut parts = line.split(' ');
-    let method = parts.next()?;
-    let target = parts.next()?;
-    let version = parts.next()?;
-    if !method.is_empty() && !target.is_empty() && !version.is_empty() {
-        Some(target.to_string())
-    } else {
-        None
-    }
-}
-
-async fn run_m3u_timeshift_consumer_mirror_test(
-    primary_status: &'static str,
-    primary_body: &'static str,
-    fallback_status: &'static str,
-    fallback_body: &'static str,
-) -> (axum::http::StatusCode, String, MirrorHits, MirrorHits) {
-    run_m3u_timeshift_consumer_mirror_test_with_hls_cache(
-        primary_status,
-        primary_body,
-        fallback_status,
-        fallback_body,
-        false,
-    )
-    .await
-}
-
-async fn spawn_m3u_timeshift_test_origin(
-    status_line: &'static str,
-    body: &'static str,
-) -> (String, Arc<std::sync::atomic::AtomicUsize>, Arc<std::sync::Mutex<Vec<String>>>) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
-
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind origin");
-    let addr = listener.local_addr().expect("local addr");
-    let hits = Arc::new(AtomicUsize::new(0));
-    let hits_task = Arc::clone(&hits);
-    let targets = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let targets_task = Arc::clone(&targets);
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
-            hits_task.fetch_add(1, Ordering::SeqCst);
-            let mut buf = [0_u8; 2048];
-            let read_len = socket.read(&mut buf).await.unwrap_or(0);
-            if let Some(target) = parse_http_request_target(&buf[..read_len]) {
-                if let Ok(mut recorded) = targets_task.lock() {
-                    recorded.push(target);
-                }
-            }
-            let resp = format!(
-                "HTTP/1.1 {status_line}\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = socket.write_all(resp.as_bytes()).await;
-        }
-    });
-    (format!("http://{addr}/media"), hits, targets)
-}
-
-async fn run_m3u_timeshift_consumer_mirror_test_with_hls_cache(
-    primary_status: &'static str,
-    primary_body: &'static str,
-    fallback_status: &'static str,
-    fallback_body: &'static str,
-    with_hls_cache: bool,
-) -> (axum::http::StatusCode, String, MirrorHits, MirrorHits) {
-    use std::sync::atomic::Ordering;
-
-    let (primary_base, primary_hits, primary_targets) =
-        spawn_m3u_timeshift_test_origin(primary_status, primary_body).await;
-    let (fallback_base, fallback_hits, fallback_targets) =
-        spawn_m3u_timeshift_test_origin(fallback_status, fallback_body).await;
-
-    let dir = tempdir().expect("temp dir");
-    let config = Config { storage_dir: dir.path().to_string_lossy().into_owned(), ..Config::default() };
-    let app_state = create_test_app_state(config);
-    if with_hls_cache {
-        let mut hls_config = (**app_state.app_config.config.load()).clone();
-        hls_config.reverse_proxy =
-            Some(crate::model::ReverseProxyConfig::from(&shared::model::ReverseProxyConfigDto {
-                hls_cache: Some(app_state.hls.proxy.keep_cache_path(shared::model::HlsCacheConfigDto::default())),
-                ..Default::default()
-            }));
-        app_state.app_config.config.store(Arc::new(hls_config));
-    }
-    let api_proxy_dto = shared::model::ApiProxyConfigDto {
-        server: vec![shared::model::ApiProxyServerInfoDto {
-            name: "default".to_string(),
-            protocol: "http".to_string(),
-            host: "127.0.0.1".to_string(),
-            port: Some("8901".to_string()),
-            timezone: "UTC".to_string(),
-            message: "test".to_string(),
-            path: None,
-        }],
-        ..Default::default()
-    };
-    app_state.app_config.set_api_proxy(crate::model::ApiProxyConfig::from(&api_proxy_dto)).expect("set api proxy");
-
-    let profile = Arc::new(crate::model::ConfigProvider::from(&shared::model::ConfigProviderDto {
-        name: "cdn".into(),
-        urls: vec![primary_base.into(), fallback_base.clone().into()],
-        provider_url_selection_policy: shared::model::ProviderUrlSelectionPolicy::RestartFromFirst,
-        dns: None,
-    }));
-    let input = ConfigInput {
-        id: 1,
-        name: "m3u-flussonic".intern(),
-        input_type: InputType::M3u,
-        url: "http://playlist.example.com/list.m3u".to_string(),
-        enabled: true,
-        max_connections: 5,
-        playback_provider: Some("cdn".into()),
-        provider_configs: Some(vec![profile]),
-        ..ConfigInput::default()
-    };
-    let stored_mirror_b = format!("{fallback_base}/Channel_A/archive-{{utc}}-{{duration}}.m3u8?{M3U_TIMESHIFT_QUERY}");
-    let live_url = format!("provider://cdn/Channel_A/mono.m3u8?{M3U_TIMESHIFT_QUERY}");
-    let item = bounded_flussonic_timeshift_item(&live_url, Some(&stored_mirror_b), Some(M3U_TIMESHIFT_DURATION));
-    let mut target = short_epg_target();
-    if with_hls_cache {
-        target.options = Some(shared::model::ConfigTargetOptions {
-            share_live_streams: shared::model::ConfigTargetShareLiveStreams { hls: true, mpeg_ts: false },
-            ..Default::default()
-        });
-    }
-    let target = Arc::new(target);
-    cache_xtream_test_item(&app_state, &target, item, Some(input)).await;
-    app_state.active_provider.update_config(&app_state.app_config);
-
-    let mut user = ProxyUserCredentials::default();
-    user.username = "alice".to_string();
-    user.password = "secret".to_string();
-    user.max_connections = 5;
-    user.output_clusters = ClusterFlags::all();
-    user.proxy = shared::model::ProxyType::Reverse(None);
-    let user = Arc::new(user);
-    let fingerprint = Fingerprint::new("fp".to_string(), "127.0.0.1".to_string(), "127.0.0.1:0".parse().unwrap());
-    let action_path = format!("120/{M3U_TIMESHIFT_START}");
-
-    let response = xtream_player_api_stream(
-        &fingerprint,
-        &HeaderMap::new(),
-        &app_state,
-        &UserApiRequest::default(),
-        ApiStreamRequest::from(ApiStreamContext::Timeshift, "alice", "secret", "100.ts", &action_path),
-        Some((user, target)),
-    )
-    .await
-    .into_response();
-
-    let status = response.status();
-    let body = response_body_text(response).await.expect("response body");
-    let primary_recorded_targets = primary_targets.lock().expect("lock primary targets").clone();
-    let fallback_recorded_targets = fallback_targets.lock().expect("lock fallback targets").clone();
-    (
-        status,
-        body,
-        (primary_hits.load(Ordering::SeqCst), primary_recorded_targets),
-        (fallback_hits.load(Ordering::SeqCst), fallback_recorded_targets),
-    )
-}
-
-#[tokio::test]
-async fn m3u_timeshift_consumer_uses_preferred_provider_mirror_over_stored_mirror_b() {
-    let playlist = "#EXTM3U\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
-    let (status, _body, (hits_a, targets_a), (hits_b, targets_b)) =
-        run_m3u_timeshift_consumer_mirror_test("200 OK", playlist, "200 OK", playlist).await;
-
-    let expected_manifest_path =
-        format!("/media/Channel_A/archive-{M3U_TIMESHIFT_START}-{M3U_TIMESHIFT_DURATION}.m3u8?{M3U_TIMESHIFT_QUERY}");
-
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(hits_a, 1, "preferred mirror A must serve the request");
-    assert_eq!(hits_b, 0, "stored mirror B must not be hit when A succeeds");
-    assert_eq!(targets_a, vec![expected_manifest_path]);
-    assert!(targets_b.is_empty(), "stored mirror B must receive nothing");
-}
-
-#[tokio::test]
-async fn m3u_timeshift_consumer_fails_over_from_mirror_a_to_mirror_b() {
-    let playlist = "#EXTM3U\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
-    let (status, _body, (hits_a, targets_a), (hits_b, targets_b)) =
-        run_m3u_timeshift_consumer_mirror_test("502 Bad Gateway", "", "200 OK", playlist).await;
-
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert!(hits_a >= 1, "mirror A must be tried first");
-    assert_eq!(hits_b, 1, "mirror B must serve the failover request");
-    let expected_manifest_path =
-        format!("/media/Channel_A/archive-{M3U_TIMESHIFT_START}-{M3U_TIMESHIFT_DURATION}.m3u8?{M3U_TIMESHIFT_QUERY}");
-    let expected_suffix =
-        format!("/Channel_A/archive-{M3U_TIMESHIFT_START}-{M3U_TIMESHIFT_DURATION}.m3u8?{M3U_TIMESHIFT_QUERY}");
-    assert_eq!(targets_a, vec![expected_manifest_path.clone()]);
-    assert_eq!(targets_b, vec![expected_manifest_path]);
-    assert!(targets_a[0].ends_with(&expected_suffix));
-    assert!(targets_b[0].ends_with(&expected_suffix));
-    assert_eq!(targets_a[0], targets_b[0]);
-}
-
-#[tokio::test]
-async fn m3u_timeshift_consumer_serves_hls_archive_through_hls_proxy() {
-    let playlist = "#EXTM3U\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
-    let (status, body, (_hits_a, _targets_a), (hits_b, targets_b)) =
-        run_m3u_timeshift_consumer_mirror_test_with_hls_cache("200 OK", playlist, "200 OK", playlist, true).await;
-
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(hits_b, 0, "stored mirror B must not be hit when A succeeds");
-    assert!(targets_b.is_empty(), "stored mirror B must receive nothing when A succeeds");
-    assert!(
-        body.contains("/hls/shared/live/") && body.contains("/manifest.m3u8"),
-        "HLS archive must be served through the HLS session handler (/hls/shared/live/.../manifest.m3u8), got: {body}"
-    );
-    assert!(
-        !body.lines().any(|line| line.trim() == "seg0.ts"),
-        "raw relative segment URI must not pass through unrewritten: {body}"
-    );
-}
-
-#[tokio::test]
-async fn expired_user_is_rejected_before_m3u_timeshift_is_resolved() -> Result<(), String> {
-    let dir = tempdir().map_err(|err| err.to_string())?;
-    let input = m3u_timeshift_input();
-    let item = m3u_timeshift_item();
-    let config = Config {
-        storage_dir: dir.path().to_string_lossy().into_owned(),
-        user_access_control: true,
-        ..Config::default()
-    };
-    let app_state = create_test_app_state(config);
-    let target = Arc::new(short_epg_target());
-    cache_xtream_test_item(&app_state, &target, item, Some(input)).await;
-
-    let mut user = ProxyUserCredentials::default();
-    user.username = "expired".to_string();
-    user.status = Some(ProxyUserStatus::Expired);
-    user.output_clusters = ClusterFlags::all();
-    let user = Arc::new(user);
-    let addr = "127.0.0.1:0".parse().map_err(|err: std::net::AddrParseError| err.to_string())?;
-    let fingerprint = Fingerprint::new("fp".to_string(), "127.0.0.1".to_string(), addr);
-
-    let response = xtream_player_api_stream(
-        &fingerprint,
-        &HeaderMap::new(),
-        &app_state,
-        &UserApiRequest::default(),
-        ApiStreamRequest::from(ApiStreamContext::Timeshift, "expired", "", "100.ts", "invalid"),
-        Some((user, target)),
-    )
-    .await
-    .into_response();
-
-    assert_eq!(response.status(), axum::http::StatusCode::BAD_GATEWAY);
-    Ok(())
-}
-
-async fn setup_m3u_timeshift_error_response_test(
-    archive_ext: &str,
-    with_custom_video: bool,
-) -> Result<(tempfile::TempDir, Arc<AppState>, Arc<ConfigTarget>, Fingerprint), String> {
-    let dir = tempdir().map_err(|err| err.to_string())?;
-    let input = m3u_timeshift_input();
-    let mut item = m3u_timeshift_item();
-    let catchup_source = format!("http://provider.example/channel/video-{{utc}}-{{duration}}.{archive_ext}");
-    if let Some(StreamProperties::Live(live)) = item.additional_properties.as_mut() {
-        if let Some(catchup) = live.catchup.as_mut() {
-            catchup.source = Some(catchup_source.intern());
-        }
-    }
-    let config = Config {
-        storage_dir: dir.path().to_string_lossy().into_owned(),
-        user_access_control: true,
-        custom_stream_response_enabled: with_custom_video,
-        ..Config::default()
-    };
-    let app_state = create_test_app_state(config);
-    if with_custom_video {
-        let api_proxy_dto = shared::model::ApiProxyConfigDto {
-            server: vec![shared::model::ApiProxyServerInfoDto {
-                name: "default".to_string(),
-                protocol: "http".to_string(),
-                host: "127.0.0.1".to_string(),
-                port: Some("8901".to_string()),
-                timezone: "UTC".to_string(),
-                message: "test".to_string(),
-                path: None,
-            }],
-            ..Default::default()
-        };
-        app_state
-            .app_config
-            .set_api_proxy(crate::model::ApiProxyConfig::from(&api_proxy_dto))
-            .map_err(|err| err.to_string())?;
-        let ts_bytes =
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/fixtures/hls/user_account_expired.ts"))
-                .to_vec();
-        let unavailable_bytes =
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/fixtures/hls/channel_unavailable.ts"))
-                .to_vec();
-        app_state.app_config.custom_stream_response.store(Some(Arc::new(crate::model::CustomStreamResponse {
-            channel_unavailable: Some(crate::api::model::TransportStreamBuffer::new(unavailable_bytes)),
-            user_connections_exhausted: None,
-            provider_connections_exhausted: None,
-            low_priority_preempted: None,
-            user_account_expired: Some(crate::api::model::TransportStreamBuffer::new(ts_bytes)),
-            panel_api_provisioning: None,
-            hls_session_or_lease_expired: None,
-            maintenance: None,
-            panel_api_provisioning_hls_segments: Vec::new(),
-        })));
-    }
-    let target = Arc::new(short_epg_target());
-    cache_xtream_test_item(&app_state, &target, item, Some(input)).await;
-    let addr = "127.0.0.1:0".parse().map_err(|err: std::net::AddrParseError| err.to_string())?;
-    let fingerprint = Fingerprint::new("fp".to_string(), "127.0.0.1".to_string(), addr);
-    // Keep tempdir alive until the test finishes.
-    Ok((dir, app_state, target, fingerprint))
-}
-
-#[tokio::test]
-async fn m3u_timeshift_expired_user_on_hls_archive_receives_hls_error_response() -> Result<(), String> {
-    let mut user = ProxyUserCredentials::default();
-    user.username = "expired".to_string();
-    user.status = Some(ProxyUserStatus::Expired);
-    user.output_clusters = ClusterFlags::all();
-    let user = Arc::new(user);
-
-    // Without custom video configured, HLS admission failure answers 403 FORBIDDEN (not 502 BAD_GATEWAY).
-    let (_dir, app_state, target, fingerprint) = setup_m3u_timeshift_error_response_test("m3u8", false).await?;
-    let status_response = xtream_player_api_stream(
-        &fingerprint,
-        &HeaderMap::new(),
-        &app_state,
-        &UserApiRequest::default(),
-        ApiStreamRequest::from(ApiStreamContext::Timeshift, "expired", "", "100.ts", "60/2024-01-01:00-00"),
-        Some((Arc::clone(&user), Arc::clone(&target))),
-    )
-    .await
-    .into_response();
-    assert_eq!(status_response.status(), axum::http::StatusCode::FORBIDDEN);
-    assert_eq!(
-        status_response.headers().get(shared::model::HEADER_TULIPROX_FALLBACK).and_then(|v| v.to_str().ok()),
-        Some("user_account_expired")
-    );
-
-    // With custom video configured, HLS admission failure answers with an HLS manifest, not raw TS bytes.
-    let (_dir, app_state, target, fingerprint) = setup_m3u_timeshift_error_response_test("m3u8", true).await?;
-    let manifest_response = xtream_player_api_stream(
-        &fingerprint,
-        &HeaderMap::new(),
-        &app_state,
-        &UserApiRequest::default(),
-        ApiStreamRequest::from(ApiStreamContext::Timeshift, "expired", "", "100.ts", "60/2024-01-01:00-00"),
-        Some((user, target)),
-    )
-    .await
-    .into_response();
-    assert_eq!(manifest_response.status(), axum::http::StatusCode::OK);
-    assert_eq!(
-        manifest_response.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
-        Some("application/vnd.apple.mpegurl")
-    );
-    assert_eq!(
-        manifest_response.headers().get(shared::model::HEADER_TULIPROX_FALLBACK).and_then(|v| v.to_str().ok()),
-        Some("user_account_expired")
-    );
-    let body = response_body_text(manifest_response).await?;
-    assert!(body.starts_with("#EXTM3U"), "expected HLS manifest body, got: {body}");
-    Ok(())
-}
-
-#[tokio::test]
-async fn m3u_timeshift_denied_entry_on_hls_archive_receives_hls_error_response() -> Result<(), String> {
-    let mut user = ProxyUserCredentials::default();
-    user.username = "denied".to_string();
-    user.output_clusters = ClusterFlags::Vod;
-    let user = Arc::new(user);
-
-    // Without custom video configured, HLS denied entry answers 404 NOT_FOUND (not 502 BAD_GATEWAY).
-    let (_dir, app_state, target, fingerprint) = setup_m3u_timeshift_error_response_test("m3u8", false).await?;
-    let status_response = xtream_player_api_stream(
-        &fingerprint,
-        &HeaderMap::new(),
-        &app_state,
-        &UserApiRequest::default(),
-        ApiStreamRequest::from(ApiStreamContext::Timeshift, "denied", "", "100.ts", "60/2024-01-01:00-00"),
-        Some((Arc::clone(&user), Arc::clone(&target))),
-    )
-    .await
-    .into_response();
-    assert_eq!(status_response.status(), axum::http::StatusCode::NOT_FOUND);
-    assert_eq!(
-        status_response.headers().get(shared::model::HEADER_TULIPROX_FALLBACK).and_then(|v| v.to_str().ok()),
-        Some("channel_unavailable")
-    );
-
-    // With custom video configured, HLS denied entry answers with an HLS manifest, not raw TS bytes.
-    let (_dir, app_state, target, fingerprint) = setup_m3u_timeshift_error_response_test("m3u8", true).await?;
-    let manifest_response = xtream_player_api_stream(
-        &fingerprint,
-        &HeaderMap::new(),
-        &app_state,
-        &UserApiRequest::default(),
-        ApiStreamRequest::from(ApiStreamContext::Timeshift, "denied", "", "100.ts", "60/2024-01-01:00-00"),
-        Some((user, target)),
-    )
-    .await
-    .into_response();
-    assert_eq!(manifest_response.status(), axum::http::StatusCode::OK);
-    assert_eq!(
-        manifest_response.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
-        Some("application/vnd.apple.mpegurl")
-    );
-    assert_eq!(
-        manifest_response.headers().get(shared::model::HEADER_TULIPROX_FALLBACK).and_then(|v| v.to_str().ok()),
-        Some("channel_unavailable")
-    );
-    let body = response_body_text(manifest_response).await?;
-    assert!(body.starts_with("#EXTM3U"), "expected HLS manifest body, got: {body}");
-    Ok(())
-}
-
-#[tokio::test]
-async fn m3u_timeshift_expired_user_on_ts_archive_receives_non_hls_error_response() -> Result<(), String> {
-    let mut user = ProxyUserCredentials::default();
-    user.username = "expired".to_string();
-    user.status = Some(ProxyUserStatus::Expired);
-    user.output_clusters = ClusterFlags::all();
-    let user = Arc::new(user);
-
-    let (_dir, app_state, target, fingerprint) = setup_m3u_timeshift_error_response_test("ts", false).await?;
-    let response = xtream_player_api_stream(
-        &fingerprint,
-        &HeaderMap::new(),
-        &app_state,
-        &UserApiRequest::default(),
-        ApiStreamRequest::from(ApiStreamContext::Timeshift, "expired", "", "100.m3u8", "60/2024-01-01:00-00"),
-        Some((user, target)),
-    )
-    .await
-    .into_response();
-    assert_eq!(response.status(), axum::http::StatusCode::BAD_GATEWAY);
-    assert_eq!(
-        response.headers().get(shared::model::HEADER_TULIPROX_FALLBACK).and_then(|v| v.to_str().ok()),
-        Some("user_account_expired")
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn xtream_token_stream_rejects_m3u_timeshift_with_bad_request() {
-    use crate::auth::create_access_token;
-
-    let dir = tempdir().expect("temp dir");
-    let config = Config { storage_dir: dir.path().to_string_lossy().into_owned(), ..Config::default() };
-    let app_state = create_test_app_state(config);
-    let target = Arc::new(short_epg_target());
-    let input = m3u_timeshift_input();
-    let item = m3u_timeshift_item();
-    cache_xtream_test_item(&app_state, &target, item, Some(input)).await;
-
-    let token = create_access_token(&app_state.app_config.access_token_secret, 60, crate::auth::scope::INTERNAL_PLAYER);
-
-    let response = xtream_player_api_stream_with_token(
-        &Fingerprint::new("fp".to_string(), "127.0.0.1".to_string(), "127.0.0.1:0".parse().unwrap()),
-        &HeaderMap::new(),
-        &app_state,
-        target.id,
-        ApiStreamRequest::from_access_token(ApiStreamContext::Timeshift, &token, "100.ts", ""),
-    )
-    .await
-    .into_response();
-
-    assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
 }
 
 /// Serves a recognisable clip for `maintenance`.
@@ -1768,7 +928,7 @@ async fn xtream_token_stream_routes_group_virtual_id_to_group_playback() {
     use crate::{
         api::{
             api_utils::tests::group_playback_support::GroupPlaybackEnv,
-            endpoints::xtream_api::{xtream_player_api_stream_with_token, ApiStreamContext, ApiStreamRequest},
+            endpoints::xtream_api::{ApiStreamContext, ApiStreamRequest},
         },
         auth::create_access_token,
     };
@@ -1784,7 +944,7 @@ async fn xtream_token_stream_routes_group_virtual_id_to_group_playback() {
     let token =
         create_access_token(&env.app_state.app_config.access_token_secret, 60, crate::auth::scope::INTERNAL_PLAYER);
     let stream_id = format!("{}.ts", env.group_vid);
-    let response = xtream_player_api_stream_with_token(
+    let response = super::xtream_player_api_stream_with_token(
         &Fingerprint::new("fp".to_string(), "127.0.0.1".to_string(), "127.0.0.1:12345".parse().unwrap()),
         &HeaderMap::new(),
         &env.app_state,

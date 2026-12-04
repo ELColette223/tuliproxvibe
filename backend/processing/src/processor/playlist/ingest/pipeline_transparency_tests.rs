@@ -3,10 +3,9 @@ use super::{
     *,
 };
 use shared::model::{
-    ConfigInputOptionsDto, ConfigInputUpdateQualityDto, PersistedPlaylistUpdateClusterSnapshot,
-    PersistedPlaylistUpdateQualityDecision, PersistedPlaylistUpdateQualitySnapshot,
-    PersistedPlaylistUpdateTechnicalState, PlaylistUpdateClusterDecision, PlaylistUpdateClusterTelemetry,
-    PlaylistUpdateDataSource,
+    ConfigInputOptionsDto, ConfigInputUpdateQualityDto, PersistedPlaylistUpdateQualityDecision,
+    PersistedPlaylistUpdateQualitySnapshot, PersistedPlaylistUpdateTechnicalState, PlaylistUpdateClusterDecision,
+    PlaylistUpdateClusterTelemetry, PlaylistUpdateDataSource,
 };
 use tuliprox_core::model::{ClusterUpdateAcceptance, ConfigInput};
 use tuliprox_iptv::provider::PlaylistFetch;

@@ -19,14 +19,6 @@ pub const USER_SERIES_BOUQUET: &str = "series_bouquet.json";
 pub const API_USER_DB_FILE: &str = "api_user.db";
 pub(crate) const API_USER_REPAIR_BACKUP_PREFIX: &str = "api_user_repair_backup_";
 pub const PATH_XTREAM: &str = "xtream";
-pub const PATH_STALKER: &str = "stalker";
-// Stalker B+Tree store base names; `stalker_file_path_for_name` appends `.{FILE_SUFFIX_DB}`.
-pub const STALKER_LIVE_FILE: &str = "stalker_live";
-pub const STALKER_VOD_FILE: &str = "stalker_vod";
-pub const STALKER_EPISODE_FILE: &str = "stalker_episode";
-pub const STALKER_SEASONS_FILE: &str = "stalker_seasons";
-pub const STALKER_SERIES_ROOTS_FILE: &str = "stalker_series_roots";
-pub const STALKER_EPG_FILE: &str = "stalker_epg";
 
 pub const FILE_FAILOVER_GROUPS: &str = "failover_groups.db";
 pub const FILE_FAILOVER_GROUPS_MEMBER: &str = "failover_groups.member.db";

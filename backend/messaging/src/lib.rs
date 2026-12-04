@@ -401,7 +401,7 @@ mod tests {
 
         let input_stats = InputStats {
             name: "Test Input".to_string(),
-            input_type: InputType::M3u,
+            input_type: InputType::Xtream,
             error_count: 5,
             raw_stats: PlaylistStats { group_count: 100, channel_count: 1000 },
             processed_stats: PlaylistStats { group_count: 50, channel_count: 500 },

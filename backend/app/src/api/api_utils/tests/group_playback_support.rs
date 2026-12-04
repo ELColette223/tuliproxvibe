@@ -456,55 +456,6 @@ async fn spawn_tracked_origin(mode: FakeOriginMode) -> TrackedOrigin {
                         let _ = socket.shutdown().await;
                     }
                 }
-                FakeOriginMode::StalkerRetry { fresh_link_path, create_link_counter } => {
-                    if request_str.contains("action=handshake") {
-                        let body = r#"{"js":{"token":"mock-token"}}"#;
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = socket.write_all(head.as_bytes()).await;
-                        let _ = socket.write_all(body.as_bytes()).await;
-                        let _ = socket.shutdown().await;
-                    } else if request_str.contains("action=get_profile") {
-                        let body = r#"{"js":{"status":1,"max_connections":1}}"#;
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = socket.write_all(head.as_bytes()).await;
-                        let _ = socket.write_all(body.as_bytes()).await;
-                        let _ = socket.shutdown().await;
-                    } else if request_str.contains("action=create_link") {
-                        let count = create_link_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        let link_url = if count == 0 {
-                            format!("http://{addr}/stale/live.m3u8")
-                        } else {
-                            format!("http://{addr}{fresh_link_path}")
-                        };
-                        let body = format!(r#"{{"js":{{"cmd":"ffmpeg {link_url}"}}}}"#);
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = socket.write_all(head.as_bytes()).await;
-                        let _ = socket.write_all(body.as_bytes()).await;
-                        let _ = socket.shutdown().await;
-                    } else if request_str.contains(fresh_link_path.as_str()) {
-                        let body = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nsegment1.ts\n";
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = socket.write_all(head.as_bytes()).await;
-                        let _ = socket.write_all(body.as_bytes()).await;
-                        let _ = socket.shutdown().await;
-                    } else {
-                        let head = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                        let _ = socket.write_all(head.as_bytes()).await;
-                        let _ = socket.shutdown().await;
-                    }
-                }
             }
         }
     });
@@ -545,9 +496,9 @@ impl GroupPlaybackEnv {
         GroupPlaybackEnvBuilder {
             inputs: inputs.iter().map(|s| (*s).to_string()).collect(),
             origin_modes: HashMap::new(),
+            origin_base_urls: HashMap::new(),
             qos: Vec::new(),
             hls: false,
-            stalker: None,
             user_limit: None,
             admission: None,
             favourite: false,
@@ -860,9 +811,9 @@ impl GroupPlaybackEnv {
 pub(crate) struct GroupPlaybackEnvBuilder {
     inputs: Vec<String>,
     origin_modes: HashMap<String, FakeOriginMode>,
+    origin_base_urls: HashMap<String, String>,
     qos: Vec<(String, u32, u8)>,
     hls: bool,
-    stalker: Option<String>,
     user_limit: Option<u32>,
     admission: Option<Vec<AdmissionStrategy>>,
     favourite: bool,
@@ -928,17 +879,6 @@ impl GroupPlaybackEnvBuilder {
         self
     }
 
-    pub fn stalker_retry_origin(mut self, input: &str, fresh_link_path: &str) -> Self {
-        self.origin_modes.insert(
-            input.to_string(),
-            FakeOriginMode::StalkerRetry {
-                fresh_link_path: fresh_link_path.to_string(),
-                create_link_counter: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            },
-        );
-        self
-    }
-
     /// The `config.yml` failover group settings.
     pub fn with_failover_groups(mut self, failover_groups: FailoverGroupsConfig) -> Self {
         self.failover_groups = Some(failover_groups);
@@ -961,6 +901,13 @@ impl GroupPlaybackEnvBuilder {
         self
     }
 
+    /// Routes one configured input to an external test origin while preserving
+    /// Xtream URL construction for the group member.
+    pub fn origin_base_url(mut self, input: &str, base_url: String) -> Self {
+        self.origin_base_urls.insert(input.to_string(), base_url);
+        self
+    }
+
     pub fn origin_body(mut self, input: &str, content_type: &str, body: Vec<u8>) -> Self {
         self.origin_modes
             .insert(input.to_string(), FakeOriginMode::Body { content_type: content_type.to_string(), bytes: body });
@@ -979,11 +926,6 @@ impl GroupPlaybackEnvBuilder {
 
     pub fn hls(mut self) -> Self {
         self.hls = true;
-        self
-    }
-
-    pub fn stalker(mut self, input: &str) -> Self {
-        self.stalker = Some(input.to_string());
         self
     }
 
@@ -1060,13 +1002,8 @@ impl GroupPlaybackEnvBuilder {
         let mut config_inputs = Vec::new();
         for input_name in &self.inputs {
             let origin = &origins[input_name];
-            let is_stalker = self.stalker.as_deref() == Some(input_name.as_str());
-            let is_m3u = self.m3u_inputs.contains(input_name);
-            let input_url = if is_m3u {
-                format!("http://{}/playlist.m3u8?username=viewer&password=secret", origin.addr)
-            } else {
-                format!("http://{}", origin.addr)
-            };
+            let input_url =
+                self.origin_base_urls.get(input_name).cloned().unwrap_or_else(|| format!("http://{}", origin.addr));
             let provider = ConfigProvider {
                 name: Arc::from(input_name.as_str()),
                 urls: vec![Arc::from(input_url.as_str())],
@@ -1078,13 +1015,7 @@ impl GroupPlaybackEnvBuilder {
             let input = Arc::new(ConfigInput {
                 id: u16::try_from(config_inputs.len()).unwrap_or(0) + 1,
                 name: Arc::from(input_name.as_str()),
-                input_type: if is_stalker {
-                    InputType::Stalker
-                } else if is_m3u {
-                    InputType::M3u
-                } else {
-                    InputType::Xtream
-                },
+                input_type: InputType::Xtream,
                 url: input_url,
                 username: Some("viewer".to_string()),
                 password: Some("secret".to_string()),
@@ -1107,24 +1038,9 @@ impl GroupPlaybackEnvBuilder {
                         max_connections: 2,
                         exp_date: None,
                         enabled: true,
-                        stalker: None,
                     })
                     .collect::<Vec<_>>()
                     .into(),
-                stalker: if is_stalker {
-                    Some(crate::model::StalkerInputConfig {
-                        device: None,
-                        auth_mode: shared::model::StalkerAuthMode::Auto,
-                        mag_preset: shared::model::StalkerMagPreset::GenericSafe,
-                        endpoint_preference: shared::model::StalkerEndpointPreference::ServerLoad,
-                        size_caps: None,
-                        catalog_max_pages: None,
-                        username: None,
-                        password: None,
-                    })
-                } else {
-                    None
-                },
                 options: if self.user_agent_stream_index_inputs.contains(input_name) {
                     let mut options = crate::model::ConfigInputOptions::defaults().clone();
                     options.flags.set(crate::model::ConfigInputFlags::UserAgentStreamIndex);
@@ -1264,7 +1180,7 @@ impl GroupPlaybackEnvBuilder {
         let group_uuid = UUIDType::from_valid_uuid("00000000-0000-4000-8000-000000000001");
         let representative_input = &self.inputs[0];
         let representative_origin = &origins[representative_input];
-        let rep_url = format!("http://{}/live/101", representative_origin.addr);
+        let rep_url = format!("http://{}/live/viewer/secret/101", representative_origin.addr);
 
         let group_epg = self.epg_channel_id.as_deref().map(Internable::intern);
         let max_archive = self.member_archives.iter().flatten().copied().max();
@@ -1325,16 +1241,9 @@ impl GroupPlaybackEnvBuilder {
         let mut members = Vec::new();
         for (idx, input_name) in self.inputs.iter().enumerate() {
             let origin = &origins[input_name];
-            let is_stalker = self.stalker.as_deref() == Some(input_name.as_str());
             let is_m3u = self.m3u_inputs.contains(input_name);
             // An aliased input stores its own account in the URL, so the alias URL can be derived.
-            let member_url = if is_stalker {
-                String::new()
-            } else if self.aliases.iter().any(|(owner, _)| owner == input_name) {
-                format!("http://{}/live/viewer/secret/101", origin.addr)
-            } else {
-                format!("http://{}/live/101", origin.addr)
-            };
+            let member_url = format!("http://{}/live/viewer/secret/101", origin.addr);
             let member_archive = self.member_archives.get(idx).copied().flatten();
             let custom_catchup_mode = self.member_catchup_modes.get(idx).and_then(Clone::clone);
             let member_catchup = member_archive.and_then(|dur| {

@@ -13,7 +13,6 @@ shared = { workspace = true }
 tuliprox-core = { workspace = true }
 tuliprox-plugin-api = { workspace = true, features = ["host"] }
 tuliprox-btree = { workspace = true }
-tuliprox-media-server = { workspace = true }
 # `cranelift` + `pulley`: native code where Cranelift can host it, the Pulley
 # interpreter on the rest (armv7).
 wasmtime = { workspace = true, features = ["component-model", "async", "cranelift", "pulley", "runtime", "std", "pooling-allocator"] }

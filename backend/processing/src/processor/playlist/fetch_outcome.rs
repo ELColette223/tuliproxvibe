@@ -32,7 +32,7 @@ pub(super) fn apply_playlist_fetch_outcome<E: EventSink>(
         report_force_updates(events, run_id, execution_order, input, &fetch.force_updates);
     }
 
-    let technical_failure = fetch.partial || !fetch.errors.is_empty();
+    let technical_failure = !fetch.errors.is_empty();
     match cache_scope {
         CacheStatusScope::RequestedClusters(requested_clusters) => {
             for cluster in requested_clusters {
@@ -57,19 +57,6 @@ pub(super) fn apply_playlist_fetch_outcome<E: EventSink>(
                 ClusterState::Ok
             };
             input_cache::update_cluster_status(status, "default", default_state);
-
-            // M3U still acquires/caches one document, but its completed decisions
-            // and reload snapshots are per cluster. A rejected cluster invalidates
-            // the document cache without labelling accepted siblings Failed.
-            if input.get_download_input_type() == shared::model::InputType::M3u {
-                for cluster in super::ingest::PIPELINE_TRANSPARENCY_CLUSTERS {
-                    if super::ingest::cluster_is_configured(input, cluster) {
-                        let rejected = fetch.quality_rejections.iter().any(|item| item.cluster == cluster);
-                        let state = if technical_failure || rejected { ClusterState::Failed } else { ClusterState::Ok };
-                        input_cache::update_cluster_status(status, cluster.as_ref(), state);
-                    }
-                }
-            }
 
             for rejection in &fetch.quality_rejections {
                 input_cache::update_cluster_status(status, rejection.cluster.as_ref(), ClusterState::Failed);
@@ -217,7 +204,7 @@ mod tests {
 
     #[test]
     fn synthetic_default_fetch_invalidates_default_and_cluster_cache_after_rejection() {
-        let input = ConfigInput { name: Arc::from("provider-a"), input_type: InputType::Stalker, ..Default::default() };
+        let input = ConfigInput { name: Arc::from("provider-a"), input_type: InputType::Xtream, ..Default::default() };
         let events = CollectSink::default();
         let mut status = InputStatus::default();
         status.clusters.insert(

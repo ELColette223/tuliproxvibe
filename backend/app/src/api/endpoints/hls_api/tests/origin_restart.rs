@@ -75,8 +75,8 @@ async fn restarted_origin_case(mode: HlsStartupMode, reuse_urls: bool, next_coun
     let input = ConfigInput {
         id: 1,
         name: "restart-input".into(),
-        input_type: InputType::M3u,
-        url: format!("{}/input.m3u", origin.base_url),
+        input_type: InputType::Xtream,
+        url: origin.base_url.clone(),
         username: Some("user".into()),
         password: Some("pass".into()),
         max_connections: 1,
@@ -194,7 +194,7 @@ async fn encrypted_query_rotation_verifies_raw_media_and_key_without_restarting(
     let input = ConfigInput {
         id: 1,
         name: "encrypted-query-input".into(),
-        input_type: InputType::M3u,
+        input_type: InputType::Xtream,
         url: origin.base_url.clone(),
         enabled: true,
         max_connections: 1,

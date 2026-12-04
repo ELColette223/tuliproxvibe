@@ -422,8 +422,6 @@ fn plugin_ref_problems<P: shared::model::PluginHost>(
 ) -> Vec<String> {
     use shared::model::PluginHook;
     let mut problems = Vec::new();
-    // `type: plugin` inputs: with plugins off nothing provides
-    // `fetch-input`, so they are rejected here.
     for input in &sources.inputs {
         for plugin in input.managed_channels.iter().filter(|_| input.enabled) {
             if !plugins.provides(PluginHook::ManagedChannels, plugin.id()) {
@@ -432,12 +430,6 @@ fn plugin_ref_problems<P: shared::model::PluginHost>(
                     input.name,
                     plugin.id()
                 ));
-            }
-        }
-        if let Some((hook, plugin)) = input.plugin_ref() {
-            let satisfied = plugins.provides(hook, plugin) || plugins.provides(PluginHook::MediaFetch, plugin);
-            if !satisfied {
-                problems.push(format!("input {}: no loaded plugin {plugin} provides {}", input.name, hook.as_str()));
             }
         }
     }
@@ -500,9 +492,6 @@ pub fn plugin_references(
         }
     };
     for input in &sources.inputs {
-        if input.input_type.is_plugin() && input.plugin.as_deref() == Some(id) {
-            push(PluginReferenceKind::Input, input.name.to_string());
-        }
         if input.managed_channels.iter().any(|plugin| plugin.id() == id) {
             push(PluginReferenceKind::InputManagedChannels, input.name.to_string());
         }
@@ -645,8 +634,8 @@ mod tests {
         let sources = SourcesConfig {
             inputs: vec![std::sync::Arc::new(tuliprox_core::model::ConfigInput {
                 name: "youtbepl".into(),
-                input_type: shared::model::InputType::Plugin,
-                plugin: Some("youtube-input".into()),
+                input_type: shared::model::InputType::Xtream,
+                managed_channels: vec![shared::model::PluginRef::new("youtube-input").unwrap()],
                 // A disabled input never runs, so it needs no plugin.
                 enabled: true,
                 ..tuliprox_core::model::ConfigInput::default()
@@ -666,8 +655,8 @@ mod tests {
     fn plugin_input(name: &str, plugin: &str) -> std::sync::Arc<tuliprox_core::model::ConfigInput> {
         std::sync::Arc::new(tuliprox_core::model::ConfigInput {
             name: name.into(),
-            input_type: shared::model::InputType::Plugin,
-            plugin: Some(plugin.into()),
+            input_type: shared::model::InputType::Xtream,
+            managed_channels: vec![shared::model::PluginRef::new(plugin).unwrap()],
             enabled: true,
             ..tuliprox_core::model::ConfigInput::default()
         })
@@ -711,8 +700,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                entry(PluginReferenceKind::Input, "on"),
-                entry(PluginReferenceKind::Input, "off"),
+                entry(PluginReferenceKind::InputManagedChannels, "on"),
+                entry(PluginReferenceKind::InputManagedChannels, "off"),
                 entry(PluginReferenceKind::TargetOutput, "t1"),
                 entry(PluginReferenceKind::Schedule, "refresh (0 0 4 * * * *)"),
             ]
@@ -741,28 +730,5 @@ mod tests {
         let sources = sources_with_output(Some("csv"));
         let err = validate_plugin_refs(&host, &sources).expect_err("should reject mismatched format");
         assert!(err.to_string().contains("plugin custom-out renders `tsv`, not `csv`"));
-    }
-
-    #[derive(Clone, Default)]
-    struct MediaFetchTestHost {
-        plugin_id: String,
-    }
-
-    impl PluginHost for MediaFetchTestHost {
-        fn provides(&self, hook: PluginHook, plugin: &str) -> bool {
-            hook == PluginHook::MediaFetch && plugin == self.plugin_id
-        }
-    }
-
-    #[test]
-    fn validate_plugin_refs_accepts_media_fetch_plugin_for_input() {
-        let host = MediaFetchTestHost { plugin_id: "media-provider".into() };
-        let sources =
-            SourcesConfig { inputs: vec![plugin_input("movies", "media-provider")], ..SourcesConfig::default() };
-        assert!(validate_plugin_refs(&host, &sources).is_ok());
-
-        let missing =
-            SourcesConfig { inputs: vec![plugin_input("movies", "unknown-plugin")], ..SourcesConfig::default() };
-        assert!(validate_plugin_refs(&host, &missing).is_err());
     }
 }

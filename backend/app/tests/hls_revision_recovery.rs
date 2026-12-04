@@ -41,9 +41,6 @@ impl Fixture {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin_base = format!("http://{}", listener.local_addr().unwrap());
-        let catalog = format!(
-            "#EXTM3U\n#EXTINF:-1 tvg-id=\"recovery\" group-title=\"Test\",Recovery Channel\n{origin_base}/index.m3u8\n"
-        );
         let mut manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:100\n".to_string();
         for seq in 100..106 {
             writeln!(manifest, "#EXTINF:4,\n{origin_base}/{seq}.ts").unwrap();
@@ -59,7 +56,7 @@ impl Fixture {
                 tokio::select! {
                     accepted = listener.accept() => {
                         let (socket, _) = accepted.unwrap();
-                        let catalog = catalog.clone(); let manifest = manifest.clone();
+                        let manifest = manifest.clone();
                         let attempts = counted.clone(); let mut released = released.clone();
                         let mut retry_released = retry_released.clone();
                         let retry_started = retry_started.clone();
@@ -68,21 +65,47 @@ impl Fixture {
                             let mut request = String::new();
                             reader.read_line(&mut request).await.unwrap();
                             let path = request.split_whitespace().nth(1).unwrap().to_owned();
+                            let (route, query) = path.split_once('?').unwrap_or((&path, ""));
                             loop {
                                 let mut line = String::new(); reader.read_line(&mut line).await.unwrap();
                                 if line == "\r\n" || line.is_empty() { break; }
                             }
                             let mut socket = reader.into_inner();
-                            if path == "/catalog.m3u" || path == "/index.m3u8" {
-                                let body = if path == "/index.m3u8" { manifest } else { catalog };
-                                let headers = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", body.len());
+                            if route == "/player_api.php" {
+                                let action = query.split('&').find_map(|pair| {
+                                    let (key, value) = pair.split_once('=')?;
+                                    (key == "action").then_some(value)
+                                });
+                                let body = match action {
+                                    Some("get_live_categories") => r#"[{"category_id":"1","category_name":"Test","parent_id":0}]"#,
+                                    Some("get_live_streams") => {
+                                        r#"[{"stream_id":101,"name":"Recovery Channel","stream_type":"live","category_id":"1","epg_channel_id":"recovery"}]"#
+                                    }
+                                    Some("get_vod_categories" | "get_vod_streams" | "get_series_categories" | "get_series") => "[]",
+                                    None | Some("get_account_info") => r#"{"user_info":{"auth":1,"status":"Active"}}"#,
+                                    _ => {
+                                        let headers = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                        socket.write_all(headers.as_bytes()).await.unwrap();
+                                        return;
+                                    }
+                                };
+                                let headers = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n", body.len());
                                 socket.write_all(headers.as_bytes()).await.unwrap();
                                 socket.write_all(body.as_bytes()).await.unwrap();
                                 return;
                             }
+                            if std::path::Path::new(route)
+                                .extension()
+                                .is_some_and(|extension| extension.eq_ignore_ascii_case("m3u8"))
+                            {
+                                let headers = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", manifest.len());
+                                socket.write_all(headers.as_bytes()).await.unwrap();
+                                socket.write_all(manifest.as_bytes()).await.unwrap();
+                                return;
+                            }
                             // The accelerated entry is 103,104,105. Inject the
                             // failure into its first visible successor.
-                            let failed_attempt = path == "/104.ts" && attempts.fetch_add(1, Ordering::AcqRel) == 0;
+                            let failed_attempt = route == "/104.ts" && attempts.fetch_add(1, Ordering::AcqRel) == 0;
                             let headers = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", BODY.len());
                             socket.write_all(headers.as_bytes()).await.unwrap();
                             if failed_attempt {
@@ -91,7 +114,7 @@ impl Fixture {
                                 tokio::time::sleep(Duration::from_secs(2)).await;
                                 return;
                             }
-                            if path == "/104.ts" {
+                            if route == "/104.ts" {
                                 retry_started.send_replace(true);
                                 while !*retry_released.borrow_and_update() {
                                     if retry_released.changed().await.is_err() { return; }
@@ -117,7 +140,7 @@ impl Fixture {
             std::fs::create_dir(root.join(name)).unwrap();
         }
         let config = format!("api:\n  host: 127.0.0.1\n  port: {port}\n  web_root: '{}'\nworking_dir: '{}'\nbackup_dir: '{}'\nupdate_on_boot: true\nweb_ui:\n  enabled: false\nlog:\n  log_level: debug\nreverse_proxy:\n  rewrite_secret: 0123456789abcdef0123456789abcdef\n  stream:\n    hls_session_ttl_secs: 120\n  hls_cache:\n    cache_path: '{}'\n    origin_segment_timeout_ms: 300\n    max_concurrent_segment_fetches_per_session: 3\n    initial_manifest_wait_timeout_secs: 3\n    startup:\n      mode: optimistic\n    segment_repair:\n      max_level: off\n", root.join("web").display(), root.join("storage").display(), root.join("backup").display(), root.join("cache").display());
-        let sources = format!("inputs:\n  - name: recovery-origin\n    type: m3u\n    url: {origin_base}/catalog.m3u\n    max_connections: 8\nsources:\n  - inputs: [recovery-origin]\n    targets:\n      - name: recovery\n        output:\n          - type: m3u\n        options:\n          share_live_streams:\n            hls: true\n");
+        let sources = format!("inputs:\n  - name: recovery-origin\n    type: xtream\n    url: {origin_base}\n    username: recovery-user\n    password: recovery-password\n    max_connections: 8\n    options:\n      skip_vod: true\n      skip_series: true\nsources:\n  - inputs: [recovery-origin]\n    targets:\n      - name: recovery\n        output:\n          - type: m3u\n        options:\n          share_live_streams:\n            hls: true\n");
         let users = format!("server:\n  - name: local\n    protocol: http\n    host: 127.0.0.1\n    port: '{port}'\n    timezone: UTC\n    message: Recovery test\nuser:\n  - target: recovery\n    credentials:\n      - username: viewer\n        password: test-password\n        proxy: reverse\n        server: local\n        status: Active\n        max_connections: 1\n");
         for (name, body) in [("config.yml", config), ("source.yml", sources), ("api-proxy.yml", users)] {
             std::fs::write(root.join(name), body).unwrap();
@@ -154,7 +177,8 @@ impl Fixture {
             {
                 if let Ok(body) = response.text().await {
                     if let Some(url) = body.lines().find(|line| line.starts_with("http")) {
-                        return url.to_owned();
+                        // Xtream catalogs advertise TS by default; request HLS through the same M3U target.
+                        return format!("{}.m3u8", url.strip_suffix(".ts").expect("Xtream live stream URL"));
                     }
                 }
             }

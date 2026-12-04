@@ -96,21 +96,6 @@ pub fn parse_media_server_stream_ref(
             item_id: Arc::<str>::from(parts[2].as_str()),
             media_source_id: query_value(query, "media_source_id").map(Arc::<str>::from),
         }),
-        "silo" => Ok(MediaServerStreamRef::Silo {
-            input_name: input_name.clone(),
-            server_id: Arc::<str>::from(parts[1].as_str()),
-            item_id: Arc::<str>::from(parts[2].as_str()),
-            media_source_id: query_value(query, "media_source_id").map(Arc::<str>::from),
-        }),
-        "plex" => Ok(MediaServerStreamRef::Plex {
-            input_name: input_name.clone(),
-            server_id: Arc::<str>::from(parts[1].as_str()),
-            rating_key: Arc::<str>::from(parts[2].as_str()),
-            part_key: query_value(query, "part_key").map(Arc::<str>::from).ok_or_else(|| {
-                MediaServerError::new(MediaServerErrorKind::NoDirectPlayableMediaServerSource)
-                    .detail("plex media-server URL is missing part_key")
-            })?,
-        }),
         "plugin" => Ok(MediaServerStreamRef::Plugin {
             input_name: input_name.clone(),
             plugin_id: Arc::<str>::from(parts[1].as_str()),
@@ -154,25 +139,6 @@ pub fn parse_media_server_image_ref(resource_url: &str) -> Result<MediaServerIma
                     .detail("jellyfin media-server image URL is missing image_kind")
             })?,
             tag: query_value(query, "tag").map(Arc::<str>::from),
-        }),
-        "silo" => Ok(MediaServerImageRef::Silo {
-            input_name: Arc::<str>::from(parts[1].as_str()),
-            server_id: Arc::<str>::from(parts[2].as_str()),
-            item_id: Arc::<str>::from(parts[3].as_str()),
-            image_kind: query_value(query, "image_kind").map(Arc::<str>::from).ok_or_else(|| {
-                MediaServerError::new(MediaServerErrorKind::MediaServerItemNotFound)
-                    .detail("silo media-server image URL is missing image_kind")
-            })?,
-            tag: query_value(query, "tag").map(Arc::<str>::from),
-        }),
-        "plex" => Ok(MediaServerImageRef::Plex {
-            input_name: Arc::<str>::from(parts[1].as_str()),
-            server_id: Arc::<str>::from(parts[2].as_str()),
-            rating_key: Arc::<str>::from(parts[3].as_str()),
-            image_path: query_value(query, "image_path").map(Arc::<str>::from).ok_or_else(|| {
-                MediaServerError::new(MediaServerErrorKind::MediaServerItemNotFound)
-                    .detail("plex media-server image URL is missing image_path")
-            })?,
         }),
         "plugin" => Ok(MediaServerImageRef::Plugin {
             input_name: Arc::<str>::from(parts[1].as_str()),
@@ -313,11 +279,11 @@ mod tests {
     #[tokio::test]
     async fn media_server_stream_response_forwards_range_and_filters_headers() {
         let client = MockPlaybackClient::default();
-        let stream_ref = MediaServerStreamRef::Plex {
+        let stream_ref = MediaServerStreamRef::Jellyfin {
             input_name: "media_server".into(),
             server_id: "server".into(),
-            rating_key: "rating".into(),
-            part_key: "/library/parts/redacted/file.mkv".into(),
+            item_id: "item".into(),
+            media_source_id: Some("source".into()),
         };
 
         let response =
@@ -334,15 +300,45 @@ mod tests {
     }
 
     #[test]
+    fn rejects_removed_provider_plex_stream_ref() {
+        let error = parse_media_server_stream_ref(
+            &Arc::from("media_server"),
+            "media-server://plex/server/rating?part_key=%2Flibrary%2Fparts%2Fone%2Ffile.mkv",
+        )
+        .expect_err("legacy Plex stream URLs must be rejected");
+        assert_eq!(error.kind, MediaServerErrorKind::MediaServerStreamOpenFailed);
+    }
+
+    #[test]
+    fn rejects_removed_provider_silo_stream_ref() {
+        let error = parse_media_server_stream_ref(
+            &Arc::from("media_server"),
+            "media-server://silo/server/item?media_source_id=source",
+        )
+        .expect_err("legacy Silo stream URLs must be rejected");
+        assert_eq!(error.kind, MediaServerErrorKind::MediaServerStreamOpenFailed);
+    }
+
+    #[test]
+    fn rejects_removed_provider_plex_image_ref() {
+        let error = parse_media_server_image_ref(
+            "media-server://image/plex/input/server/rating?image_path=%2Flibrary%2Fmetadata%2Fone%2Fthumb",
+        )
+        .expect_err("legacy Plex image URLs must be rejected");
+        assert_eq!(error.kind, MediaServerErrorKind::MediaServerStreamOpenFailed);
+    }
+
+    #[test]
+    fn rejects_removed_provider_silo_image_ref() {
+        let error =
+            parse_media_server_image_ref("media-server://image/silo/input/server/item?image_kind=Primary&tag=one")
+                .expect_err("legacy Silo image URLs must be rejected");
+        assert_eq!(error.kind, MediaServerErrorKind::MediaServerStreamOpenFailed);
+    }
+
+    #[test]
     fn parses_media_server_stream_refs() {
         let input_name = StdArc::<str>::from("media_server");
-        let plex = parse_media_server_stream_ref(
-            &input_name,
-            "media-server://plex/server/rating?part_key=%2Flibrary%2Fparts%2Fredacted%2Ffile.mkv",
-        )
-        .expect("media_server ref parses");
-        assert!(matches!(plex, MediaServerStreamRef::Plex { .. }));
-
         let encoded = parse_media_server_stream_ref(
             &input_name,
             "media-server://emby/server%2Fone/item%3Fone?media_source_id=media%2Fsource%3Fone",
@@ -358,14 +354,14 @@ mod tests {
             }
         );
 
-        let silo_stream = parse_media_server_stream_ref(
+        let jellyfin_stream = parse_media_server_stream_ref(
             &input_name,
-            "media-server://silo/server%2Fone/item%3Fone?media_source_id=media%2Fsource%3Fone",
+            "media-server://jellyfin/server%2Fone/item%3Fone?media_source_id=media%2Fsource%3Fone",
         )
-        .expect("silo media_server ref parses");
+        .expect("Jellyfin media server ref parses");
         assert_eq!(
-            silo_stream,
-            MediaServerStreamRef::Silo {
+            jellyfin_stream,
+            MediaServerStreamRef::Jellyfin {
                 input_name: input_name.clone(),
                 server_id: "server/one".into(),
                 item_id: "item?one".into(),
@@ -438,31 +434,6 @@ mod tests {
             jellyfin
         );
 
-        let silo = MediaServerImageRef::Silo {
-            input_name: "silo/input".into(),
-            server_id: "server/four+".into(),
-            item_id: "item?four".into(),
-            image_kind: "Primary".into(),
-            tag: Some("tag/four+?".into()),
-        };
-        assert_eq!(
-            parse_media_server_image_ref(&media_server_image_ref_to_internal_url(&silo))
-                .expect("silo image ref parses"),
-            silo
-        );
-
-        let plex = MediaServerImageRef::Plex {
-            input_name: "plex/input".into(),
-            server_id: "server/three+".into(),
-            rating_key: "rating?three".into(),
-            image_path: "/library/metadata/1/thumb/2?X-Plex-Token=ignored+".into(),
-        };
-        assert_eq!(
-            parse_media_server_image_ref(&media_server_image_ref_to_internal_url(&plex))
-                .expect("plex image ref parses"),
-            plex
-        );
-
         let plugin = MediaServerImageRef::Plugin {
             input_name: "plugin/input".into(),
             plugin_id: "my-plugin/one+".into(),
@@ -485,19 +456,15 @@ mod tests {
         let jellyfin = parse_media_server_image_ref("media-server://image/jellyfin/input/server/item")
             .expect_err("jellyfin image_kind is required");
         assert_eq!(jellyfin.kind, MediaServerErrorKind::MediaServerItemNotFound);
-
-        let plex = parse_media_server_image_ref("media-server://image/plex/input/server/rating")
-            .expect_err("plex image_path is required");
-        assert_eq!(plex.kind, MediaServerErrorKind::MediaServerItemNotFound);
     }
 
     #[test]
     fn parse_media_server_image_ref_rejects_invalid_url_shapes() {
-        let wrong_prefix = parse_media_server_image_ref("media-server://plex/input/server/rating")
+        let wrong_prefix = parse_media_server_image_ref("media-server://emby/server/item")
             .expect_err("image URLs require the image prefix");
         assert_eq!(wrong_prefix.kind, MediaServerErrorKind::MediaServerStreamOpenFailed);
 
-        let too_few_parts = parse_media_server_image_ref("media-server://image/plex/input/server")
+        let too_few_parts = parse_media_server_image_ref("media-server://image/emby/input/server")
             .expect_err("image URLs require enough path parts");
         assert_eq!(too_few_parts.kind, MediaServerErrorKind::MediaServerStreamOpenFailed);
 

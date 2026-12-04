@@ -201,7 +201,6 @@ async fn ts_direct_capacity_spreads_across_priority_groups_then_rejects_sixth() 
             max_connections: 3,
             exp_date: None,
             enabled: true,
-            stalker: None,
         }]),
         ..ConfigInput::default()
     });
