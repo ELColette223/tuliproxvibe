@@ -496,6 +496,7 @@ impl GroupPlaybackEnv {
         GroupPlaybackEnvBuilder {
             inputs: inputs.iter().map(|s| (*s).to_string()).collect(),
             origin_modes: HashMap::new(),
+            origin_base_urls: HashMap::new(),
             qos: Vec::new(),
             hls: false,
             user_limit: None,
@@ -810,6 +811,7 @@ impl GroupPlaybackEnv {
 pub(crate) struct GroupPlaybackEnvBuilder {
     inputs: Vec<String>,
     origin_modes: HashMap<String, FakeOriginMode>,
+    origin_base_urls: HashMap<String, String>,
     qos: Vec<(String, u32, u8)>,
     hls: bool,
     user_limit: Option<u32>,
@@ -896,6 +898,13 @@ impl GroupPlaybackEnvBuilder {
 
     pub fn origin_status(mut self, input: &str, status: u16) -> Self {
         self.origin_modes.insert(input.to_string(), FakeOriginMode::Status(status));
+        self
+    }
+
+    /// Routes one configured input to an external test origin while preserving
+    /// Xtream URL construction for the group member.
+    pub fn origin_base_url(mut self, input: &str, base_url: String) -> Self {
+        self.origin_base_urls.insert(input.to_string(), base_url);
         self
     }
 
@@ -993,7 +1002,11 @@ impl GroupPlaybackEnvBuilder {
         let mut config_inputs = Vec::new();
         for input_name in &self.inputs {
             let origin = &origins[input_name];
-            let input_url = format!("http://{}", origin.addr);
+            let input_url = self
+                .origin_base_urls
+                .get(input_name)
+                .cloned()
+                .unwrap_or_else(|| format!("http://{}", origin.addr));
             let provider = ConfigProvider {
                 name: Arc::from(input_name.as_str()),
                 urls: vec![Arc::from(input_url.as_str())],

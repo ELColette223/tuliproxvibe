@@ -328,7 +328,11 @@ async fn hls_entry_master_cookie_is_forwarded_to_same_origin_variant_probe() {
 #[tokio::test]
 async fn hls_entry_master_with_failing_child_fails_over() {
     let (addr, _task) = spawn_mock_master_origin(StatusCode::NOT_FOUND).await;
-    let env = GroupPlaybackEnv::builder(&["solis", "korath"]).hls().m3u("solis").build().await;
+    let env = GroupPlaybackEnv::builder(&["solis", "korath"])
+        .hls()
+        .origin_base_url("solis", format!("http://{addr}"))
+        .build()
+        .await;
 
     let target_path =
         crate::repository::get_target_storage_path(&env.app_state.app_config.config.load(), &env.target.name)
@@ -2127,7 +2131,11 @@ async fn spawn_mock_empty_window_origin(
 #[tokio::test]
 async fn empty_media_window_serve_does_not_clear_segment_failure_so_next_poll_switches() {
     let (addr, _task, serve_empty) = spawn_mock_empty_window_origin().await;
-    let env = GroupPlaybackEnv::builder(&["solis", "korath"]).hls().m3u("solis").m3u("korath").build().await;
+    let env = GroupPlaybackEnv::builder(&["solis", "korath"])
+        .hls()
+        .origin_base_url("solis", format!("http://{addr}"))
+        .build()
+        .await;
 
     let target_path =
         crate::repository::get_target_storage_path(&env.app_state.app_config.config.load(), &env.target.name)
