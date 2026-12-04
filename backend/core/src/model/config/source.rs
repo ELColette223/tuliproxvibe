@@ -644,7 +644,8 @@ mod tests {
     use super::{ConfigProvider, SourcesConfig};
     use shared::model::{
         ConfigInputAliasDto, ConfigInputDto, ConfigProviderDto, ConfigSourceDto, ConfigTargetDto,
-        ProviderUrlSelectionPolicy, SourcesConfigDto,
+        MixerCategoryDto, MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, ProviderUrlSelectionPolicy,
+        SourcesConfigDto,
     };
     use std::net::IpAddr;
 
@@ -661,6 +662,29 @@ mod tests {
             }],
             sources: Vec::new(),
         }
+    }
+
+    #[test]
+    fn source_runtime_keeps_its_mixer_contract() {
+        let mut dto = sources_dto();
+        dto.sources = vec![ConfigSourceDto {
+            inputs: vec!["first-input".into()],
+            mixers: vec![MixerDto {
+                name: "Sports Mix".to_string(),
+                enabled: true,
+                live: vec![MixerLiveChannelDto {
+                    name: "Sports".to_string(),
+                    candidates: vec![MixerLiveCandidateDto { input: "first-input".into(), stream_id: "100".into() }],
+                }],
+                categories: vec![MixerCategoryDto { name: "Sports".to_string(), channels: vec!["Sports".to_string()] }],
+            }],
+            targets: Vec::new(),
+        }];
+
+        let sources = SourcesConfig::try_from(&dto).expect("sources load");
+        let mixer = &sources.sources[0].mixers[0];
+        assert_eq!(mixer.name.as_ref(), "Sports Mix");
+        assert_eq!(mixer.live[0].candidates[0].stream_id.as_ref(), "100");
     }
 
     #[test]
