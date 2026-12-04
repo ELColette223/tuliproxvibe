@@ -52,6 +52,11 @@ ARTIFACT_DIR="${WORKING_DIR}/artifacts"
 
 # Config
 declare -A ARCHITECTURES=([LINUX]=x86_64-unknown-linux-musl [AARCH64]=aarch64-unknown-linux-musl)
+# Docker Desktop preview archives are linux/amd64 only, so avoid compiling an
+# unused aarch64 release binary before exporting the image.
+if [ "$BRANCH" = "preview" ]; then
+    ARCHITECTURES=([LINUX]=x86_64-unknown-linux-musl)
+fi
 declare -A MULTI_PLATFORM_IMAGES=([tuliprox]="scratch-final" [tuliprox-alpine]="alpine-final")
 # Master releases also ship bundles for platforms without a Docker image.
 RELEASE_ONLY_TARGETS=()
@@ -139,7 +144,9 @@ if [ "$PHASE" != "publish" ]; then
         SOURCE_BIN_PATH="target/${ARCHITECTURE}/release/tuliprox"
         cp "${SOURCE_BIN_PATH}" "${DOCKER_DIR}/binaries/tuliprox-${ARCHITECTURE}"
 
-        create_release_bundle "${ARCHITECTURE}" "${SOURCE_BIN_PATH}"
+        if [ "$BRANCH" != "preview" ]; then
+            create_release_bundle "${ARCHITECTURE}" "${SOURCE_BIN_PATH}"
+        fi
     done
 
     for ARCHITECTURE in "${RELEASE_ONLY_TARGETS[@]}"; do
@@ -153,7 +160,9 @@ if [ "$PHASE" != "publish" ]; then
         create_release_bundle "${ARCHITECTURE}" "target/${ARCHITECTURE}/release/${BIN_NAME}"
     done
 
-    echo "📦 Release bundles prepared in ${ARTIFACT_DIR}"
+    if [ "$BRANCH" != "preview" ]; then
+        echo "📦 Release bundles prepared in ${ARTIFACT_DIR}"
+    fi
 
     echo "📋 Preparing Docker context..."
     # Remove a context left by an earlier build-only run; cp -r would nest into it.
