@@ -120,8 +120,10 @@ mod tests {
 
     #[test]
     fn omitted_input_type_is_rejected_instead_of_being_reinterpreted_as_xtream() {
-        assert!(serde_saphyr::from_str::<crate::model::ConfigInputDto>("name: legacy-playlist\nurl: http://example.invalid/list.m3u")
-            .is_err());
+        assert!(serde_saphyr::from_str::<crate::model::ConfigInputDto>(
+            "name: legacy-playlist\nurl: http://example.invalid/list.m3u"
+        )
+        .is_err());
         assert!(serde_json::from_value::<crate::model::ConfigInputDto>(
             serde_json::json!({"name":"legacy-playlist", "url":"http://example.invalid/list.m3u"})
         )
