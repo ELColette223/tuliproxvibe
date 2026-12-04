@@ -684,7 +684,7 @@ mod tests {
         AppConfig {
             config: Arc::new(ArcSwap::from_pointee(Config::default())),
             sources: Arc::new(ArcSwap::from_pointee(SourcesConfig {
-                sources: vec![ConfigSource { inputs: Vec::new(), mixers: Vec::new(), targets: vec![target] }],
+                sources: vec![ConfigSource { inputs: Vec::new(), targets: vec![target] }],
                 ..SourcesConfig::default()
             })),
             hdhomerun: Arc::new(ArcSwapOption::default()),
@@ -755,7 +755,6 @@ mod tests {
             mapping_ids: Some(vec![mapping_id.to_string()]),
             mapping: Arc::new(ArcSwapOption::default()),
             favourites: None,
-            mixer: None,
             processing_order: ProcessingOrder::Frm,
             execution_plan: crate::model::TargetExecutionPlan::default(),
             watch: None,

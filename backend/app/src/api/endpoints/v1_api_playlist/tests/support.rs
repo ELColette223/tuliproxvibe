@@ -82,6 +82,8 @@ pub(in crate::api::endpoints::v1_api_playlist::tests) fn test_app_config(
         group_lookup: build_group_lookup(&inputs),
         inputs,
         sources: vec![source],
+        mixers: vec![],
+        target_mixers: std::collections::HashMap::new(),
         templates: None,
     };
 

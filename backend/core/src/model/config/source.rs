@@ -398,7 +398,6 @@ impl From<&MixerDto> for ConfigMixer {
 #[derive(Debug, Clone)]
 pub struct ConfigSource {
     pub inputs: Vec<Arc<str>>,
-    pub mixers: Vec<ConfigMixer>,
     pub targets: Vec<Arc<ConfigTarget>>,
 }
 
@@ -423,7 +422,6 @@ impl From<&ConfigSourceDto> for ConfigSource {
     fn from(dto: &ConfigSourceDto) -> Self {
         Self {
             inputs: dto.inputs.clone(),
-            mixers: dto.mixers.iter().map(ConfigMixer::from).collect(),
             targets: dto.targets.iter().map(|c| Arc::new(ConfigTarget::from(c))).collect(),
         }
     }
@@ -436,6 +434,10 @@ pub struct SourcesConfig {
     pub provider: Vec<Arc<ConfigProvider>>,
     pub inputs: Vec<Arc<ConfigInput>>,
     pub sources: Vec<ConfigSource>,
+    /// Mixer definitions in source order, parallel to `sources`.
+    pub mixers: Vec<Vec<ConfigMixer>>,
+    /// Explicit Mixer chosen by a target name. Targets are globally unique after source preparation.
+    pub target_mixers: HashMap<String, Arc<str>>,
     /// Member name (input or alias) mapped to its main input name. Derived
     /// from `inputs` when the config is loaded; rebuild it after changing `inputs`.
     pub group_lookup: HashMap<Arc<str>, Arc<str>>,
@@ -470,6 +472,8 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
         let group_lookup = build_group_lookup(&inputs);
 
         let mut sources = Vec::new();
+        let mut mixers = Vec::new();
+        let mut target_mixers = HashMap::new();
         for source_dto in &dto.sources {
             // Validate that all input references exist
             for input_name in &source_dto.inputs {
@@ -477,10 +481,25 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
                     return Err(TuliproxError::ConfigSource(format!("Source references unknown input: {input_name}")));
                 }
             }
+            for target in &source_dto.targets {
+                if let Some(mixer) = target.mixer.as_deref() {
+                    target_mixers.insert(target.name.clone(), Arc::from(mixer));
+                }
+            }
+            mixers.push(source_dto.mixers.iter().map(ConfigMixer::from).collect());
             sources.push(ConfigSource::from(source_dto));
         }
 
-        Ok(Self { batch_files, templates: dto.templates.clone(), provider, inputs, sources, group_lookup })
+        Ok(Self {
+            batch_files,
+            templates: dto.templates.clone(),
+            provider,
+            inputs,
+            sources,
+            mixers,
+            target_mixers,
+            group_lookup,
+        })
     }
 }
 
@@ -698,13 +717,18 @@ mod tests {
                 }],
                 categories: vec![MixerCategoryDto { name: "Sports".to_string(), channels: vec!["Sports".to_string()] }],
             }],
-            targets: Vec::new(),
+            targets: vec![ConfigTargetDto {
+                name: "target".to_string(),
+                mixer: Some("Sports Mix".to_string()),
+                ..Default::default()
+            }],
         }];
 
         let sources = SourcesConfig::try_from(&dto).expect("sources load");
-        let mixer = &sources.sources[0].mixers[0];
+        let mixer = &sources.mixers[0][0];
         assert_eq!(mixer.name.as_ref(), "Sports Mix");
         assert_eq!(mixer.live[0].candidates[0].stream_id.as_ref(), "100");
+        assert_eq!(sources.target_mixers.get("target").map(AsRef::as_ref), Some("Sports Mix"));
     }
 
     #[test]
