@@ -1090,7 +1090,11 @@ mod tests {
         disabled_target.enabled = false;
         let sources = SourcesConfigDto {
             inputs: vec![input(7, "xtream", InputType::Xtream)],
-            sources: vec![ConfigSourceDto { inputs: vec!["xtream".intern()], mixers: Vec::new(), targets: vec![disabled_target] }],
+            sources: vec![ConfigSourceDto {
+                inputs: vec!["xtream".intern()],
+                mixers: Vec::new(),
+                targets: vec![disabled_target],
+            }],
             ..SourcesConfigDto::default()
         };
 
@@ -1190,7 +1194,11 @@ mod tests {
                     mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { enabled: false, ..target(1, "disabled") }],
                 },
-                ConfigSourceDto { inputs: vec!["active-target".intern()], mixers: Vec::new(), targets: vec![target(2, "active")] },
+                ConfigSourceDto {
+                    inputs: vec!["active-target".intern()],
+                    mixers: Vec::new(),
+                    targets: vec![target(2, "active")],
+                },
             ],
             ..SourcesConfigDto::default()
         };
@@ -1206,7 +1214,11 @@ mod tests {
     fn playlist_update_bulk_only_disabled_inputs_cannot_submit_or_queue_visible_cards() {
         let sources = SourcesConfigDto {
             inputs: vec![ConfigInputDto { enabled: false, ..input(7, "disabled", InputType::Xtream) }],
-            sources: vec![ConfigSourceDto { inputs: vec!["disabled".intern()], mixers: Vec::new(), targets: vec![target(1, "active")] }],
+            sources: vec![ConfigSourceDto {
+                inputs: vec!["disabled".intern()],
+                mixers: Vec::new(),
+                targets: vec![target(1, "active")],
+            }],
             ..SourcesConfigDto::default()
         };
         let cards = build_input_update_card_models(&sources, &Default::default());

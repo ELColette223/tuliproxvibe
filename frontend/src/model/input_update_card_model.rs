@@ -206,7 +206,11 @@ mod tests {
     fn input_update_card_model_uses_runtime_ids_and_membership_when_the_file_differs() {
         let file = SourcesConfigDto {
             inputs: vec![input(9, "batch", InputType::XtreamBatch)],
-            sources: vec![ConfigSourceDto { inputs: vec!["batch".intern()], mixers: Vec::new(), targets: vec![target(3, "other")] }],
+            sources: vec![ConfigSourceDto {
+                inputs: vec!["batch".intern()],
+                mixers: Vec::new(),
+                targets: vec![target(3, "other")],
+            }],
             ..Default::default()
         };
         let scope = PlaylistUpdateScopeDto {
@@ -249,14 +253,22 @@ mod tests {
                     mixers: Vec::new(),
                     targets: vec![target(2, "second"), target(1, "shared-name")],
                 },
-                ConfigSourceDto { inputs: vec!["zulu".intern()], mixers: Vec::new(), targets: vec![target(3, "third")] },
+                ConfigSourceDto {
+                    inputs: vec!["zulu".intern()],
+                    mixers: Vec::new(),
+                    targets: vec![target(3, "third")],
+                },
                 ConfigSourceDto {
                     inputs: vec!["alpha".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(2, "duplicate-id"), target(4, "shared-name")],
                 },
                 ConfigSourceDto { inputs: vec!["without-targets".intern()], mixers: Vec::new(), targets: Vec::new() },
-                ConfigSourceDto { inputs: vec!["jellyfin".intern()], mixers: Vec::new(), targets: vec![target(5, "jellyfin-target")] },
+                ConfigSourceDto {
+                    inputs: vec!["jellyfin".intern()],
+                    mixers: Vec::new(),
+                    targets: vec![target(5, "jellyfin-target")],
+                },
             ],
             ..SourcesConfigDto::default()
         };
@@ -390,8 +402,16 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![first, second, duplicate],
             sources: vec![
-                ConfigSourceDto { inputs: vec!["same".intern(), "same".intern()], mixers: Vec::new(), targets: vec![target(8, "one")] },
-                ConfigSourceDto { inputs: vec!["repeat".intern()], mixers: Vec::new(), targets: vec![target(9, "two")] },
+                ConfigSourceDto {
+                    inputs: vec!["same".intern(), "same".intern()],
+                    mixers: Vec::new(),
+                    targets: vec![target(8, "one")],
+                },
+                ConfigSourceDto {
+                    inputs: vec!["repeat".intern()],
+                    mixers: Vec::new(),
+                    targets: vec![target(9, "two")],
+                },
             ],
             ..SourcesConfigDto::default()
         };

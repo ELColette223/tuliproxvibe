@@ -96,7 +96,11 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            sources: vec![ConfigSourceDto { inputs: vec!["dup".intern(), "dup".intern()], mixers: Vec::new(), targets: vec![] }],
+            sources: vec![ConfigSourceDto {
+                inputs: vec!["dup".intern(), "dup".intern()],
+                mixers: Vec::new(),
+                targets: vec![],
+            }],
             ..Default::default()
         };
 

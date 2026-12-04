@@ -1295,7 +1295,11 @@ mod tests {
         let target_b = target(42, "same-target-name", ProcessingOrder::Frm);
         let sources = SourcesConfigDto {
             inputs: vec![input_a.clone(), input_b.clone()],
-            sources: vec![ConfigSourceDto { inputs: Vec::new(), mixers: Vec::new(), targets: vec![target_a, target_b] }],
+            sources: vec![ConfigSourceDto {
+                inputs: Vec::new(),
+                mixers: Vec::new(),
+                targets: vec![target_a, target_b],
+            }],
             ..SourcesConfigDto::default()
         };
         let cards = vec![

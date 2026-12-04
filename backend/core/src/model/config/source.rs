@@ -4,10 +4,9 @@ use parking_lot::RwLock;
 use shared::{
     error::TuliproxError,
     model::{
-        provider_saturation::build_group_lookup, ConfigProviderDto, ConfigSourceDto, DnsPrefer, DnsScheme,
-        MixerDto, OnConnectErrorPolicy, OnResolveErrorPolicy, PatternTemplate, PlaylistUpdateInputDto,
-        PlaylistUpdateScopeDto, PlaylistUpdateSourceDto, PlaylistUpdateTargetDto, ProviderUrlSelectionPolicy,
-        SourcesConfigDto,
+        provider_saturation::build_group_lookup, ConfigProviderDto, ConfigSourceDto, DnsPrefer, DnsScheme, MixerDto,
+        OnConnectErrorPolicy, OnResolveErrorPolicy, PatternTemplate, PlaylistUpdateInputDto, PlaylistUpdateScopeDto,
+        PlaylistUpdateSourceDto, PlaylistUpdateTargetDto, ProviderUrlSelectionPolicy, SourcesConfigDto,
     },
 };
 use std::{
@@ -387,7 +386,12 @@ pub struct ConfigMixer {
 
 impl From<&MixerDto> for ConfigMixer {
     fn from(dto: &MixerDto) -> Self {
-        Self { name: Arc::from(dto.name.as_str()), enabled: dto.enabled, live: dto.live.clone(), categories: dto.categories.clone() }
+        Self {
+            name: Arc::from(dto.name.as_str()),
+            enabled: dto.enabled,
+            live: dto.live.clone(),
+            categories: dto.categories.clone(),
+        }
     }
 }
 
@@ -660,9 +664,8 @@ impl SourcesConfig {
 mod tests {
     use super::{ConfigProvider, SourcesConfig};
     use shared::model::{
-        ConfigInputAliasDto, ConfigInputDto, ConfigProviderDto, ConfigSourceDto, ConfigTargetDto,
-        MixerCategoryDto, MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, ProviderUrlSelectionPolicy,
-        SourcesConfigDto,
+        ConfigInputAliasDto, ConfigInputDto, ConfigProviderDto, ConfigSourceDto, ConfigTargetDto, MixerCategoryDto,
+        MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, ProviderUrlSelectionPolicy, SourcesConfigDto,
     };
     use std::net::IpAddr;
 
