@@ -269,10 +269,10 @@ fn has_ui(manifest: &Manifest) -> bool {
         || !ui.output_form.is_empty()
 }
 
-/// The form sections of a `type: plugin` input or output, each with the schema
-/// file the manifest points at. A schema that cannot be read is left out: the
-/// package check refuses such a plugin, so an unreadable file means the plugin
-/// is on its way out, and an empty form is safer than a half-rendered one.
+/// The form sections of a plugin output. Legacy input sections are intentionally
+/// omitted. A schema that cannot be read is left out: the package check refuses
+/// such a plugin, so an unreadable file means the plugin is on its way out, and
+/// an empty form is safer than a half-rendered one.
 fn form_sections(dir: &std::path::Path, sections: &[crate::manifest::FormSection]) -> Vec<PluginFormSectionDto> {
     sections
         .iter()

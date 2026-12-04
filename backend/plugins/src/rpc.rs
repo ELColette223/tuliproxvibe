@@ -149,12 +149,8 @@ pub(crate) fn collect_call_secrets_from_values(
     secrets
 }
 
-/// A configured `type: plugin` input, resolved by the caller of an
-/// `input_scoped` export and handed to the guest beside the arguments.
-///
-/// The host resolves it from the server's sources (the app layer builds this
-/// from `ConfigInput`); the plugin host only checks that it belongs to the
-/// plugin and builds the payload.
+/// Legacy `input_scoped` RPC payload support. Plugin-provided source inputs are
+/// not configured in this fork, but older packages may still declare this shape.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RpcInput {
     /// The plugin the input is configured for.

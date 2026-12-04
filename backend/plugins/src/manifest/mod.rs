@@ -137,7 +137,8 @@ pub(crate) struct Task {
 /// `provides:`; optional registrations.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Provides {
-    /// Registers as a `type: plugin` input.
+    /// Legacy declaration retained only so older plugin manifests/WIT packages parse.
+    /// Plugin-provided source inputs are not advertised or dispatched.
     pub input_type: bool,
     /// Registers an output format with this id.
     pub output_format: Option<String>,
@@ -270,8 +271,8 @@ pub(crate) struct RpcExport {
     pub input_scoped: bool,
 }
 
-/// One `ui.input_form` / `ui.output_form` section: fields a plugin adds to a
-/// `type: plugin` input or output, in the panel `id`.
+/// One plugin form section. `ui.input_form` remains parseable only for legacy
+/// packages; only `ui.output_form` is exposed in the source editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FormSection {
     /// The panel id: `main` and `options` extend the host's panels, any other
@@ -302,9 +303,9 @@ pub(crate) struct FormAction {
     pub rpc: String,
 }
 
-/// `ui.input_tile` / `ui.output_tile`: the provider's tile in the source
-/// editor sidebar. Every field is optional; the host falls back to the
-/// plugin's `name` and `description`.
+/// A source-editor tile. `ui.input_tile` remains parseable for legacy packages
+/// but is not exposed; `ui.output_tile` is the supported tile. Every field is
+/// optional; the host falls back to the plugin's `name` and `description`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct SourceTile {
     pub title: Option<String>,
@@ -324,11 +325,11 @@ pub(crate) struct Ui {
     pub locales: Vec<String>,
     pub contributions: Vec<Contribution>,
     pub rpc_exports: Vec<RpcExport>,
-    /// Fields a `type: plugin` input shows, from this plugin.
+    /// Legacy input-form declaration retained for manifest compatibility; never exposed.
     pub input_form: Vec<FormSection>,
     /// Fields a `type: plugin` output shows, from this plugin.
     pub output_form: Vec<FormSection>,
-    /// The look of the input tile; needs `input.fetch`.
+    /// Legacy input tile retained for manifest compatibility; never exposed.
     pub input_tile: Option<SourceTile>,
     /// The look of the output tile; needs `output.render`.
     pub output_tile: Option<SourceTile>,

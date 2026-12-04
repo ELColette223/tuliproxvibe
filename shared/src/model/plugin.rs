@@ -62,11 +62,11 @@ pub enum PluginHook {
     CollectMetrics,
     /// A `Channel::Plugin` delivery (`notification-hooks`).
     SendNotification,
-    /// A `type: plugin` input (`input-provider`).
+    /// Legacy plugin-source declaration (`input-provider`), retained for ABI compatibility only.
     FetchInput,
     /// A `type: plugin` target output (`output-generator`).
     RenderOutput,
-    /// A `type: plugin` media server catalog input (`media-provider-v1-1`).
+    /// Legacy plugin media-source declaration (`media-provider-v1-1`), retained for ABI compatibility only.
     MediaFetch,
     /// Extra upstream headers at stream-session setup (`stream-hooks`).
     InjectHeaders,
@@ -149,7 +149,7 @@ pub struct PluginMatchRequest<'a> {
     pub candidates: Vec<PluginEpgChannel>,
 }
 
-/// What a `type: plugin` input hands its provider (`input-provider.input-request` or `media-provider-v1-1.fetch-catalog`).
+/// Legacy plugin-source payload retained for ABI compatibility; source inputs are not configured in this fork.
 #[derive(Clone, Copy)]
 pub struct PluginInputRequest<'a> {
     pub input_name: &'a str,
@@ -685,9 +685,8 @@ pub trait PluginHost: Clone + Send + Sync + 'static {
         async { None }
     }
 
-    /// `fetch-playlist` of the plugin a `type: plugin` input names: the items
-    /// enter the pipeline like a downloaded playlist. `Err` fails the input
-    /// download exactly like an unreachable provider.
+    /// Legacy plugin-source hook retained for ABI compatibility; it is not
+    /// dispatched because plugin-provided source inputs are not configured.
     fn fetch_playlist(
         &self,
         _plugin: &str,
@@ -697,8 +696,7 @@ pub trait PluginHost: Clone + Send + Sync + 'static {
         async { Err(NO_PLUGIN_HOST.to_string()) }
     }
 
-    /// `fetch-catalog` of the media-server provider plugin a `type: plugin`
-    /// input names. Returns the mapped playlist groups.
+    /// Legacy plugin media-source hook retained for ABI compatibility; never dispatched.
     fn fetch_media_catalog(
         &self,
         _plugin: &str,
@@ -708,8 +706,7 @@ pub trait PluginHost: Clone + Send + Sync + 'static {
         async { Err(NO_PLUGIN_HOST.to_string()) }
     }
 
-    /// `resolve-stream` of the media-server provider plugin a `type: plugin`
-    /// input names. Returns the target URL and upstream headers.
+    /// Legacy plugin media-source stream hook retained for ABI compatibility; never dispatched.
     fn resolve_stream(
         &self,
         _plugin: &str,
@@ -719,8 +716,7 @@ pub trait PluginHost: Clone + Send + Sync + 'static {
         async { Err(NO_PLUGIN_HOST.to_string()) }
     }
 
-    /// `resolve-image` of the media-server provider plugin a `type: plugin`
-    /// input names. Returns the target URL and upstream headers.
+    /// Legacy plugin media-source image hook retained for ABI compatibility; never dispatched.
     fn resolve_image(
         &self,
         _plugin: &str,
@@ -730,8 +726,7 @@ pub trait PluginHost: Clone + Send + Sync + 'static {
         async { Err(NO_PLUGIN_HOST.to_string()) }
     }
 
-    /// `fetch-epg` of the plugin a `type: plugin` input names; `Ok(vec![])`
-    /// when the provider has no EPG.
+    /// Legacy plugin-source EPG hook retained for ABI compatibility; never dispatched.
     fn fetch_epg(
         &self,
         _plugin: &str,
