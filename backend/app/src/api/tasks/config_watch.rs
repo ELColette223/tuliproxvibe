@@ -11,7 +11,7 @@ use arc_swap::{access::Access, ArcSwap};
 use log::{error, info, warn};
 use notify::{
     event::{AccessKind, AccessMode},
-    recommended_watcher, EventKind, RecursiveMode, Watcher,
+    recommended_watcher, Config as WatcherConfig, EventKind, PollWatcher, RecursiveMode, Watcher,
 };
 use shared::{
     error::TuliproxError,
@@ -25,6 +25,24 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 use tuliprox_core::utils::FailoverSource;
+
+const CONFIG_WATCH_POLL_SECS_ENV: &str = "TULIPROX_CONFIG_WATCH_POLL_SECS";
+
+fn parse_config_watch_poll_interval(raw: Option<&str>) -> Result<Option<std::time::Duration>, TuliproxError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let seconds = raw.parse::<u64>().map_err(|_| {
+        TuliproxError::Config(format!("{CONFIG_WATCH_POLL_SECS_ENV} must be a positive integer, got {raw:?}"))
+    })?;
+    if seconds == 0 {
+        return Err(TuliproxError::Config(format!("{CONFIG_WATCH_POLL_SECS_ENV} must be greater than zero")));
+    }
+    Ok(Some(std::time::Duration::from_secs(seconds)))
+}
+
+fn config_watch_poll_interval() -> Result<Option<std::time::Duration>, TuliproxError> {
+    let raw = std::env::var(CONFIG_WATCH_POLL_SECS_ENV).ok();
+    parse_config_watch_poll_interval(raw.as_deref())
+}
 
 #[allow(clippy::too_many_lines)]
 fn start_config_watch(app_state: &Arc<AppState>, cancel_token: &CancellationToken) -> Result<(), TuliproxError> {
@@ -69,8 +87,19 @@ fn start_config_watch(app_state: &Arc<AppState>, cancel_token: &CancellationToke
         }
     });
 
-    let mut watcher = recommended_watcher(std_tx)
-        .map_err(|err| TuliproxError::Io(format!("Failed to init config file watcher {err}")))?;
+    let poll_interval = config_watch_poll_interval()?;
+    let mut watcher: Box<dyn Watcher + Send> = if let Some(interval) = poll_interval {
+        info!("Using polling configuration watcher every {} seconds", interval.as_secs());
+        Box::new(
+            PollWatcher::new(std_tx, WatcherConfig::default().with_poll_interval(interval).with_compare_contents(true))
+                .map_err(|err| TuliproxError::Io(format!("Failed to init polling config file watcher {err}")))?,
+        )
+    } else {
+        Box::new(
+            recommended_watcher(std_tx)
+                .map_err(|err| TuliproxError::Io(format!("Failed to init config file watcher {err}")))?,
+        )
+    };
     watcher
         .watch(path, recursive_mode)
         .map_err(|err| TuliproxError::Io(format!("Failed to start config file watcher {err}")))?;
@@ -289,7 +318,8 @@ pub fn exec_config_watch(app_state: &Arc<AppState>, cancel: &CancellationToken) 
 #[cfg(test)]
 mod tests {
     use super::{
-        extra_failover_watch, format_paths, has_external_write, resolve_watched_config_file, skips_internal_writes,
+        extra_failover_watch, format_paths, has_external_write, parse_config_watch_poll_interval,
+        resolve_watched_config_file, skips_internal_writes,
     };
     use crate::{api::config_file::ConfigFile, utils::FileLockManager};
     use notify::RecursiveMode;
@@ -306,6 +336,14 @@ mod tests {
             (PathBuf::from("/c/failover.d"), (ConfigFile::Failover, true)),
             (PathBuf::from("/c/failover.yml"), (ConfigFile::Failover, false)),
         ])
+    }
+
+    #[test]
+    fn polling_interval_requires_a_positive_integer() {
+        assert_eq!(parse_config_watch_poll_interval(None).unwrap(), None);
+        assert_eq!(parse_config_watch_poll_interval(Some("1")).unwrap(), Some(std::time::Duration::from_secs(1)));
+        assert!(parse_config_watch_poll_interval(Some("0")).is_err());
+        assert!(parse_config_watch_poll_interval(Some("fast")).is_err());
     }
 
     #[test]

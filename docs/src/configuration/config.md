@@ -86,7 +86,9 @@ instead of your mount point.
 * **Behavior:** If you configure Tuliprox to watch `/config`, the watcher might still trigger events using the path
   `/home/tuliprox/config`.
 * **Solution:** Ensure your internal Tuliprox paths match the paths reported by the OS kernel to ensure the hot-reload
-  trigger fires correctly.
+  trigger fires correctly. When Docker Desktop mounts a Windows directory and does not forward those events, set
+  `TULIPROX_CONFIG_WATCH_POLL_SECS=1` in the container. Tuliprox then polls the configured directory every second and
+  compares file contents, so `api-proxy.yml`, mappings, templates, and failover YAML changes reload without a restart.
 
 ### Subsections (Object Keys)
 
