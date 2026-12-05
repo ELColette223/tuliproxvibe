@@ -121,6 +121,38 @@ pub(crate) fn replace_live_with_mixer_catalog(
     non_live
 }
 
+/// Stable cross-input identity for Mixer VOD and Series candidates.
+/// A positive TMDB ID wins. Without it, the fallback keeps enough metadata to
+/// avoid combining different films or episodes with the same display title.
+pub(crate) fn mixer_media_identity(item: &PlaylistItem) -> Option<String> {
+    let normalized_name = || {
+        let name = item.header.get_name();
+        let normalized = name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        (!normalized.is_empty()).then_some(normalized)
+    };
+    match item.header.additional_properties.as_ref() {
+        Some(StreamProperties::Video(video)) => {
+            if let Some(tmdb) = video.tmdb.filter(|id| *id > 0) {
+                return Some(format!("vod:tmdb:{tmdb}"));
+            }
+            normalized_name().map(|name| format!("vod:title:{name}:{}", video.effective_year().unwrap_or_default()))
+        }
+        Some(StreamProperties::Episode(episode)) => {
+            if let Some(tmdb) = episode.tmdb.filter(|id| *id > 0) {
+                return Some(format!("episode:tmdb:{tmdb}"));
+            }
+            normalized_name().map(|name| format!("episode:title:{name}:s{:02}:e{:02}", episode.season, episode.episode))
+        }
+        Some(StreamProperties::Series(series)) => {
+            if let Some(tmdb) = series.tmdb.filter(|id| *id > 0) {
+                return Some(format!("series:tmdb:{tmdb}"));
+            }
+            normalized_name().map(|name| format!("series:title:{name}"))
+        }
+        Some(StreamProperties::Live(_)) | None => None,
+    }
+}
+
 pub(crate) fn join_arc_strs(values: &[Arc<str>], separator: &str) -> String {
     let mut result = String::new();
     for value in values {
