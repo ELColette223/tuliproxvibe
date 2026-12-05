@@ -140,6 +140,9 @@ impl BlockSpec {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Block {
     pub id: BlockId,
+    /// Identity in this graph's load snapshot, independent of the current canvas index and DTO ID.
+    #[serde(skip)]
+    pub(crate) loaded_id: Option<BlockId>,
     pub block_type: BlockType,
     pub position: (f32, f32),
     pub instance: BlockInstance,

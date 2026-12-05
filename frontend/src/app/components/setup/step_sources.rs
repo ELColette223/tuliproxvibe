@@ -4,8 +4,8 @@ use super::setup_helpers::{
 };
 use crate::{
     app::{
-        components::{map_sources_to_playlist_rows, Card, SetupContext, SetupStep, SourceEditor, TextButton},
-        context::{ConfigContext, PlaylistContext},
+        components::{Card, SetupContext, SetupStep, SourceEditor, TextButton},
+        context::ConfigContext,
     },
     hooks::use_service_context,
 };
@@ -28,14 +28,23 @@ pub fn SourcesStep() -> Html {
         config: Some(Rc::new((*local_app_config).clone())),
         api_proxy: local_app_config.api_proxy.as_ref().map(|api_proxy| Rc::new(api_proxy.clone())),
     };
-    let local_sources =
-        use_memo((*local_app_config).clone(), |app_config| Some(map_sources_to_playlist_rows(&app_config.sources)));
-    let local_playlist_context = PlaylistContext { sources: local_sources.clone(), revision: None };
-
+    let source_error = use_state(|| None::<String>);
     let handle_sources_change = {
         let setup_ctx = setup_ctx.clone();
-        Callback::from(move |sources: SourcesConfigDto| {
-            setup_ctx.sources.set(sources);
+        let source_error = source_error.clone();
+        Callback::from(move |result: Result<SourcesConfigDto, String>| match result {
+            Ok(sources) => {
+                setup_ctx.sources.set(sources);
+                source_error.set(None);
+            }
+            Err(error) => {
+                source_error.set(Some(error));
+                // The sidebar can skip already-unlocked steps, including straight to Finish.
+                // Require a valid Sources step again before allowing forward navigation.
+                if setup_ctx.max_unlocked_step.index() > SetupStep::Sources.index() {
+                    setup_ctx.max_unlocked_step.set(SetupStep::Sources);
+                }
+            }
         })
     };
 
@@ -48,7 +57,11 @@ pub fn SourcesStep() -> Html {
         let setup_ctx = setup_ctx.clone();
         let config_ctx = config_ctx.clone();
         let services = services.clone();
+        let source_error = source_error.clone();
         Callback::from(move |_| {
+            if source_error.is_some() {
+                return;
+            }
             let mut app_config =
                 build_setup_app_config(&config_ctx, &setup_ctx.config_forms, (*setup_ctx.sources).clone());
             for warning in collect_setup_warnings(&app_config) {
@@ -80,11 +93,12 @@ pub fn SourcesStep() -> Html {
                 </div>
                 <div class="tp__setup__source-editor-wrap">
                     <ContextProvider<ConfigContext> context={local_config_context}>
-                        <ContextProvider<PlaylistContext> context={local_playlist_context}>
-                            <SourceEditor show_save_button={false} on_sources_change={Some(handle_sources_change)} />
-                        </ContextProvider<PlaylistContext>>
+                        <SourceEditor show_save_button={false} on_sources_change={Some(handle_sources_change)} />
                     </ContextProvider<ConfigContext>>
                 </div>
+                if let Some(error) = source_error.as_ref() {
+                    <p class="tp__input-error" role="alert">{ error.clone() }</p>
+                }
                 <div class="tp__config-view__toolbar tp__form-page__toolbar">
                     <TextButton
                         class="secondary"
@@ -98,6 +112,7 @@ pub fn SourcesStep() -> Html {
                         name="setup_sources_next"
                         icon="ArrowRight"
                         title={"Next: ApiUsers"}
+                        disabled={source_error.is_some()}
                         onclick={handle_next}
                     />
                 </div>

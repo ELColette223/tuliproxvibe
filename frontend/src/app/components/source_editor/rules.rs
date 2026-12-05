@@ -83,7 +83,7 @@ mod tests {
             BlockInstance::Input(Rc::new(ConfigInputDto::default()))
         };
 
-        Block { id, block_type, position: (0.0, 0.0), instance }
+        Block { id, loaded_id: None, block_type, position: (0.0, 0.0), instance }
     }
 
     #[test]

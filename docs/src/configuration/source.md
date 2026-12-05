@@ -1372,10 +1372,10 @@ sources:
 
 ### 3.2 Mixer contract (`mixers`)
 
-`mixers` is a source-local configuration contract for the Mixer workflow. It is separate from the Source Editor's
-Targets: it records named live mixes, their ordered input/stream candidates, and custom categories without replacing
-or changing a target's output configuration. The [Mixer checkout](../operator/mixer-checkout.md) previews a new local
-Mixer draft; it does not change these saved settings or run the internal probe.
+`mixers` is a source-local `source.yml` setting. It records named live mixes, their ordered input/stream candidates,
+and custom categories without replacing a Target's output configuration. A Target selects a Mixer by name using `mixer`.
+The [Mixer checkout](../operator/mixer-checkout.md) previews a new local draft; it does not change these saved settings
+or run the internal probe.
 
 ```yaml
 sources:
@@ -1446,6 +1446,18 @@ It returns original candidate indexes with their QoS classes (Good, Acceptable, 
 order within each class. Missing measurements and measurements without a positive required bitrate go in a separate
 unclassified list, also in declared order. Time to first payload does not affect ranking. The ranker is not wired into
 Target publication, playback selection, or runtime fallback and adds no configuration.
+
+#### Saving Mixer Sources in the Web UI Source Editor
+
+The Source Editor keeps a Mixer-bearing Source together when you edit its Targets or outputs. It preserves the ordered
+input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A separate Source
+with the same inputs stays separate. Sources without Mixers still save as one Source per Target.
+
+Save is blocked if you change a protected Target's input connections, rename or replace any of the Source's original
+input blocks, delete its last original Target, or duplicate a Mixer-bound Target. Reusing the original input name on a
+new block does not restore the original connection. Correct the graph before saving; use `source.yml` for deliberate
+changes to Mixer definitions or bindings. In Setup, an invalid edit blocks forward navigation until corrected or
+until you leave the Sources step and discard the invalid edit.
 
 ### 3.3 `targets`
 
