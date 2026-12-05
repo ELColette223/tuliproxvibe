@@ -234,12 +234,12 @@ impl ManagedProviderHandle {
         let stop = info.cancel_token.clone();
         let completion = info.completion_token.clone();
         let core = Arc::downgrade(&self.manager.core);
-        let shutdown = self.manager.shutdown_token.clone();
+        let lifetime = self.manager.guarded_reaper_lifetime.token().clone();
         // Install before any release can start. Neither a dropped waiter nor a release from
         // outside the runtime can strand a guarded allocation after the owner finishes.
         runtime.spawn(async move {
             tokio::select! {
-                () = shutdown.cancelled() => {}
+                () = lifetime.cancelled() => {}
                 () = async {
                     stop.cancelled().await;
                     completion.cancelled().await;
@@ -283,11 +283,13 @@ impl ActiveProviderManager {
     pub fn new(cfg: &AppConfig, event_manager: &Arc<EventManager>) -> Self {
         let grace_period_options = Self::get_grace_options(cfg);
         let inputs = Self::get_config_inputs(cfg);
+        let shutdown_token = CancellationToken::new();
         Self {
+            guarded_reaper_lifetime: shutdown_token.child_token().drop_guard(),
             core: Arc::new(ActiveProviderManagerCore {
                 capacity_transition: std::sync::Mutex::new(()),
                 is_shutting_down: AtomicBool::new(false),
-                shutdown_token: CancellationToken::new(),
+                shutdown_token,
                 providers: ProviderLineupManager::new(inputs, grace_period_options, event_manager),
                 connections: std::sync::RwLock::new(Connections::default()),
                 leases: std::sync::RwLock::new(ProviderLeaseTable::with_affinity_ttl(Self::get_affinity_ttl(cfg))),
@@ -742,7 +744,7 @@ impl ActiveProviderManager {
         lease: Option<PlaybackLeaseRef<'_>>,
     ) -> Option<ProviderHandle> {
         let params = AcquireProviderParams { addr, priority, kind, lease };
-        let outcome = {
+        let (victim_identity, completion_token) = {
             if self.is_shutting_down.load(Ordering::Acquire) {
                 return None;
             }
@@ -753,40 +755,32 @@ impl ActiveProviderManager {
             if let Some(handle) = self.acquire_connection_inner_no_preempt(input_name, allow_grace, &params) {
                 return Some(handle);
             }
-            self.try_preempt_connection_outcome(
+            match self.try_preempt_connection_outcome(
                 input_name,
                 params.priority,
                 allow_grace,
                 params.kind,
                 params.session_owner(),
-            )
+            ) {
+                // Publish before releasing the transition lock so shutdown sees the allocation.
+                PreemptionOutcome::Acquired(alloc) => return Some(self.register_allocation(alloc, &params)),
+                PreemptionOutcome::PendingCompletion(identity, token) => (identity, token),
+                PreemptionOutcome::Exhausted => return None,
+            }
         };
 
-        match outcome {
-            PreemptionOutcome::Acquired(alloc) => {
-                let _transition = self.lock_capacity_transition();
-                Some(self.register_allocation(alloc, &params))
-            }
-            PreemptionOutcome::PendingCompletion(victim_identity, completion_token) => {
-                let _ = tokio::time::timeout(PREEMPTION_COMPLETION_TIMEOUT, completion_token.cancelled()).await;
-                let _transition = self.lock_capacity_transition();
-                if self.is_shutting_down.load(Ordering::Acquire) {
-                    return None;
-                }
-                // Free the victim if the reaper has not run yet. The release gate also checks
-                // generation and refuses to force-release a guarded, incomplete victim.
-                if let Some((victim_alloc_id, victim_gen)) = victim_identity {
-                    let mut connections = self.write_connections();
-                    ActiveProviderManagerCore::complete_release_locked(
-                        &mut connections,
-                        victim_alloc_id,
-                        Some(victim_gen),
-                    );
-                }
-                self.acquire_connection_inner_no_preempt(input_name, allow_grace, &params)
-            }
-            PreemptionOutcome::Exhausted => None,
+        let _ = tokio::time::timeout(PREEMPTION_COMPLETION_TIMEOUT, completion_token.cancelled()).await;
+        let _transition = self.lock_capacity_transition();
+        if self.is_shutting_down.load(Ordering::Acquire) {
+            return None;
         }
+        // Free the victim if the reaper has not run yet. The release gate also checks
+        // generation and refuses to force-release a guarded, incomplete victim.
+        if let Some((victim_alloc_id, victim_gen)) = victim_identity {
+            let mut connections = self.write_connections();
+            ActiveProviderManagerCore::complete_release_locked(&mut connections, victim_alloc_id, Some(victim_gen));
+        }
+        self.acquire_connection_inner_no_preempt(input_name, allow_grace, &params)
     }
 
     /// Tries free capacity on one provider without grace or preemption, before a lineup fallback.
@@ -877,7 +871,7 @@ impl ActiveProviderManager {
         deadline: Option<TokioInstant>,
     ) -> Option<ProviderHandle> {
         let params = AcquireProviderParams { addr, priority, kind, lease };
-        let outcome = {
+        let (victim_identity, completion_token) = {
             if self.is_shutting_down.load(Ordering::Acquire) {
                 return None;
             }
@@ -888,44 +882,36 @@ impl ActiveProviderManager {
             if let Some(handle) = self.acquire_exact_connection_inner_no_preempt(provider_name, allow_grace, &params) {
                 return Some(handle);
             }
-            self.try_preempt_connection_outcome(
+            match self.try_preempt_connection_outcome(
                 provider_name,
                 params.priority,
                 allow_grace,
                 params.kind,
                 params.session_owner(),
-            )
+            ) {
+                // Publish before releasing the transition lock so shutdown sees the allocation.
+                PreemptionOutcome::Acquired(alloc) => return Some(self.register_allocation(alloc, &params)),
+                PreemptionOutcome::PendingCompletion(identity, token) => (identity, token),
+                PreemptionOutcome::Exhausted => return None,
+            }
         };
 
-        match outcome {
-            PreemptionOutcome::Acquired(alloc) => {
-                let _transition = self.lock_capacity_transition();
-                Some(self.register_allocation(alloc, &params))
-            }
-            PreemptionOutcome::PendingCompletion(victim_identity, completion_token) => {
-                let completion_deadline = TokioInstant::now() + PREEMPTION_COMPLETION_TIMEOUT;
-                let wait_until = deadline.map_or(completion_deadline, |deadline| deadline.min(completion_deadline));
-                let completed = tokio::time::timeout_at(wait_until, completion_token.cancelled()).await.is_ok();
-                if !completed && wait_until < completion_deadline {
-                    // The victim's reaper continues independently of this caller.
-                    return None;
-                }
-                let _transition = self.lock_capacity_transition();
-                if self.is_shutting_down.load(Ordering::Acquire) {
-                    return None;
-                }
-                if let Some((victim_alloc_id, victim_gen)) = victim_identity {
-                    let mut connections = self.write_connections();
-                    ActiveProviderManagerCore::complete_release_locked(
-                        &mut connections,
-                        victim_alloc_id,
-                        Some(victim_gen),
-                    );
-                }
-                self.acquire_exact_connection_inner_no_preempt(provider_name, allow_grace, &params)
-            }
-            PreemptionOutcome::Exhausted => None,
+        let completion_deadline = TokioInstant::now() + PREEMPTION_COMPLETION_TIMEOUT;
+        let wait_until = deadline.map_or(completion_deadline, |deadline| deadline.min(completion_deadline));
+        let completed = tokio::time::timeout_at(wait_until, completion_token.cancelled()).await.is_ok();
+        if !completed && wait_until < completion_deadline {
+            // The victim's reaper continues independently of this caller.
+            return None;
         }
+        let _transition = self.lock_capacity_transition();
+        if self.is_shutting_down.load(Ordering::Acquire) {
+            return None;
+        }
+        if let Some((victim_alloc_id, victim_gen)) = victim_identity {
+            let mut connections = self.write_connections();
+            ActiveProviderManagerCore::complete_release_locked(&mut connections, victim_alloc_id, Some(victim_gen));
+        }
+        self.acquire_exact_connection_inner_no_preempt(provider_name, allow_grace, &params)
     }
 
     /// Acquire a provider connection for probe tasks with configurable priority.

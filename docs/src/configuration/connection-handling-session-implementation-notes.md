@@ -246,6 +246,8 @@ local I/O is dropped on every exit path, then release the handle. Handle drop al
 completion. Exact-provider and lineup priority preemption still use the existing caller deadline (at most 1.5 seconds);
 they cannot free an incomplete guarded allocation on timeout. The manager reaps independently after stop and completion
 are both signalled, keeping the slot counted through reconciliation and notifying the provider's capacity waiters when freed.
+The reaper stops waiting at explicit manager shutdown or when the last manager reference is dropped. Neither signals body
+completion.
 
 Legacy playback retains its timed preemption reaper. Provider grace policy is unchanged. The guard does not guarantee
 remote EOF or child-process reaping, and it does not delay terminal manager shutdown. Without the completion signal the

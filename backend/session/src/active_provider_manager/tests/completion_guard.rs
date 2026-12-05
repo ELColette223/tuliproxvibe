@@ -8,6 +8,22 @@ use tuliprox_core::model::{ProviderHandle, SharedSubscriberId};
 
 const PAST_PREEMPTION_CEILING: Duration = Duration::from_secs(2);
 
+#[tokio::test(start_paused = true)]
+async fn immediate_exact_and_lineup_preemption_publish_a_slot_that_shutdown_can_drain() {
+    for exact in [true, false] {
+        let slot = OneSlot::new();
+        let _victim = slot.victim(); // No owner: preemption takes the immediate Acquired path.
+        let viewer = if exact { slot.exact_viewer(None).now_or_never() } else { slot.lineup_viewer().now_or_never() }
+            .expect("preemption should not suspend without a body owner")
+            .expect("preemption should yield a replacement slot");
+        assert_eq!(slot.manager.get_provider_connections_count(), 1);
+        slot.manager.shutdown();
+        assert!(viewer.cancel_token.as_ref().unwrap().is_cancelled());
+        assert_eq!(slot.manager.get_provider_connections_count(), 0);
+        assert!(slot.manager.read_connections().single.is_empty());
+    }
+}
+
 struct OneSlot {
     manager: Arc<ActiveProviderManager>,
     provider: Arc<str>,
@@ -278,6 +294,33 @@ async fn guarded_reaper_survives_cancelled_supersede_wait() {
     assert!(stop.is_cancelled());
     drop(supersede);
     slot.finish_and_verify_wakeup(&completion, Some(victim)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn guarded_reaper_exits_after_the_last_manager_is_dropped() {
+    let runtime = tokio::runtime::Handle::current();
+    let idle = runtime.metrics().num_alive_tasks();
+    let slot = OneSlot::new();
+    let before_registration = runtime.metrics().num_alive_tasks(); // Includes the fixture's meter sampler.
+    let victim = slot.victim();
+    assert!(victim.register_completion_guarded_body_owner());
+    let (stop, completion) = tokens(&victim);
+    drop(victim);
+    tokio::task::yield_now().await;
+    assert!(stop.is_cancelled());
+    assert!(!completion.is_cancelled());
+    assert_eq!(runtime.metrics().num_alive_tasks(), before_registration + 1, "the incomplete owner still has a reaper");
+    assert_eq!(slot.manager.get_provider_connections_count(), 1);
+
+    drop(slot); // No shutdown call and no completion signal; the runtime is still running.
+    timeout(Duration::from_millis(100), async {
+        while runtime.metrics().num_alive_tasks() > idle {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("a guarded reaper must exit when its manager is dropped");
+    assert!(!completion.is_cancelled(), "teardown must not fabricate completion");
 }
 
 #[tokio::test(start_paused = true)]
