@@ -242,6 +242,26 @@ fn mixer_checkout_probe_drops_results_when_leaving_test() {
 }
 
 #[test]
+fn mixer_checkout_probe_does_not_leave_running_state_after_auth_or_tab_session_invalidation() {
+    let mut state = with_probe_candidates();
+    state.navigate(Navigation::Next).unwrap();
+    let selected = candidate("input-a", "007");
+    let attempt = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert!(state.probe_running());
+
+    // The component invalidates attempts when its authenticated web token changes or disappears.
+    state.clear_probes();
+    assert!(!state.probe_running());
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+    assert!(!state.complete_probe(&attempt, Ok(probe_metrics(true))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+
+    let other = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert!(state.complete_probe(&other, Ok(probe_metrics(false))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Ready(probe_metrics(false)));
+}
+
+#[test]
 fn mixer_checkout_cannot_advance_with_ambiguous_names() {
     let sources = fixture();
     let mut state = with_channel(&sources);
