@@ -8,7 +8,10 @@ use crate::{
     services::FlagsService,
 };
 use gloo_timers::future::TimeoutFuture;
-use shared::model::{permission::{Permission, PermissionSet}, AppConfigDto, ConfigInputDto, ConfigSourceDto, Claims, RoleSet, UserId, CURRENT_PERMISSION_SCHEMA_VERSION};
+use shared::model::{
+    permission::{Permission, PermissionSet},
+    AppConfigDto, Claims, ConfigInputDto, ConfigSourceDto, RoleSet, UserId, CURRENT_PERMISSION_SCHEMA_VERSION,
+};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::wasm_bindgen_test;

@@ -142,9 +142,8 @@ fn Checkout(props: &CheckoutProps) -> Html {
             {
                 return;
             }
-            let token = crate::services::get_token().filter(|token| {
-                services.auth.token_is_current_authenticated_identity(token)
-            });
+            let token = crate::services::get_token()
+                .filter(|token| services.auth.token_is_current_authenticated_identity(token));
             let Some(token) = token else { return };
             let attempt = state.borrow_mut().begin_probe(&candidate, revision.as_deref());
             if let Some(attempt) = attempt {
@@ -160,10 +159,8 @@ fn Checkout(props: &CheckoutProps) -> Html {
                         crate::services::get_token().as_deref() == Some(expected_token.as_str())
                             && services.auth.token_is_current_authenticated_identity(&expected_token)
                     };
-                    let current_scope = || {
-                        services.config.playlist_scope_for(&snapshot).as_deref()
-                            == Some(attempt.revision.as_str())
-                    };
+                    let current_scope =
+                        || services.config.playlist_scope_for(&snapshot).as_deref() == Some(attempt.revision.as_str());
                     if services.auth.session_generation() != session || !token_is_current() || !current_scope() {
                         let _ = state.borrow_mut().complete_probe(&attempt, Err(crate::error::Error::RequestError));
                         changed.force_update();
