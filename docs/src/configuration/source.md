@@ -1408,8 +1408,10 @@ episode. Equivalent VOD and Series candidates collapse to the first source item 
 Target-owned Xtream publication and playback retain the selected candidate's stream identity. The internal Mixer probe
 contract can now measure a bounded HTTP(S) candidate sample with enforced manual redirect tracking, an identity-coded
 byte-range request, time-to-first-payload, sampled-byte throughput, and an in-memory TTL result cache keyed by input,
-stream ID, and profile. It has no user-facing configuration, does not invoke ffprobe, does not persist results, and does
-not yet select runtime fallbacks. Runtime fallback and the checkout UI are added in later Mixer stages.
+stream ID, and profile. Mixer can also carry optional ffprobe bitrate and raw stream metadata beside that HTTP result;
+a positive ffprobe bitrate becomes the required bitrate for bandwidth-first QoS classification. This contract does not
+yet invoke or schedule ffprobe, persist results, select runtime fallbacks, or add user-facing configuration. Runtime
+fallback and the checkout UI are added in later Mixer stages.
 
 ### 3.3 `targets`
 
