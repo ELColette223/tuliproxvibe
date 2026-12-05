@@ -31,9 +31,11 @@ pub(super) async fn measured_ts_alternatives(
         return Vec::new();
     }
     let Some(mixer_name) = sources.target_mixers.get(&target.name) else { return Vec::new() };
-    let Some(source_index) = sources.sources.iter().position(|source| {
-        source.targets.iter().any(|configured| configured.id == target.id && configured.name == target.name)
-    }) else {
+    let Some(source_index) = sources
+        .sources
+        .iter()
+        .position(|source| source.targets.iter().any(|configured| configured.id == target.id && configured.name == target.name))
+    else {
         return Vec::new();
     };
     let Some(mixer) = sources.mixers.get(source_index).and_then(|mixers| {
@@ -55,9 +57,7 @@ pub(super) async fn measured_ts_alternatives(
     let mut alternatives = Vec::new();
     for (index, class) in rank_mixer_candidates(&samples).ranked {
         let candidate = &definition.candidates[index];
-        if class == MixerQosClass::Insufficient || is_representative(candidate) {
-            continue;
-        }
+        if class == MixerQosClass::Insufficient || is_representative(candidate) { continue }
         let Ok(Some((input, row))) = read_mixer_live_candidate(
             &state.app_config,
             sources,
@@ -74,12 +74,8 @@ pub(super) async fn measured_ts_alternatives(
             continue;
         }
         alternatives.push(XtreamPlaylistItem {
-            provider_id: row.provider_id,
-            input_name: row.input_name,
-            input_stream_id: row.input_stream_id,
-            url: row.url,
-            upstream_user_agent: row.upstream_user_agent,
-            ..published.clone()
+            provider_id: row.provider_id, input_name: row.input_name, input_stream_id: row.input_stream_id, url: row.url,
+            upstream_user_agent: row.upstream_user_agent, ..published.clone()
         });
     }
     if Arc::ptr_eq(sources, &state.app_config.sources.load_full()) { alternatives } else { Vec::new() }

@@ -4,9 +4,28 @@ use crate::model::{
     ScheduleConfig,
 };
 use shared::model::{
-    QosAggregationConfigDto, ReverseProxyConfigDto, ScheduleTaskType, StreamHistoryConfigDto, WebAuthConfigDto,
-    WebUiConfigDto,
+    MixerLiveCandidateDto, QosAggregationConfigDto, ReverseProxyConfigDto, ScheduleTaskType, StreamHistoryConfigDto,
+    WebAuthConfigDto, WebUiConfigDto,
 };
+use std::sync::Arc;
+use tuliprox_core::{model::SourcesConfig, MixerProbeMeasurement};
+
+#[test]
+fn mixer_probe_measurement_is_scoped_to_the_exact_sources_snapshot() {
+    let cache = super::mixer_measurements::MixerCandidateMeasurements::default();
+    let sources = Arc::new(SourcesConfig::default());
+    let candidate = MixerLiveCandidateDto { input: "source-a".into(), stream_id: "42".into() };
+    let sample = MixerProbeMeasurement {
+        throughput_bps: 1_500_000,
+        required_bitrate_bps: Some(1_000_000),
+        ttff_ms: 25,
+    };
+
+    cache.record(&sources, 0, &candidate.input, &candidate.stream_id, sample);
+
+    assert_eq!(cache.read(&sources, 0, std::slice::from_ref(&candidate)), [Some(sample)]);
+    assert_eq!(cache.read(&Arc::new(SourcesConfig::default()), 0, &[candidate]), [None]);
+}
 
 fn config_with_web_auth(secret: &str) -> Config {
     let web_ui = WebUiConfigDto {
