@@ -67,7 +67,6 @@ fn test_provider_stream_factory_options_range_logic() {
         addr,
         item_type: PlaylistItemType::Video,
         share_stream: false,
-        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url: &stream_url,
         req_headers: &req_headers,
@@ -80,7 +79,6 @@ fn test_provider_stream_factory_options_range_logic() {
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        allow_mixer_retry: false,
         plugin_headers: None,
     });
     assert!(!options.was_range_requested());
@@ -92,7 +90,6 @@ fn test_provider_stream_factory_options_range_logic() {
         addr,
         item_type: PlaylistItemType::Video,
         share_stream: false,
-        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url: &stream_url,
         req_headers: &req_headers,
@@ -105,7 +102,6 @@ fn test_provider_stream_factory_options_range_logic() {
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        allow_mixer_retry: false,
         plugin_headers: None,
     });
     assert!(options.was_range_requested());
@@ -117,7 +113,6 @@ fn test_provider_stream_factory_options_range_logic() {
         addr,
         item_type: PlaylistItemType::Live,
         share_stream: false,
-        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url: &stream_url,
         req_headers: &req_headers,
@@ -130,7 +125,6 @@ fn test_provider_stream_factory_options_range_logic() {
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        allow_mixer_retry: false,
         plugin_headers: None,
     });
     assert!(!options.was_range_requested());
@@ -143,7 +137,6 @@ fn test_provider_stream_factory_options_range_logic() {
         addr,
         item_type: PlaylistItemType::Live,
         share_stream: false,
-        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url: &stream_url,
         req_headers: &req_headers,
@@ -156,7 +149,6 @@ fn test_provider_stream_factory_options_range_logic() {
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        allow_mixer_retry: false,
         plugin_headers: None,
     });
     assert!(!options.was_range_requested()); // Stripped by filter

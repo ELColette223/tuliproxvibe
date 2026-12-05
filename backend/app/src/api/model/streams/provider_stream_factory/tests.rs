@@ -195,7 +195,6 @@ fn test_options(
         addr: "127.0.0.1:8080".parse().unwrap(),
         item_type: PlaylistItemType::Catchup,
         share_stream: false,
-        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url,
         req_headers,
@@ -208,7 +207,6 @@ fn test_options(
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: mode,
-        allow_mixer_retry: false,
         plugin_headers: None,
     })
 }

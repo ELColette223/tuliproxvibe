@@ -35,6 +35,8 @@ pub mod response_headers;
 pub mod stream;
 pub mod stream_ctx;
 pub mod stream_options;
+#[cfg(test)]
+mod mixer_retry_policy_tests;
 pub mod streams;
 
 pub use self::{
