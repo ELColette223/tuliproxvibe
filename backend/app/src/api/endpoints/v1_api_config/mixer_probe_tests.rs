@@ -6,8 +6,8 @@ use axum::{
     Router,
 };
 use shared::model::{
-    ConfigInputOptionsDto, InputType, Permission, PlaylistItem, PlaylistItemHeader, PlaylistItemType, UserId,
-    WebAuthConfigDto, WebUiConfigDto, XtreamCluster, XtreamPlaylistItem,
+    ConfigInputOptionsDto, InputType, LiveStreamProperties, Permission, PlaylistItem, PlaylistItemHeader,
+    PlaylistItemType, StreamProperties, UserId, WebAuthConfigDto, WebUiConfigDto, XtreamCluster, XtreamPlaylistItem,
 };
 use std::{net::SocketAddr, path::Path, sync::Arc};
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle};
@@ -101,7 +101,7 @@ const STREAM: &str = "123";
 const ORIGIN_PATH: &str = "/live/fixture-user/fixture-pass/123.ts";
 
 struct ProbeFixture {
-    _storage: tempfile::TempDir,
+    storage: tempfile::TempDir,
     state: Arc<crate::api::model::AppState>,
     router: Router,
     writer: String,
@@ -115,7 +115,7 @@ impl Drop for ProbeFixture {
     fn drop(&mut self) { self.server.abort(); }
 }
 
-fn store_live_catalog(storage_dir: &Path) {
+fn store_live_catalog(storage_dir: &Path, direct_source: &str) {
     let storage = build_input_storage_path(INPUT, storage_dir.to_str().unwrap());
     std::fs::create_dir_all(&storage).unwrap();
     let item = XtreamPlaylistItem::from(&PlaylistItem {
@@ -125,6 +125,11 @@ fn store_live_catalog(storage_dir: &Path) {
             input_stream_id: STREAM.into(),
             item_type: PlaylistItemType::Live,
             xtream_cluster: XtreamCluster::Live,
+            url: direct_source.into(),
+            additional_properties: Some(StreamProperties::Live(Box::new(LiveStreamProperties {
+                direct_source: direct_source.into(),
+                ..Default::default()
+            }))),
             ..Default::default()
         },
     });
@@ -134,16 +139,14 @@ fn store_live_catalog(storage_dir: &Path) {
 }
 
 impl ProbeFixture {
-    async fn start(origin_status: StatusCode) -> Self {
-        Self::start_with_followup(origin_status, origin_status).await
-    }
+    async fn start(origin_status: StatusCode) -> Self { Self::start_with_followup(origin_status, origin_status).await }
 
     async fn start_with_followup(first_status: StatusCode, followup_status: StatusCode) -> Self {
         use std::sync::atomic::{AtomicBool, Ordering};
 
         let seen_request = Arc::new(AtomicBool::new(false));
         let storage = tempfile::tempdir().unwrap();
-        store_live_catalog(storage.path());
+        store_live_catalog(storage.path(), "");
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
         let address = listener.local_addr().unwrap();
         let (sender, requests) = mpsc::unbounded_channel();
@@ -156,7 +159,9 @@ impl ProbeFixture {
                     let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
                     sender.send(range).unwrap();
                     // One second of mono, 8 kHz, 16-bit PCM.
-                    let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0".to_vec();
+                    let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0"
+                        .to_vec();
+                    wav.extend_from_slice(b"\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0");
                     wav.resize(16_044, 0);
                     (status, [(header::CONTENT_TYPE, "audio/wav")], wav)
                 }
@@ -187,7 +192,7 @@ impl ProbeFixture {
         state.app_config.sources.store(Arc::new(sources));
         state.active_provider.update_config(&state.app_config);
         let router = v1_api_config_register_with_permissions(&state).with_state(Arc::clone(&state));
-        Self { _storage: storage, state, router, writer, revision, input, requests, server }
+        Self { storage, state, router, writer, revision, input, requests, server }
     }
 
     async fn probe(&self) -> axum::response::Response {
@@ -210,6 +215,16 @@ async fn mixer_probe_busy_candidate_does_not_contact_the_origin() {
     assert!(fixture.requests.try_recv().is_err());
     drop(active);
     assert_eq!(manager.get_provider_connections_count(), 0);
+}
+
+#[tokio::test]
+async fn mixer_probe_rejects_direct_source_without_reading_the_standard_path() {
+    let mut fixture = ProbeFixture::start(StatusCode::SERVICE_UNAVAILABLE).await;
+    let direct_source = format!("{}/catalog-override.ts", fixture.input.url);
+    store_live_catalog(fixture.storage.path(), &direct_source);
+    assert_eq!(fixture.probe().await.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(fixture.requests.try_recv().is_err());
+    assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
 }
 
 #[tokio::test]
