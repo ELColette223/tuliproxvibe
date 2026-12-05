@@ -7,3 +7,4 @@
 - [REST API cookbook](src/rest-api-cookbook.md): authentication, admin, playlist management, and streaming requests.
 - [DVR and recording library](src/operator/dvr.md): recording rules, storage, and playback.
 - [Plugin platform](src/plugins/quickstart.md): configuration, extension hooks, and output setup.
+- [Frontend Mixer checkout draft](src/build-and-deploy.md#mixer-checkout-draft): local model and validation, not a UI route.
