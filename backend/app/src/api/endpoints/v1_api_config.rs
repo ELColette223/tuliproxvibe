@@ -1183,6 +1183,9 @@ async fn test_messaging(
 }
 
 #[cfg(test)]
+mod mixer_probe_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         build_xtream_login_input_source, filter_api_proxy_by_permissions, filter_app_config_by_permissions,
