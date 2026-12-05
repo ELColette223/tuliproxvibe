@@ -31,11 +31,9 @@ pub(super) async fn measured_ts_alternatives(
         return Vec::new();
     }
     let Some(mixer_name) = sources.target_mixers.get(&target.name) else { return Vec::new() };
-    let Some(source_index) = sources
-        .sources
-        .iter()
-        .position(|source| source.targets.iter().any(|configured| configured.id == target.id && configured.name == target.name))
-    else {
+    let Some(source_index) = sources.sources.iter().position(|source| {
+        source.targets.iter().any(|configured| configured.id == target.id && configured.name == target.name)
+    }) else {
         return Vec::new();
     };
     let Some(mixer) = sources.mixers.get(source_index).and_then(|mixers| {
@@ -66,11 +64,7 @@ pub(super) async fn measured_ts_alternatives(
             &candidate.stream_id,
         )
         .await else { continue };
-        if !standard_ts(&row)
-            || !input.enabled
-            || input.get_user_info().is_none()
-            || state.maintenance.is_in_maintenance(&input.name)
-        {
+        if !standard_ts(&row) || !input.enabled || input.get_user_info().is_none() || state.maintenance.is_in_maintenance(&input.name) {
             continue;
         }
         alternatives.push(XtreamPlaylistItem {

@@ -348,7 +348,10 @@ async fn provider_stream_request(
                 return Err(ProviderStreamRequestFailure::HlsStatus { status, headers });
             }
 
-            if is_retryable_mixer_http_status(stream_options.allow_mixer_retry && !stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource), Some(status)) {
+            if is_retryable_mixer_http_status(
+                stream_options.allow_mixer_retry && !stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource),
+                Some(status),
+            ) {
                 return Err(ProviderStreamRequestFailure::MixerRetryableStatus { status });
             }
 
