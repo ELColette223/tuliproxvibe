@@ -107,6 +107,25 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 ./bin/build_fe.sh release
 ```
 
+### Mixer checkout draft
+
+`frontend::model::mixer_checkout::MixerCheckoutDraft` is an in-memory frontend model with no production route or
+navigation entry, API calls, probe results, or persistence. It does not change the Source Editor, Targets, or outputs.
+
+* Start with the selected Source's identity and allowed input names plus a `MixerDto`. The draft starts at Channels.
+* To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
+  title or a target-side ID. Candidates stay in insertion order; the exact `(input, stream_id)` pair must be unique
+  within its channel. The input must belong to the Source and the stream ID must not be blank.
+* `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
+  At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
+  and reference live channel names exactly.
+* At Test, only `continue_without_probe()` reaches read-only Confirmation. It validates the draft again and does not
+  imply that any test ran. `back()` retains the DTO. A channel edit returns to Channels and a category edit from Test
+  returns to Categories, so the edited draft must be reviewed again. To edit from Confirmation, go back first.
+
+The model and native unit tests live in `frontend/src/model/mixer_checkout.rs` and
+`frontend/src/model/mixer_checkout_tests.rs`. Run `bin/test.sh --locked -p frontend mixer_checkout --lib`.
+
 ---
 
 ## 3. Building from Source & Cross-Compilation

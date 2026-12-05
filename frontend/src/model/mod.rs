@@ -7,6 +7,9 @@ mod explorer_source_type;
 mod input_completion_tests;
 mod input_update_capabilities;
 mod input_update_card_model;
+pub mod mixer_checkout;
+#[cfg(test)]
+mod mixer_checkout_tests;
 mod pipeline_transparency_model;
 mod playlist_stats_model;
 mod playlist_update_card_status;
