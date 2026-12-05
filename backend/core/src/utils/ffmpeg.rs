@@ -303,10 +303,8 @@ impl FfmpegExecutor {
         params: &ProbeParams<'_>,
         cancel: Option<&tokio_util::sync::CancellationToken>,
     ) -> ProbeUrlOutcome {
-        let run = tokio::time::timeout(
-            Duration::from_secs(params.timeout_secs),
-            Self::probe_mixer_pipe(client, params),
-        );
+        let run =
+            tokio::time::timeout(Duration::from_secs(params.timeout_secs), Self::probe_mixer_pipe(client, params));
         let result = if let Some(token) = cancel {
             tokio::select! {
                 biased;

@@ -26,7 +26,7 @@ pub enum MixerProbeAdmissionError {
 /// Register manager-visible completion before relying on drain-before-reuse;
 /// this guard alone does not register a body owner. Do not log the account.
 pub struct MixerProbeAdmission {
-    _allocation: ManagedProviderHandle,
+    allocation: ManagedProviderHandle,
     provider: Arc<ProviderConfig>,
     cancel_token: CancellationToken,
 }
@@ -69,7 +69,7 @@ impl MixerProbeAdmission {
 
         let provider = Arc::clone(provider);
         let cancel_token = handle.cancel_token.clone().ok_or(MixerProbeAdmissionError::Unavailable)?;
-        Ok(Self { _allocation: allocation, provider, cancel_token })
+        Ok(Self { allocation, provider, cancel_token })
     }
 
     /// The actual allocated root or alias account, not a global name lookup.
@@ -82,7 +82,7 @@ impl MixerProbeAdmission {
     /// local reads have been dropped, and before dropping this admission.
     #[must_use]
     pub fn register_transport(&self) -> Option<tokio_util::sync::DropGuard> {
-        let token = self._allocation.handle()?.completion_token.clone()?;
-        self._allocation.register_completion_guarded_body_owner().then(|| token.drop_guard())
+        let token = self.allocation.handle()?.completion_token.clone()?;
+        self.allocation.register_completion_guarded_body_owner().then(|| token.drop_guard())
     }
 }

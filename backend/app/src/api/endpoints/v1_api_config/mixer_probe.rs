@@ -58,8 +58,7 @@ pub(super) async fn probe_mixer_candidate(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .ok_or(StatusCode::NOT_FOUND)?;
-    if state.maintenance.is_in_maintenance(&input.name)
-        || !Arc::ptr_eq(&sources, &state.app_config.sources.load_full())
+    if state.maintenance.is_in_maintenance(&input.name) || !Arc::ptr_eq(&sources, &state.app_config.sources.load_full())
     {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
@@ -81,12 +80,7 @@ pub(super) async fn probe_mixer_candidate(
     let url = admitted_url(&input, admission.provider(), stream_id).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let user_agent = config.default_user_agent.as_deref();
     let mut profile = blake3::Hasher::new();
-    for value in [
-        "mixer-checkout-direct-v1",
-        &admission.provider().name,
-        url.as_str(),
-        user_agent.unwrap_or_default(),
-    ] {
+    for value in ["mixer-checkout-direct-v1", &admission.provider().name, url.as_str(), user_agent.unwrap_or_default()] {
         profile.update(&value.len().to_le_bytes());
         profile.update(value.as_bytes());
     }
