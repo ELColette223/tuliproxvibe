@@ -96,12 +96,11 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
     ));
 
     // Inject completed candidate measurements: no wall-clock loopback sampling, ffprobe, or group QoS score.
-    for (input, stream_id, throughput_bps, ttff_ms) in [
-        ("primary", "701", 4_000_000, 50),
-        ("fast-but-small", "702", 500_000, 1),
-        ("sufficient", "703", 3_000_000, 90),
-    ] {
+    for (input, stream_id, throughput_bps, ttff_ms) in
+        [("primary", "701", 4_000_000, 50), ("fast-but-small", "702", 500_000, 1), ("sufficient", "703", 3_000_000, 90)]
+    {
         state.record_mixer_candidate_measurement(
+            &app_config.sources.load_full(),
             0,
             input,
             stream_id,
@@ -144,5 +143,9 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
     .expect("alternate MPEG-TS PID must be delivered");
     drop(body);
     assert_eq!(GroupPlaybackEnv::response_text(env.get_xtream_live_streams().await).await, before);
-    assert_eq!(std::fs::read(mapping_path).unwrap(), mapping_before, "playback must not rewrite the Target VID mapping");
+    assert_eq!(
+        std::fs::read(mapping_path).unwrap(),
+        mapping_before,
+        "playback must not rewrite the Target VID mapping"
+    );
 }
