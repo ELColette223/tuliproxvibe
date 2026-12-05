@@ -18,8 +18,13 @@ pub enum MixerProbeAdmissionError {
     IneligibleInput,
 }
 
-/// Holds one provider slot until drop. Admission alone performs no network I/O.
-/// The account can contain credentials; do not log or serialize it.
+/// Owns one provider allocation and releases it on drop. A higher priority
+/// operation can cancel this allocation before then. No provider stream is
+/// opened by admission, but the lineup can emit its ordinary provider events.
+///
+/// Transport callers must honor cancellation and keep this guard through cleanup.
+/// Register manager-visible completion before relying on drain-before-reuse;
+/// this guard alone does not register a body owner. Do not log the account.
 pub struct MixerProbeAdmission {
     _allocation: ManagedProviderHandle,
     provider: Arc<ProviderConfig>,

@@ -58,10 +58,15 @@ eligible root or alias in `input` by name and account fingerprint. `IneligibleIn
 no usable accounts. `Unavailable` means no free allocation could be used. `ProviderMismatch` means the actual
 allocation failed the snapshot check; admission does not retry another account.
 
-The handle exposes the allocated `ProviderConfig` and the allocation's cancellation token. Dropping it releases the slot
-synchronously; failed validation also releases any slot acquired. The provider config may contain credentials; do not log
-or serialize it. Admission makes no network requests and neither authorizes nor binds a probe URL. It is not wired to an
-endpoint and does not change background metadata probing or playback.
+The handle exposes the allocated `ProviderConfig` and cancellation token. Dropping it releases the allocation
+synchronously; failed validation also releases any slot acquired. A higher priority operation can cancel the probe before
+its guard is dropped. Transport callers must honor cancellation, retain the guard through cleanup, and register completion
+with the provider manager before relying on the slot not being reused until transport drains.
+
+The provider config may contain credentials; do not log or serialize it. Admission does not contact the provider or bind
+a probe URL. The ordinary lineup pool exhaustion and priority fallback events can still be emitted, and configured
+subscribers may deliver notifications. There is no endpoint caller in this slice, and background probing and playback
+are unchanged.
 
 Source: `backend/processing/src/processor/mixer_probe_admission.rs`.
 
