@@ -1,3 +1,33 @@
+/// Mixer source-test measurement. Throughput and required bitrate are both
+/// expressed in bits per second; time to first byte is diagnostic only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MixerProbeMeasurement {
+    pub throughput_bps: u64,
+    pub required_bitrate_bps: Option<u64>,
+    pub ttff_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixerQosClass {
+    Insufficient,
+    Acceptable,
+    Good,
+}
+
+impl MixerProbeMeasurement {
+    #[must_use]
+    pub fn classify(&self) -> MixerQosClass {
+        let required = self.required_bitrate_bps.filter(|bitrate| *bitrate > 0).unwrap_or(u64::MAX);
+        if self.throughput_bps < required {
+            MixerQosClass::Insufficient
+        } else if self.throughput_bps >= required.saturating_mul(2) {
+            MixerQosClass::Good
+        } else {
+            MixerQosClass::Acceptable
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{MixerProbeMeasurement, MixerQosClass};

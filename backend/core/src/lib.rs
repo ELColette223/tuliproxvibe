@@ -11,6 +11,7 @@
 pub mod response_macros;
 
 mod mixer_probe;
+pub use mixer_probe::{MixerProbeMeasurement, MixerQosClass};
 
 pub mod model;
 pub mod scripting;
