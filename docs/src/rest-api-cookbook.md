@@ -326,10 +326,11 @@ The current checkout screen does not call this endpoint yet.
 A missing revision returns `428`, a mismatched revision returns `412`, unknown JSON fields return `422`, and an
 ineligible or missing catalog candidate returns `404`. A full provider pool returns `429` without preempting playback;
 an upstream or ffprobe failure returns `502`. Maintenance, cancellation, or an unsupported provider route returns
-`503`. This action requires a direct HTTP(S) Xtream account with standard stream paths and no custom request headers
-or explicit or environment proxy. A saved Live row with a nonempty `direct_source` is rejected before provider admission;
-the endpoint neither follows that URL nor tests a substitute path. The action is not registered in the unauthenticated
-config router.
+`503`. This action requires a direct HTTP(S) Xtream account with standard stream paths and no custom request headers.
+An explicit application proxy or an effective environment/system proxy for the admitted destination prevents both reads.
+Destinations exempted by `NO_PROXY` may still connect directly. A saved Live row with a nonempty `direct_source` is
+rejected before provider admission; the endpoint neither follows that URL nor tests a substitute path. The action is not
+registered in the unauthenticated config router.
 
 ## Example 11: Dry-run a filter expression against a target
 

@@ -18,7 +18,8 @@ const FFPROBE_BYTES: u64 = 2 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) fn sample_cache() -> Arc<MixerSharedProbeCache> {
-    Arc::new(MixerSharedProbeCache::new(NonZeroUsize::new(256).unwrap(), Duration::from_secs(60)))
+    let capacity = NonZeroUsize::new(256).unwrap_or(NonZeroUsize::MIN);
+    Arc::new(MixerSharedProbeCache::new(capacity, Duration::from_secs(60)))
 }
 
 #[derive(serde::Deserialize)]
@@ -66,13 +67,8 @@ pub(super) async fn probe_mixer_candidate(
     }
 
     let config = state.app_config.config.load_full();
-    // Do not silently bypass an explicit or environment proxy or omit headers.
-    if config.proxy.is_some()
-        || !input.headers.is_empty()
-        || ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
-            .iter()
-            .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
-    {
+    // Do not silently bypass an explicit proxy or omit custom provider headers.
+    if config.proxy.is_some() || !input.headers.is_empty() {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
     let admission = MixerProbeAdmission::acquire(&state.active_provider, &input).map_err(|err| match err {
@@ -80,7 +76,13 @@ pub(super) async fn probe_mixer_candidate(
         _ => StatusCode::SERVICE_UNAVAILABLE,
     })?;
     let url = admitted_url(&input, admission.provider(), stream_id).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let user_agent = config.default_user_agent.as_deref();
+    // Use the same environment/system rules as reqwest, including NO_PROXY.
+    // Reject proxy routes before looking up a cached sample or opening either read.
+    let destination: axum::http::Uri = url.as_str().parse().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if hyper_util::client::proxy::matcher::Matcher::from_system().intercept(&destination).is_some() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let user_agent = config.default_user_agent.as_deref().filter(|agent| !agent.is_empty());
     let mut profile = blake3::Hasher::new();
     for value in ["mixer-checkout-direct-v1", &admission.provider().name, url.as_str(), user_agent.unwrap_or_default()]
     {
