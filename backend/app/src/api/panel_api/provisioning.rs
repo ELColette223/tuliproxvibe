@@ -906,6 +906,7 @@ pub fn create_panel_api_provisioning_stream_details(
             content_representation: crate::api::model::ProviderContentRepresentationMode::PreserveOrigin,
             grace_resolution_context: None,
             custom_reason: None,
+            retryable_mixer_open: false,
             response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
             session_registration: None,
         };
@@ -939,6 +940,7 @@ pub fn create_panel_api_provisioning_stream_details(
         content_representation: crate::api::model::ProviderContentRepresentationMode::PreserveOrigin,
         grace_resolution_context: None,
         custom_reason: None,
+        retryable_mixer_open: false,
         response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
         session_registration: None,
     }

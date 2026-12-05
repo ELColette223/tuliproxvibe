@@ -362,7 +362,7 @@ pub(crate) use self::{
         evaluate_free_join, free_join_available, get_hls_playback_ttl_secs, is_dedicated_requested, kick_stream,
         plugin_upstream_headers, record_connect_failed_attempt, resolve_request_url_for_logging,
         resolve_stream_user_agent_index, should_allow_exhausted_shared_reconnect, stream_response,
-        terminate_session_token,
+        stream_response_with_mixer_retry, terminate_session_token,
     },
 };
 #[cfg(test)]

@@ -28,6 +28,10 @@ pub enum ProviderStreamOpen {
         status: StatusCode,
         headers: Vec<(String, String)>,
     },
+    /// Exact origin 503, only for an opted-in Mixer startup retry.
+    MixerRetryableStatus {
+        status: StatusCode,
+    },
 }
 
 #[allow(clippy::too_many_lines)]
@@ -124,12 +128,16 @@ pub async fn create_provider_stream(
                 Some(status),
                 Some(failure.provider_error_class()),
             );
+            if stream_options.allow_mixer_retry && failure.is_mixer_retryable() {
+                return Some(ProviderStreamOpen::MixerRetryableStatus { status });
+            }
             if stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
                 || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember)
             {
                 let headers = match failure {
                     ProviderStreamRequestFailure::HlsStatus { headers, .. } => headers,
-                    ProviderStreamRequestFailure::Status { .. } => Vec::new(),
+                    ProviderStreamRequestFailure::Status { .. }
+                    | ProviderStreamRequestFailure::MixerRetryableStatus { .. } => Vec::new(),
                 };
                 return Some(ProviderStreamOpen::UpstreamStatus { status, headers });
             }

@@ -355,6 +355,19 @@ pub async fn resolve_mixer_catalog_candidate(
     input_name: &str,
     input_stream_id: &str,
 ) -> io::Result<Option<(Arc<ConfigInput>, u32, bool)>> {
+    Ok(read_mixer_live_candidate(config, sources, source_index, input_name, input_stream_id)
+        .await?
+        .map(|(input, item, direct_source)| (input, item.provider_id, direct_source)))
+}
+
+/// Read the exact persisted Live candidate and direct-source flag for one Source.
+pub async fn read_mixer_live_candidate(
+    config: &AppConfig,
+    sources: &SourcesConfig,
+    source_index: usize,
+    input_name: &str,
+    input_stream_id: &str,
+) -> io::Result<Option<(Arc<ConfigInput>, XtreamPlaylistItem, bool)>> {
     let Ok(stream_id) = input_stream_id.parse::<u32>() else {
         return Ok(None);
     };
@@ -389,7 +402,7 @@ pub async fn resolve_mixer_catalog_candidate(
         && item.input_name.as_ref() == input_name
         && item.input_stream_id.as_ref() == input_stream_id
         && item.provider_id == stream_id)
-        .then(|| (Arc::clone(input), stream_id, has_direct_source)))
+        .then(|| (Arc::clone(input), item, has_direct_source)))
 }
 
 /// Counts entries in one active persisted raw input cluster without materializing them.

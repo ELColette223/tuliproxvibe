@@ -74,6 +74,7 @@ fn segment_options(stream_url: &Url, response_mode: StreamResponseMode) -> Provi
         buffer_max_bytes: 0,
         pipe_provider_stream: false,
         response_mode,
+        allow_mixer_retry: false,
     };
     ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
         addr: "127.0.0.1:8080".parse().unwrap(),
@@ -91,6 +92,7 @@ fn segment_options(stream_url: &Url, response_mode: StreamResponseMode) -> Provi
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::Identity,
+        allow_mixer_retry: false,
         plugin_headers: None,
     })
 }
