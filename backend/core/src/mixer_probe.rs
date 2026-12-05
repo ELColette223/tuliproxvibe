@@ -229,6 +229,7 @@ mod tests {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
+        sync::Mutex,
     };
 
     async fn start_http_fixture(
@@ -261,6 +262,52 @@ mod tests {
         (address, requests, task)
     }
 
+    async fn start_recording_http_fixture(
+        responses: Vec<Vec<u8>>,
+    ) -> (SocketAddr, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("fixture listener binds");
+        let address = listener.local_addr().expect("fixture address");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let fixture_requests = Arc::clone(&requests);
+        let responses = Arc::new(responses);
+        let response_index = Arc::new(AtomicUsize::new(0));
+
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let requests = Arc::clone(&fixture_requests);
+                let responses = Arc::clone(&responses);
+                let response_index = Arc::clone(&response_index);
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    loop {
+                        let mut chunk = [0_u8; 2048];
+                        let read = socket.read(&mut chunk).await.expect("fixture reads request");
+                        if read == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&chunk[..read]);
+                        if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    requests.lock().await.push(String::from_utf8_lossy(&request).into_owned());
+                    let index = response_index.fetch_add(1, Ordering::SeqCst);
+                    let response = responses
+                        .get(index)
+                        .or_else(|| responses.last())
+                        .expect("fixture has response");
+                    socket.write_all(response).await.expect("fixture writes response");
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        (address, requests, task)
+    }
+
     async fn start_chunked_http_fixture() -> (SocketAddr, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("fixture listener binds");
         let address = listener.local_addr().expect("fixture address");
@@ -282,12 +329,32 @@ mod tests {
         (address, task)
     }
 
-    fn no_redirect_client() -> reqwest::Client {
-        reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("test client")
-    }
+    fn client_builder() -> reqwest::ClientBuilder { reqwest::Client::builder().no_proxy() }
 
     fn limits(max_sample_bytes: u64, max_redirects: u16) -> MixerHttpProbeLimits {
         MixerHttpProbeLimits { max_sample_bytes, max_redirects, timeout: Duration::from_secs(1) }
+    }
+
+    #[tokio::test]
+    async fn mixer_http_probe_disables_automatic_redirects_and_requests_a_bounded_identity_sample() {
+        let (address, requests, task) = start_recording_http_fixture(vec![
+            b"HTTP/1.1 302 Found\r\nLocation: /payload\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcdefghij".to_vec(),
+        ])
+        .await;
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 1)).expect("probe client");
+
+        let result = probe
+            .measure(format!("http://{address}/a/start").parse().expect("fixture URL"), None, 42)
+            .await
+            .expect("probe result");
+
+        assert_eq!(result.redirects_followed, 1);
+        let requests = requests.lock().await;
+        assert_eq!(requests.len(), 2);
+        assert!(requests.iter().all(|request| request.contains("range: bytes=0-4")));
+        assert!(requests.iter().all(|request| request.contains("accept-encoding: identity")));
+        task.abort();
     }
 
     #[tokio::test]
@@ -297,7 +364,7 @@ mod tests {
             b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nabcdefghijkl".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 2));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2));
 
         let result = probe
             .measure(format!("http://{address}/redirect").parse().expect("fixture URL"), Some(3_000_000), 42)
@@ -317,7 +384,7 @@ mod tests {
     #[tokio::test]
     async fn mixer_http_probe_measures_throughput_after_the_first_payload_byte() {
         let (address, task) = start_chunked_http_fixture().await;
-        let probe = MixerHttpProbe::new(no_redirect_client(), limits(2, 0));
+        let probe = MixerHttpProbe::new(client_builder(), limits(2, 0));
 
         let result = probe
             .measure(format!("http://{address}/payload").parse().expect("fixture URL"), None, 42)
@@ -337,7 +404,7 @@ mod tests {
                 vec![b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde".to_vec()],
             )
             .await;
-        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 0));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0));
         let url: reqwest::Url = format!("http://{address}/payload").parse().expect("fixture URL");
         let mut cache = MixerProbeCache::default();
 
@@ -361,7 +428,7 @@ mod tests {
             b"HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 0));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0));
 
         let result = probe.measure(format!("http://{address}/redirect").parse().expect("fixture URL"), None, 42).await;
 
@@ -375,7 +442,7 @@ mod tests {
             b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 2));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2));
 
         let result =
             probe.measure(format!("http://{address}/unavailable").parse().expect("fixture URL"), None, 42).await;
