@@ -77,4 +77,12 @@ impl MixerProbeAdmission {
 
     /// Cancellation token of the underlying allocation.
     pub fn cancel_token(&self) -> &CancellationToken { &self.cancel_token }
+
+    /// Register the transport before I/O. Drop the returned guard only after all
+    /// local reads have been dropped, and before dropping this admission.
+    #[must_use]
+    pub fn register_transport(&self) -> Option<tokio_util::sync::DropGuard> {
+        let token = self._allocation.handle()?.completion_token.clone()?;
+        self._allocation.register_completion_guarded_body_owner().then(|| token.drop_guard())
+    }
 }

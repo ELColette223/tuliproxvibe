@@ -1,7 +1,7 @@
 use crate::model::ProxyConfig;
 use log::{debug, warn};
 use reqwest::{
-    header::{CONTENT_RANGE, RANGE, USER_AGENT},
+    header::{ACCEPT_ENCODING, CONTENT_RANGE, RANGE, USER_AGENT},
     Client, StatusCode,
 };
 use serde_json::Value;
@@ -294,6 +294,101 @@ impl FfmpegExecutor {
             .await
             .map_err(|_| format_ffmpeg_timeout_error(args))?
             .map_err(|e| e.to_string())
+    }
+
+    /// Inspect a bounded Mixer sample with no child-owned file or network access.
+    /// The HTTP client must be bound to the admitted candidate and reject redirects.
+    pub(crate) async fn probe_mixer_remote_url(
+        client: &Client,
+        params: &ProbeParams<'_>,
+        cancel: Option<&tokio_util::sync::CancellationToken>,
+    ) -> ProbeUrlOutcome {
+        let run = tokio::time::timeout(
+            Duration::from_secs(params.timeout_secs),
+            Self::probe_mixer_pipe(client, params),
+        );
+        let result = if let Some(token) = cancel {
+            tokio::select! {
+                biased;
+                () = token.cancelled() => return ProbeUrlOutcome::Failed(ProbeFailureKind::Cancelled),
+                result = run => result,
+            }
+        } else {
+            run.await
+        };
+        result.unwrap_or(ProbeUrlOutcome::Failed(ProbeFailureKind::Other))
+    }
+
+    async fn probe_mixer_pipe(client: &Client, params: &ProbeParams<'_>) -> ProbeUrlOutcome {
+        let size = params.probe_size.to_string();
+        let analyze = params.analyze_duration.to_string();
+        let mut request = client
+            .get(params.url)
+            .header(ACCEPT_ENCODING, "identity")
+            .header(RANGE, format!("bytes=0-{}", params.probe_size.saturating_sub(1)));
+        if let Some(user_agent) = params.user_agent {
+            request = request.header(USER_AGENT, user_agent);
+        }
+        let Ok(mut response) = request.send().await else {
+            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+        };
+        if response.status() == StatusCode::NOT_FOUND {
+            return ProbeUrlOutcome::Failed(ProbeFailureKind::NotFound);
+        }
+        if !response.status().is_success() {
+            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+        }
+        let Ok(mut child) = Command::new("ffprobe")
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,channels,channel_layout,bit_rate,sample_rate,r_frame_rate,avg_frame_rate,duration:stream_disposition=attached_pic",
+                "-of",
+                "json",
+                "-protocol_whitelist",
+                "pipe",
+                "-format_whitelist",
+                "mpegts,mpeg,mov,matroska,webm,flv,avi,wav,mp3,aac,ogg,flac",
+                "-analyzeduration",
+                &analyze,
+                "-probesize",
+                &size,
+                "-i",
+                "pipe:0",
+            ])
+            .spawn()
+        else {
+            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+        };
+        let Some(mut stdin) = child.stdin.take() else {
+            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+        };
+        let mut remaining = usize::try_from(params.probe_size).unwrap_or(usize::MAX);
+        while remaining != 0 {
+            let Ok(chunk) = response.chunk().await else {
+                return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+            };
+            let Some(chunk) = chunk else { break };
+            let count = remaining.min(chunk.len());
+            if let Err(err) = stdin.write_all(&chunk[..count]).await {
+                if err.kind() == ErrorKind::BrokenPipe {
+                    break;
+                }
+                return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+            }
+            remaining -= count;
+        }
+        drop(response);
+        drop(stdin);
+        match child.wait_with_output().await {
+            Ok(output) => parse_ffprobe_output("Mixer pipe sample", &output),
+            Err(_) => ProbeUrlOutcome::Failed(ProbeFailureKind::Other),
+        }
     }
 
     async fn probe_remote_url_inner(
