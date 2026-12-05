@@ -1,3 +1,137 @@
+use futures::StreamExt;
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// Limits that bound one HTTP source-channel measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MixerHttpProbeLimits {
+    pub max_sample_bytes: u64,
+    pub max_redirects: u16,
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MixerProbeError {
+    #[error("Mixer probe only supports HTTP(S) URLs")]
+    UnsupportedScheme,
+    #[error("Mixer probe limits must permit a non-empty sample within a non-zero timeout")]
+    InvalidLimits,
+    #[error("Mixer probe request failed")]
+    Request,
+    #[error("Mixer probe redirect is missing a location")]
+    MissingRedirectLocation,
+    #[error("Mixer probe redirect location is invalid")]
+    InvalidRedirectLocation,
+    #[error("Mixer probe exceeded its redirect limit")]
+    RedirectLimit,
+    #[error("Mixer probe received HTTP status {0}")]
+    HttpStatus(u16),
+    #[error("Mixer probe response stream failed")]
+    Stream,
+    #[error("Mixer probe received no payload bytes")]
+    EmptySample,
+    #[error("Mixer probe timed out")]
+    Timeout,
+}
+
+/// Bounded redirect-aware HTTP source-channel measurement.
+#[derive(Clone)]
+pub struct MixerHttpProbe {
+    client: reqwest::Client,
+    limits: MixerHttpProbeLimits,
+}
+
+impl MixerHttpProbe {
+    #[must_use]
+    pub fn new(client: reqwest::Client, limits: MixerHttpProbeLimits) -> Self { Self { client, limits } }
+
+    pub async fn measure(
+        &self,
+        url: reqwest::Url,
+        required_bitrate_bps: Option<u64>,
+        measured_at_ms: u64,
+    ) -> Result<MixerProbeResult, MixerProbeError> {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(MixerProbeError::UnsupportedScheme);
+        }
+        if self.limits.max_sample_bytes == 0 || self.limits.timeout.is_zero() {
+            return Err(MixerProbeError::InvalidLimits);
+        }
+        tokio::time::timeout(
+            self.limits.timeout,
+            self.measure_within_timeout(url, required_bitrate_bps, measured_at_ms),
+        )
+        .await
+        .map_err(|_| MixerProbeError::Timeout)?
+    }
+
+    async fn measure_within_timeout(
+        &self,
+        mut url: reqwest::Url,
+        required_bitrate_bps: Option<u64>,
+        measured_at_ms: u64,
+    ) -> Result<MixerProbeResult, MixerProbeError> {
+        let started_at = Instant::now();
+        let mut redirects_followed = 0;
+        let response = loop {
+            let response = self.client.get(url.clone()).send().await.map_err(|_| MixerProbeError::Request)?;
+            if !response.status().is_redirection() {
+                break response;
+            }
+            if redirects_followed >= self.limits.max_redirects {
+                return Err(MixerProbeError::RedirectLimit);
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .ok_or(MixerProbeError::MissingRedirectLocation)?
+                .to_str()
+                .map_err(|_| MixerProbeError::InvalidRedirectLocation)?;
+            url = url.join(location).map_err(|_| MixerProbeError::InvalidRedirectLocation)?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return Err(MixerProbeError::UnsupportedScheme);
+            }
+            redirects_followed += 1;
+        };
+
+        if !response.status().is_success() {
+            return Err(MixerProbeError::HttpStatus(response.status().as_u16()));
+        }
+
+        let mut stream = response.bytes_stream();
+        let mut bytes_sampled = 0_u64;
+        let mut first_payload_at = None;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| MixerProbeError::Stream)?;
+            if chunk.is_empty() {
+                continue;
+            }
+            let now = Instant::now();
+            first_payload_at.get_or_insert(now);
+            let remaining = self.limits.max_sample_bytes.saturating_sub(bytes_sampled);
+            bytes_sampled += remaining.min(chunk.len() as u64);
+            if bytes_sampled == self.limits.max_sample_bytes {
+                break;
+            }
+        }
+
+        let Some(first_payload_at) = first_payload_at else {
+            return Err(MixerProbeError::EmptySample);
+        };
+        let payload_duration = first_payload_at.elapsed().max(Duration::from_millis(1));
+        let throughput_bps = (u128::from(bytes_sampled) * 8 * 1_000 / payload_duration.as_millis().max(1))
+            .min(u128::from(u64::MAX)) as u64;
+        let ttff_ms = first_payload_at.duration_since(started_at).as_millis().min(u128::from(u64::MAX)) as u64;
+
+        Ok(MixerProbeResult {
+            measurement: MixerProbeMeasurement { throughput_bps, required_bitrate_bps, ttff_ms },
+            bytes_sampled,
+            redirects_followed,
+            measured_at_ms,
+        })
+    }
+}
+
 /// Mixer source-test measurement. Throughput and required bitrate are both
 /// expressed in bits per second; time to first byte is diagnostic only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,11 +227,8 @@ mod tests {
                     break;
                 };
                 let response_index = fixture_requests.fetch_add(1, Ordering::SeqCst);
-                let response = responses
-                    .get(response_index)
-                    .or_else(|| responses.last())
-                    .expect("fixture has response")
-                    .clone();
+                let response =
+                    responses.get(response_index).or_else(|| responses.last()).expect("fixture has response").clone();
                 tokio::spawn(async move {
                     let mut request = [0_u8; 2048];
                     let _ = socket.read(&mut request).await;
@@ -133,19 +264,11 @@ mod tests {
     }
 
     fn no_redirect_client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("test client")
+        reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("test client")
     }
 
     fn limits(max_sample_bytes: u64, max_redirects: u16) -> MixerHttpProbeLimits {
-        MixerHttpProbeLimits {
-            max_sample_bytes,
-            max_redirects,
-            timeout: Duration::from_secs(1),
-        }
+        MixerHttpProbeLimits { max_sample_bytes, max_redirects, timeout: Duration::from_secs(1) }
     }
 
     #[tokio::test]
@@ -158,11 +281,7 @@ mod tests {
         let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 2));
 
         let result = probe
-            .measure(
-                format!("http://{address}/redirect").parse().expect("fixture URL"),
-                Some(3_000_000),
-                42,
-            )
+            .measure(format!("http://{address}/redirect").parse().expect("fixture URL"), Some(3_000_000), 42)
             .await
             .expect("probe result");
 
@@ -200,9 +319,7 @@ mod tests {
         .await;
         let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 0));
 
-        let result = probe
-            .measure(format!("http://{address}/redirect").parse().expect("fixture URL"), None, 42)
-            .await;
+        let result = probe.measure(format!("http://{address}/redirect").parse().expect("fixture URL"), None, 42).await;
 
         assert!(result.is_err());
         task.abort();
@@ -216,9 +333,8 @@ mod tests {
         .await;
         let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 2));
 
-        let result = probe
-            .measure(format!("http://{address}/unavailable").parse().expect("fixture URL"), None, 42)
-            .await;
+        let result =
+            probe.measure(format!("http://{address}/unavailable").parse().expect("fixture URL"), None, 42).await;
 
         assert!(result.is_err());
         task.abort();
