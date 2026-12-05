@@ -226,8 +226,11 @@ impl MixerProbeMeasurement {
 #[cfg(test)]
 mod tests {
     use super::{
-        MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache, MixerProbeMeasurement, MixerProbeResult, MixerQosClass,
+        MixerFfprobeMetadata, MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache, MixerProbeMeasurement,
+        MixerProbeResult, MixerQosClass,
     };
+    use crate::utils::ffmpeg::ProbeStreamStats;
+    use serde_json::json;
     use std::{
         net::SocketAddr,
         sync::{
@@ -456,6 +459,78 @@ mod tests {
 
         assert!(result.is_err());
         task.abort();
+    }
+
+    #[test]
+    fn mixer_ffprobe_enrichment_overlays_positive_bitrate_and_retains_raw_metadata() {
+        let http = MixerProbeResult {
+            measurement: MixerProbeMeasurement {
+                throughput_bps: 6_000_000,
+                required_bitrate_bps: None,
+                ttff_ms: 50,
+            },
+            bytes_sampled: 1_500_000,
+            redirects_followed: 1,
+            measured_at_ms: 1_000,
+        };
+        let video = json!({"codec_name": "h264"});
+        let audio = json!({"codec_name": "aac"});
+        let ffprobe = MixerFfprobeMetadata::from_probe_output(
+            ProbeStreamStats { bitrate: Some(3_000_000), duration_secs: Some(90) },
+            Some(video.clone()),
+            Some(audio.clone()),
+        );
+
+        let enriched = http.enrich_with_ffprobe(Some(ffprobe));
+
+        assert_eq!(enriched.http.measurement.throughput_bps, 6_000_000);
+        assert_eq!(enriched.http.measurement.required_bitrate_bps, Some(3_000_000));
+        assert_eq!(enriched.http.bytes_sampled, 1_500_000);
+        assert_eq!(enriched.classify(), MixerQosClass::Good);
+        assert_eq!(enriched.ffprobe.expect("ffprobe metadata").video, Some(video));
+        assert_eq!(enriched.ffprobe.expect("ffprobe metadata").audio, Some(audio));
+    }
+
+    #[test]
+    fn mixer_ffprobe_enrichment_keeps_existing_requirement_when_ffprobe_bitrate_is_zero_or_missing() {
+        let http = MixerProbeResult {
+            measurement: MixerProbeMeasurement {
+                throughput_bps: 1_000_000,
+                required_bitrate_bps: Some(3_000_000),
+                ttff_ms: 50,
+            },
+            bytes_sampled: 100,
+            redirects_followed: 0,
+            measured_at_ms: 1_000,
+        };
+        let zero = MixerFfprobeMetadata::from_probe_output(ProbeStreamStats { bitrate: Some(0), duration_secs: None }, None, None);
+        let missing = MixerFfprobeMetadata::from_probe_output(ProbeStreamStats::default(), None, None);
+
+        assert_eq!(http.enrich_with_ffprobe(Some(zero)).http.measurement.required_bitrate_bps, Some(3_000_000));
+        assert_eq!(http.enrich_with_ffprobe(Some(missing)).http.measurement.required_bitrate_bps, Some(3_000_000));
+        assert_eq!(http.enrich_with_ffprobe(None).ffprobe, None);
+    }
+
+    #[test]
+    fn mixer_ffprobe_enrichment_remains_bandwidth_first() {
+        let ffprobe = MixerFfprobeMetadata::from_probe_output(
+            ProbeStreamStats { bitrate: Some(3_000_000), duration_secs: None },
+            None,
+            None,
+        );
+        let insufficient = MixerProbeResult {
+            measurement: MixerProbeMeasurement { throughput_bps: 1_000_000, required_bitrate_bps: None, ttff_ms: 1 },
+            bytes_sampled: 1,
+            redirects_followed: 0,
+            measured_at_ms: 1,
+        };
+        let good = MixerProbeResult {
+            measurement: MixerProbeMeasurement { throughput_bps: 6_000_000, required_bitrate_bps: None, ttff_ms: 1_000 },
+            ..insufficient.clone()
+        };
+
+        assert_eq!(insufficient.enrich_with_ffprobe(Some(ffprobe.clone())).classify(), MixerQosClass::Insufficient);
+        assert_eq!(good.enrich_with_ffprobe(Some(ffprobe)).classify(), MixerQosClass::Good);
     }
 
     #[test]
