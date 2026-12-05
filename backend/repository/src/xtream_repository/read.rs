@@ -24,7 +24,7 @@ use shared::{
     error::{string_to_io_error, TuliproxError},
     model::{
         xtream_const::XTREAM_CLUSTER, ClusterFlags, PlaylistGroup, PlaylistItem, PlaylistItemType, ProviderId,
-        VirtualId, XtreamCluster, XtreamPlaylistItem,
+        StreamProperties, VirtualId, XtreamCluster, XtreamPlaylistItem,
     },
     utils::Internable,
 };
@@ -343,7 +343,8 @@ pub async fn iter_raw_xtream_input_playlist(
 /// Only exact names of enabled Xtream or Xtream Batch root inputs with Live enabled are eligible.
 /// The stream ID must parse as a positive `u32` and exactly match the frozen identity of the keyed Live row.
 /// This point read does not create input directories or contact a provider. It returns only the
-/// configured input and upstream ID for internal use; catalog membership is not provider admission.
+/// configured input, upstream ID, and whether the row has a direct-source override. Catalog
+/// membership is not provider admission. The override URL is never returned.
 ///
 /// Missing, invalid, unsupported, or out-of-scope candidates return `Ok(None)`.
 /// Other catalog read failures are returned as errors.
@@ -353,7 +354,7 @@ pub async fn resolve_mixer_catalog_candidate(
     source_index: usize,
     input_name: &str,
     input_stream_id: &str,
-) -> io::Result<Option<(Arc<ConfigInput>, u32)>> {
+) -> io::Result<Option<(Arc<ConfigInput>, u32, bool)>> {
     let Ok(stream_id) = input_stream_id.parse::<u32>() else {
         return Ok(None);
     };
@@ -379,12 +380,16 @@ pub async fn resolve_mixer_catalog_candidate(
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
+    let has_direct_source = matches!(
+        item.additional_properties.as_ref(),
+        Some(StreamProperties::Live(properties)) if !properties.direct_source.trim().is_empty()
+    );
     Ok((item.xtream_cluster == XtreamCluster::Live
         && item.item_type == PlaylistItemType::Live
         && item.input_name.as_ref() == input_name
         && item.input_stream_id.as_ref() == input_stream_id
         && item.provider_id == stream_id)
-        .then(|| (Arc::clone(input), stream_id)))
+        .then(|| (Arc::clone(input), stream_id, has_direct_source)))
 }
 
 /// Counts entries in one active persisted raw input cluster without materializing them.

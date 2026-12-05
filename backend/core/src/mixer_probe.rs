@@ -437,7 +437,7 @@ impl MixerProbeResult {
         {
             return Err(ProbeFailureKind::Other);
         }
-        match FfmpegExecutor::new().probe_remote_url_with_cancel(client, params, cancel).await {
+        match FfmpegExecutor::probe_mixer_remote_url(client, params, cancel).await {
             ProbeUrlOutcome::Success(_, video, audio, stats) => {
                 Ok(self.enrich_with_ffprobe(Some(MixerFfprobeMetadata::from_probe_output(stats, video, audio))))
             }

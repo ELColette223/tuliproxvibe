@@ -1412,7 +1412,7 @@ stream ID, and profile.
 
 The internal `MixerProbeResult::probe_ffprobe` adapter in `backend/core/src/mixer_probe.rs` can enrich a cached HTTP
 result on demand. The caller supplies the same resolved HTTP(S) source, its HTTP client, and a nonzero byte budget. The
-existing executor makes a separate bounded read and feeds it to ffprobe over stdin. A positive media bitrate becomes the
+executor makes a separate bounded read and feeds it to pipe-only ffprobe using a media-format allowlist. A positive media bitrate becomes the
 required bitrate for bandwidth-first QoS classification; raw audio and video metadata are retained when present.
 Failures and cancellation leave the HTTP result and its cache intact. The adapter does not cache ffprobe metadata or
 run automatically.
@@ -1438,7 +1438,8 @@ or credential. The shared cache keys a private digest of input, stream ID, and p
 `MixerSharedCandidateTestContext.now_ms` labels the measurement without controlling freshness. On success, `Fresh` means
 HTTP was measured by this call and `Cached` means its raw sample was reused; both still run ffprobe separately. A failed
 or cancelled HTTP read is not cached. A successful, still-current sample is published before ffprobe, so enrichment
-failure or cancellation does not erase it. This path adds no endpoint, configuration, or Target behavior.
+failure or cancellation does not erase it. The authenticated [Mixer candidate test](../rest-api-cookbook.md#test-a-mixer-live-candidate)
+uses the shared path after provider admission. Target behavior is unchanged.
 
 The internal Mixer QoS ranker, `rank_mixer_candidates` in `backend/core/src/mixer_qos_ranking.rs`, accepts fresh probe
 measurements for one live mix in declared candidate order. Callers pass `None` for missing, expired, or failed results.
