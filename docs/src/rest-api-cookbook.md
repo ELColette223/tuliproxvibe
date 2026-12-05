@@ -327,7 +327,9 @@ A missing revision returns `428`, a mismatched revision returns `412`, unknown J
 ineligible or missing catalog candidate returns `404`. A full provider pool returns `429` without preempting playback;
 an upstream or ffprobe failure returns `502`. Maintenance, cancellation, or an unsupported provider route returns
 `503`. This action requires a direct HTTP(S) Xtream account with standard stream paths and no custom request headers
-or explicit or environment proxy. It is not registered in the unauthenticated config router.
+or explicit or environment proxy. A saved Live row with a nonempty `direct_source` is rejected before provider admission;
+the endpoint neither follows that URL nor tests a substitute path. The action is not registered in the unauthenticated
+config router.
 
 ## Example 11: Dry-run a filter expression against a target
 

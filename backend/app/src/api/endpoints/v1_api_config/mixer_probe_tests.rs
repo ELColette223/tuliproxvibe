@@ -159,8 +159,7 @@ impl ProbeFixture {
                     let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
                     sender.send(range).unwrap();
                     // One second of mono, 8 kHz, 16-bit PCM.
-                    let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0"
-                        .to_vec();
+                    let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0".to_vec();
                     wav.extend_from_slice(b"\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0");
                     wav.resize(16_044, 0);
                     (status, [(header::CONTENT_TYPE, "audio/wav")], wav)
