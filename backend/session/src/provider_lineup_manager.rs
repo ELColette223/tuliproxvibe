@@ -953,10 +953,8 @@ impl ProviderLineupManager {
             ProviderAllocation::Exhausted => {}
             ProviderAllocation::Available(ref cfg) | ProviderAllocation::GracePeriod(ref cfg) => {
                 debug_if_enabled!(
-                    "Using provider {} (pool user: {}, max_connections: {})",
+                    "Using provider {} (max_connections: {})",
                     sanitize_sensitive_info(&cfg.name),
-                    cfg.get_user_info()
-                        .map_or_else(|| "?".to_string(), |ui| sanitize_sensitive_info(&ui.username).to_string()),
                     cfg.max_connections()
                 );
             }
