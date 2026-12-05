@@ -155,8 +155,10 @@ impl MixerCheckoutDraft {
         if self.step != MixerCheckoutStep::Confirmation {
             return Err(MixerCheckoutSaveError::NotAtConfirmation);
         }
-        let revision = draft_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
-        let current = current_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
+        let revision =
+            draft_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
+        let current =
+            current_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
         if revision != current {
             return Err(MixerCheckoutSaveError::StaleRevision);
         }
