@@ -90,6 +90,7 @@ pub(super) struct ActiveConnectionInfo {
     pub(super) close_reason: Arc<AtomicU8>,
     pub(super) lifecycle: ConnectionLifecycle,
     pub(super) has_body_owner: bool,
+    pub(super) completion_guarded: bool,
     pub(super) reaper_spawned: bool,
     pub(super) open_generation: u64,
     pub(super) created_at: Instant,
@@ -199,6 +200,57 @@ impl ManagedProviderHandle {
         } else {
             false
         }
+    }
+
+    /// Claims a one-shot body owner before I/O. The allocation's cancellation token requests
+    /// stop; its completion token must be signalled only after local I/O has been dropped.
+    /// Requires a live Tokio runtime to reap the allocation independently of a caller's deadline.
+    pub fn register_completion_guarded_body_owner(&self) -> bool {
+        let (Some(handle), Ok(runtime)) = (&self.handle, tokio::runtime::Handle::try_current()) else {
+            return false;
+        };
+        let _transition = self.manager.lock_capacity_transition();
+        if self.manager.is_shutting_down.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut connections = self.manager.write_connections();
+        let Some(info) = connections.single.get_mut(&handle.allocation_id) else {
+            return false;
+        };
+        if info.open_generation != handle.open_generation
+            || info.has_body_owner
+            || !matches!(info.lifecycle, ConnectionLifecycle::Active | ConnectionLifecycle::Opening)
+            || info.cancel_token.is_cancelled()
+            || info.completion_token.is_cancelled()
+        {
+            return false;
+        }
+
+        info.has_body_owner = true;
+        info.completion_guarded = true;
+        info.lifecycle = ConnectionLifecycle::Active;
+        info.reaper_spawned = true;
+        let (allocation_id, generation) = (info.allocation_id, info.open_generation);
+        let stop = info.cancel_token.clone();
+        let completion = info.completion_token.clone();
+        let core = Arc::downgrade(&self.manager.core);
+        let shutdown = self.manager.shutdown_token.clone();
+        // Install before any release can start. Neither a dropped waiter nor a release from
+        // outside the runtime can strand a guarded allocation after the owner finishes.
+        runtime.spawn(async move {
+            tokio::select! {
+                () = shutdown.cancelled() => {}
+                () = async {
+                    stop.cancelled().await;
+                    completion.cancelled().await;
+                } => {
+                    if let Some(core) = core.upgrade() {
+                        core.complete_release_with_generation(allocation_id, Some(generation));
+                    }
+                }
+            }
+        });
+        true
     }
 }
 
@@ -561,6 +613,7 @@ impl ActiveProviderManager {
                 close_reason: Arc::clone(&close_reason),
                 lifecycle: ConnectionLifecycle::Active,
                 has_body_owner: false,
+                completion_guarded: false,
                 reaper_spawned: false,
                 open_generation: 0,
                 created_at: now,
@@ -716,13 +769,12 @@ impl ActiveProviderManager {
             }
             PreemptionOutcome::PendingCompletion(victim_identity, completion_token) => {
                 let _ = tokio::time::timeout(PREEMPTION_COMPLETION_TIMEOUT, completion_token.cancelled()).await;
+                let _transition = self.lock_capacity_transition();
                 if self.is_shutting_down.load(Ordering::Acquire) {
                     return None;
                 }
-                let _transition = self.lock_capacity_transition();
-                // Idempotently free the victim's slot in case the background reaper has not yet run.
-                // complete_release_locked is a no-op if the slot was already freed or the generation
-                // no longer matches.
+                // Free the victim if the reaper has not run yet. The release gate also checks
+                // generation and refuses to force-release a guarded, incomplete victim.
                 if let Some((victim_alloc_id, victim_gen)) = victim_identity {
                     let mut connections = self.write_connections();
                     ActiveProviderManagerCore::complete_release_locked(
@@ -771,6 +823,9 @@ impl ActiveProviderManager {
         lease: Option<PlaybackLeaseRef<'_>>,
     ) -> Option<ProviderHandle> {
         let _transition = self.lock_capacity_transition();
+        if self.is_shutting_down.load(Ordering::Acquire) {
+            return None;
+        }
         self.acquire_exact_connection_inner(
             provider_name,
             allow_grace,
@@ -851,14 +906,14 @@ impl ActiveProviderManager {
                 let completion_deadline = TokioInstant::now() + PREEMPTION_COMPLETION_TIMEOUT;
                 let wait_until = deadline.map_or(completion_deadline, |deadline| deadline.min(completion_deadline));
                 let completed = tokio::time::timeout_at(wait_until, completion_token.cancelled()).await.is_ok();
-                if self.is_shutting_down.load(Ordering::Acquire) {
-                    return None;
-                }
                 if !completed && wait_until < completion_deadline {
-                    // The preemption reaper forces the victim release on time without this caller.
+                    // The victim's reaper continues independently of this caller.
                     return None;
                 }
                 let _transition = self.lock_capacity_transition();
+                if self.is_shutting_down.load(Ordering::Acquire) {
+                    return None;
+                }
                 if let Some((victim_alloc_id, victim_gen)) = victim_identity {
                     let mut connections = self.write_connections();
                     ActiveProviderManagerCore::complete_release_locked(
@@ -961,7 +1016,9 @@ impl ActiveProviderManager {
         let _transition = self.lock_capacity_transition();
         let mut connections = self.write_connections();
         if let Some(info) = connections.single.get_mut(&alloc_id) {
-            if info.lifecycle == ConnectionLifecycle::Closing || info.lifecycle == ConnectionLifecycle::Closed {
+            if info.completion_guarded
+                || matches!(info.lifecycle, ConnectionLifecycle::Closing | ConnectionLifecycle::Closed)
+            {
                 return false;
             }
             info.has_body_owner = true;
@@ -978,7 +1035,9 @@ impl ActiveProviderManager {
         let _transition = self.lock_capacity_transition();
         let mut connections = self.write_connections();
         if let Some(info) = connections.single.get_mut(&alloc_id) {
-            if info.lifecycle != ConnectionLifecycle::Closing && info.lifecycle != ConnectionLifecycle::Closed {
+            if !info.completion_guarded
+                && matches!(info.lifecycle, ConnectionLifecycle::Active | ConnectionLifecycle::Opening)
+            {
                 info.lifecycle = ConnectionLifecycle::Opening;
             }
         }
