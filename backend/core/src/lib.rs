@@ -16,6 +16,7 @@ pub use mixer_probe::{
     MixerProbeError, MixerProbeKey, MixerProbeMeasurement, MixerProbeResult, MixerQosClass,
 };
 
+pub mod mixer_qos_ranking;
 pub mod model;
 pub mod scripting;
 pub mod utils;

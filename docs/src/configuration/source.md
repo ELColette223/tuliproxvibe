@@ -1424,6 +1424,13 @@ success, the result identifies whether the HTTP sample was newly measured or cac
 reusable after ffprobe failure. No public test endpoint, runtime fallback, or checkout UI is wired by this method,
 and Target delivery is unchanged.
 
+The internal Mixer QoS ranker, `rank_mixer_candidates` in `backend/core/src/mixer_qos_ranking.rs`, accepts fresh probe
+measurements for one live mix in declared candidate order. Callers pass `None` for missing, expired, or failed results.
+It returns original candidate indexes with their QoS classes (Good, Acceptable, then Insufficient), preserving declared
+order within each class. Missing measurements and measurements without a positive required bitrate go in a separate
+unclassified list, also in declared order. Time to first payload does not affect ranking. The ranker is not wired into
+Target publication, playback selection, or runtime fallback and adds no configuration.
+
 ### 3.3 `targets`
 
 A `target` defines the final transformed playlist that clients consume.
