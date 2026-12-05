@@ -111,6 +111,27 @@ mod tests {
         (address, requests, task)
     }
 
+    async fn start_chunked_http_fixture() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("fixture listener binds");
+        let address = listener.local_addr().expect("fixture address");
+        let task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("fixture accepts request");
+            let mut request = [0_u8; 2048];
+            let _ = socket.read(&mut request).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n")
+                .await
+                .expect("fixture writes headers");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            socket.write_all(b"a").await.expect("fixture writes first byte");
+            socket.flush().await.expect("fixture flushes first byte");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            socket.write_all(b"b").await.expect("fixture writes second byte");
+            let _ = socket.shutdown().await;
+        });
+        (address, task)
+    }
+
     fn no_redirect_client() -> reqwest::Client {
         reqwest::Client::builder()
             .no_proxy()
@@ -152,6 +173,22 @@ mod tests {
         assert!(result.measurement.ttff_ms > 0);
         assert!(result.measurement.throughput_bps > 0);
         assert_eq!(requests.load(Ordering::SeqCst), 2);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn mixer_http_probe_measures_throughput_after_the_first_payload_byte() {
+        let (address, task) = start_chunked_http_fixture().await;
+        let probe = MixerHttpProbe::new(no_redirect_client(), limits(2, 0));
+
+        let result = probe
+            .measure(format!("http://{address}/payload").parse().expect("fixture URL"), None, 42)
+            .await
+            .expect("probe result");
+
+        assert_eq!(result.bytes_sampled, 2);
+        assert!(result.measurement.ttff_ms < 100);
+        assert!(result.measurement.throughput_bps > 80);
         task.abort();
     }
 
