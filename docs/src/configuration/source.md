@@ -1399,9 +1399,11 @@ sources:
 
 `candidates[].input` references an existing configured input name and `stream_id` is the upstream Xtream stream ID.
 A target that names a Mixer processes only playlists from inputs referenced by that Mixer's live candidates; their source
-order is retained. A target without `mixer` continues processing every input in its Source. Mixer does not create a new
-output type or a new public Xtream endpoint: the existing Target output and Xtream delivery path remain the boundary.
-QoS probing, runtime fallback, VOD/Series unification, and the checkout UI are added in later Mixer stages.
+order is retained. It replaces ordinary live groups with one `Mixer` live category: each configured MIX publishes one
+named channel from the first available candidate, while retaining that candidate's input and stream identity for normal
+Target-owned Xtream delivery. A target without `mixer` continues processing every input in its Source. Mixer does not
+create a new output type or a new public Xtream endpoint. QoS probing, runtime fallback, VOD/Series unification, and
+the checkout UI are added in later Mixer stages.
 
 ### 3.3 `targets`
 

@@ -48,6 +48,19 @@ fn mixer_input_names_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHo
     ))
 }
 
+fn mixer_live_definitions_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
+    ctx: &PlaylistProcessingContext<E, M, P>,
+    target: &ConfigTarget,
+) -> Option<Vec<shared::model::MixerLiveChannelDto>> {
+    let sources = ctx.config.sources.load();
+    let source_index = sources
+        .sources
+        .iter()
+        .position(|source| source.targets.iter().any(|configured| configured.name == target.name))?;
+    let mixer_name = sources.target_mixers.get(&target.name)?;
+    sources.mixers.get(source_index)?.iter().find(|mixer| mixer.name == *mixer_name).map(|mixer| mixer.live.clone())
+}
+
 fn clone_mixer_playlists<'a>(
     playlists: &[FetchedPlaylist<'a>],
     selected_inputs: &[Arc<str>],
@@ -59,6 +72,53 @@ fn clone_mixer_playlists<'a>(
             Ok(FetchedPlaylist { input: playlist.input, source: playlist.clone_source()?, epg: playlist.epg.clone() })
         })
         .collect()
+}
+
+/// Project the configured live mixes into one target-owned live category.
+/// The selected item keeps its input identity and stream ID so normal Xtream
+/// publication and playback remain target-owned. Candidate order determines
+/// which available source supplies the published mix.
+pub(crate) fn mixer_live_catalog(
+    source: &[PlaylistGroup],
+    definitions: &[shared::model::MixerLiveChannelDto],
+) -> Vec<PlaylistGroup> {
+    let channels = definitions
+        .iter()
+        .filter_map(|definition| {
+            let mut item = definition.candidates.iter().find_map(|candidate| {
+                source
+                    .iter()
+                    .filter(|group| group.xtream_cluster == XtreamCluster::Live)
+                    .flat_map(|group| group.channels.iter())
+                    .find(|item| {
+                        item.header.item_type == PlaylistItemType::Live
+                            && item.header.input_name == candidate.input
+                            && item.header.input_stream_id == candidate.stream_id
+                    })
+                    .cloned()
+            })?;
+            item.header.name = definition.name.as_str().intern();
+            Some(item)
+        })
+        .collect::<Vec<_>>();
+    if channels.is_empty() {
+        Vec::new()
+    } else {
+        vec![PlaylistGroup { id: 0, title: "Mixer".intern(), channels, xtream_cluster: XtreamCluster::Live }]
+    }
+}
+
+pub(crate) fn replace_live_with_mixer_catalog(
+    playlist: Vec<PlaylistGroup>,
+    definitions: &[shared::model::MixerLiveChannelDto],
+) -> Vec<PlaylistGroup> {
+    if definitions.is_empty() {
+        return playlist;
+    }
+    let mut non_live: Vec<_> =
+        playlist.iter().filter(|group| group.xtream_cluster != XtreamCluster::Live).cloned().collect();
+    non_live.extend(mixer_live_catalog(&playlist, definitions));
+    non_live
 }
 
 pub(crate) fn join_arc_strs(values: &[Arc<str>], separator: &str) -> String {
@@ -810,6 +870,11 @@ pub(crate) async fn prepare_playlist_for_target<
             return Err(vec![TuliproxError::Plugin("A target processing plugin failed".to_string())]);
         }
     }
+    let new_playlist = if let Some(definitions) = mixer_live_definitions_for_target(ctx, target) {
+        replace_live_with_mixer_catalog(new_playlist, &definitions)
+    } else {
+        new_playlist
+    };
     Ok(PreparedTarget {
         target: target.clone(),
         playlist: new_playlist,
