@@ -135,6 +135,13 @@ fn store_live_catalog(storage_dir: &Path) {
 
 impl ProbeFixture {
     async fn start(origin_status: StatusCode) -> Self {
+        Self::start_with_followup(origin_status, origin_status).await
+    }
+
+    async fn start_with_followup(first_status: StatusCode, followup_status: StatusCode) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let seen_request = Arc::new(AtomicBool::new(false));
         let storage = tempfile::tempdir().unwrap();
         store_live_catalog(storage.path());
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
@@ -144,13 +151,14 @@ impl ProbeFixture {
             ORIGIN_PATH,
             axum::routing::get(move |headers: axum::http::HeaderMap| {
                 let sender = sender.clone();
+                let status = if seen_request.swap(true, Ordering::Relaxed) { followup_status } else { first_status };
                 async move {
                     let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
                     sender.send(range).unwrap();
                     // One second of mono, 8 kHz, 16-bit PCM.
                     let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0".to_vec();
                     wav.resize(16_044, 0);
-                    (origin_status, [(header::CONTENT_TYPE, "audio/wav")], wav)
+                    (status, [(header::CONTENT_TYPE, "audio/wav")], wav)
                 }
             }),
         );
@@ -214,13 +222,23 @@ async fn mixer_probe_failed_http_sample_releases_its_provider_slot() {
 }
 
 #[tokio::test]
-async fn mixer_probe_reuses_http_measurement_but_reads_again_with_ffprobe() {
-    // The ordinary CI image does not promise ffprobe. Keep the positive-path
-    // contract executable on runners/images that provide it, without installing tools.
-    if !tuliprox_core::utils::ffmpeg::FfmpegExecutor::new().check_ffprobe_availability().await {
-        eprintln!("Mixer real-ffprobe route fixture skipped: ffprobe unavailable");
-        return;
+async fn mixer_probe_cache_hit_repeats_only_the_metadata_read_when_the_origin_rejects_it() {
+    let mut fixture = ProbeFixture::start_with_followup(StatusCode::OK, StatusCode::SERVICE_UNAVAILABLE).await;
+    for _ in 0..2 {
+        assert_eq!(fixture.probe().await.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
     }
+    let measurement = fixture.requests.try_recv().unwrap().unwrap();
+    let first_metadata = fixture.requests.try_recv().unwrap().unwrap();
+    let second_metadata = fixture.requests.try_recv().unwrap().unwrap();
+    assert_ne!(measurement, first_metadata);
+    assert_eq!(first_metadata, second_metadata);
+    assert!(fixture.requests.try_recv().is_err(), "no second HTTP measurement");
+}
+
+#[tokio::test]
+#[ignore = "requires a runner or CI-built runtime with real ffprobe"]
+async fn mixer_probe_reuses_http_measurement_but_reads_again_with_ffprobe() {
     let mut fixture = ProbeFixture::start(StatusCode::OK).await;
     let mut measured_at = None;
     for expected_cached in [false, true] {
