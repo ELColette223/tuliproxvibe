@@ -180,14 +180,61 @@ impl UserlistContext {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct ConfigContext {
     pub config: Option<Rc<AppConfigDto>>,
     pub api_proxy: Option<Rc<ApiProxyConfigDto>>,
+}
+
+impl PartialEq for ConfigContext {
+    fn eq(&self, other: &Self) -> bool {
+        let same_config_snapshot = match (&self.config, &other.config) {
+            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        };
+        same_config_snapshot && self.api_proxy == other.api_proxy
+    }
 }
 
 #[derive(Clone, PartialEq)]
 pub struct StatusContext {
     pub status: Option<Rc<StatusCheck>>,
     pub system_info: Option<Rc<SystemInfo>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::MixerProbeMetrics;
+
+    fn probe_metrics(cached: bool) -> MixerProbeMetrics {
+        MixerProbeMetrics {
+            cached,
+            measured_at_ms: 1_700_000_000_000,
+            throughput_bps: 8_000_000,
+            ttff_ms: 45,
+            required_bitrate_bps: Some(128_000),
+        }
+    }
+
+    #[test]
+    fn config_context_publishes_reloaded_snapshot_even_when_dto_values_are_unchanged() {
+        let original = Rc::new(AppConfigDto::default());
+        let refetched = Rc::new((*original).clone());
+        let before = ConfigContext { config: Some(original), api_proxy: None };
+        let reloaded = ConfigContext { config: Some(refetched), api_proxy: None };
+
+        assert!(before == before.clone(), "same snapshot should not notify subscribers");
+        assert!(before != reloaded, "a new snapshot carries its own configuration revision");
+
+        let same_scope_revision = "scope-r1";
+        let other_scope_revision = "scope-r2";
+        assert_ne!(same_scope_revision, other_scope_revision);
+        assert!(before
+            .config
+            .as_ref()
+            .is_some_and(|old| reloaded.config.as_ref().is_some_and(|new| !Rc::ptr_eq(old, new))));
+        assert_ne!(probe_metrics(false), probe_metrics(true), "cached state is part of visible results");
+    }
 }

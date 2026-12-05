@@ -1,6 +1,7 @@
 use crate::{
     error::Error,
     model::mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutStep},
+    services::MixerProbeMetrics,
 };
 use shared::model::{
     MixerCategoryDto, MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, PlaylistItemType, SourcesConfigDto,
@@ -56,6 +57,29 @@ pub(super) struct CatalogRow {
     pub title: Arc<str>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(super) struct ProbeAttempt {
+    generation: u64,
+    pub source_index: usize,
+    pub candidate: MixerLiveCandidateDto,
+    pub revision: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProbeFailure {
+    StaleScope,
+    Forbidden,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProbeStatus {
+    Idle,
+    Running,
+    Ready(MixerProbeMetrics),
+    Failed(ProbeFailure),
+}
+
 pub(super) enum Edit {
     MixerName(String),
     AddChannel,
@@ -97,6 +121,8 @@ pub(super) struct CheckoutState {
     pub request: Option<CatalogRequest>,
     pub catalog: Catalog,
     pub picked: Option<usize>,
+    active_probe: Option<ProbeAttempt>,
+    probe_results: Vec<(MixerLiveCandidateDto, ProbeStatus)>,
 }
 
 impl CheckoutState {
@@ -109,6 +135,7 @@ impl CheckoutState {
             MixerCheckoutDraft::new(Arc::from(index.to_string()), source.inputs.iter().cloned(), MixerDto::default())
         });
         self.clear_input();
+        self.clear_probes();
     }
 
     pub fn clear_input(&mut self) {
@@ -172,6 +199,65 @@ impl CheckoutState {
         }
     }
 
+    pub fn probe_running(&self) -> bool { self.active_probe.is_some() }
+
+    pub fn probe_status(&self, candidate: &MixerLiveCandidateDto) -> ProbeStatus {
+        if self.active_probe.as_ref().is_some_and(|attempt| &attempt.candidate == candidate) {
+            ProbeStatus::Running
+        } else {
+            self.probe_results
+                .iter()
+                .find(|(pair, _)| pair == candidate)
+                .map_or(ProbeStatus::Idle, |(_, status)| *status)
+        }
+    }
+
+    pub fn begin_probe(&mut self, candidate: &MixerLiveCandidateDto, revision: Option<&str>) -> Option<ProbeAttempt> {
+        let revision = revision.filter(|value| !value.is_empty())?;
+        let draft = self.draft.as_ref()?;
+        if self.probe_running()
+            || draft.step() != MixerCheckoutStep::Test
+            || !draft.mixer().live.iter().any(|channel| channel.candidates.contains(candidate))
+        {
+            return None;
+        }
+        self.generation += 1;
+        let attempt = ProbeAttempt {
+            generation: self.generation,
+            source_index: self.source?,
+            candidate: candidate.clone(),
+            revision: revision.to_owned(),
+        };
+        self.active_probe = Some(attempt.clone());
+        Some(attempt)
+    }
+
+    pub fn complete_probe(&mut self, attempt: &ProbeAttempt, result: Result<MixerProbeMetrics, Error>) -> bool {
+        if self.active_probe.as_ref() != Some(attempt) {
+            return false;
+        }
+        self.active_probe = None;
+        let status = match result {
+            Ok(metrics) => ProbeStatus::Ready(metrics),
+            Err(Error::PreconditionFailed(_) | Error::PreconditionRequired(_)) => {
+                ProbeStatus::Failed(ProbeFailure::StaleScope)
+            }
+            Err(Error::Unauthorized | Error::Forbidden(_)) => ProbeStatus::Failed(ProbeFailure::Forbidden),
+            Err(_) => ProbeStatus::Failed(ProbeFailure::Failed),
+        };
+        if let Some((_, previous)) = self.probe_results.iter_mut().find(|(pair, _)| pair == &attempt.candidate) {
+            *previous = status;
+        } else {
+            self.probe_results.push((attempt.candidate.clone(), status));
+        }
+        true
+    }
+
+    pub fn clear_probes(&mut self) {
+        self.active_probe = None;
+        self.probe_results.clear();
+    }
+
     pub fn edit(&mut self, edit: Edit) -> Result<(), CheckoutIssue> {
         if self.draft.as_ref().is_some_and(|draft| draft.step() == MixerCheckoutStep::Confirmation) {
             return Err(MixerCheckoutError::ReadOnlyConfirmation.into());
@@ -229,7 +315,8 @@ impl CheckoutState {
 
     pub fn navigate(&mut self, navigation: Navigation) -> Result<MixerCheckoutStep, CheckoutIssue> {
         let Some(draft) = self.draft.as_mut() else { return Ok(MixerCheckoutStep::Channels) };
-        match navigation {
+        let previous = draft.step();
+        let next = match navigation {
             Navigation::Next => {
                 match draft.step() {
                     MixerCheckoutStep::Channels => {
@@ -252,11 +339,15 @@ impl CheckoutState {
                     }
                     _ => {}
                 }
-                Ok(draft.advance()?)
+                draft.advance()?
             }
-            Navigation::Back => Ok(draft.back().unwrap_or(MixerCheckoutStep::Channels)),
-            Navigation::ContinueWithoutTest => Ok(draft.continue_without_probe()?),
+            Navigation::Back => draft.back().unwrap_or(MixerCheckoutStep::Channels),
+            Navigation::ContinueWithoutTest => draft.continue_without_probe()?,
+        };
+        if previous == MixerCheckoutStep::Test && next != MixerCheckoutStep::Test {
+            self.clear_probes();
         }
+        Ok(next)
     }
 }
 

@@ -113,7 +113,7 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 in-memory `MixerCheckoutDraft` model and derives Sources and registered inputs from `ConfigContext`. For a selected
 input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without
 Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view generation so stale responses and
-picker actions cannot replace the current catalog. No probe or configuration write is wired to this view.
+picker actions cannot replace the current catalog. There is no configuration write.
 
 * Start with the selected Source's identity and allowed input names plus a `MixerDto`. The draft starts at Channels.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
@@ -122,9 +122,17 @@ picker actions cannot replace the current catalog. No probe or configuration wri
 * `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.
-* At Test, only `continue_without_probe()` reaches read-only Confirmation. It validates the draft again and does not
-  imply that any test ran. `back()` retains the DTO. A channel edit returns to Channels and a category edit from Test
-  returns to Categories, so the edited draft must be reviewed again. To edit from Confirmation, go back first.
+* At Test, web authentication plus `SourceWrite` are required. An explicit candidate action calls
+  `POST /api/v1/config/mixer/probe` with the exact `source_index`, `input`, and `stream_id`, the playlist revision paired
+  with that config snapshot, and its current web credential. Auth-disabled setups cannot probe. Snapshot identity makes
+  equal-valued config reloads observable without resetting the draft when the scope is unchanged. The checkout checks
+  the exact credential accepted by this tab, not just the user's identity and token expiry. A storage change in another
+  tab that invalidates the credential discards the probe state; scope and credential checks reject late responses.
+  Only fixed translated failures are rendered.
+* **Review draft** reaches read-only Confirmation through `continue_without_probe()`. This validates the draft, but
+  neither requires a result nor persists one. `back()` retains the DTO, and leaving Test discards its results.
+  A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from Confirmation,
+  go back first.
 
 The view and its native and WASM browser tests live in `frontend/src/app/components/mixer_checkout/`. The model and
 its unit tests are in `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`.

@@ -164,6 +164,103 @@ fn mixer_checkout_requires_explicit_review_and_preserves_draft_through_rename_re
     assert_eq!(mixer.live[0].candidates, reviewed.live[0].candidates);
 }
 
+fn with_probe_candidates() -> CheckoutState {
+    let sources = fixture();
+    let mut state = with_channel(&sources);
+    for input in ["input-a", "input-b"] {
+        let request = select_row(&mut state, &sources, input, "007");
+        state.edit(Edit::AddCandidate(0, request.generation)).unwrap();
+    }
+    state.navigate(Navigation::Next).unwrap();
+    state
+}
+
+fn candidate(input: &str, stream_id: &str) -> MixerLiveCandidateDto {
+    MixerLiveCandidateDto { input: Arc::from(input), stream_id: Arc::from(stream_id) }
+}
+
+fn probe_metrics(cached: bool) -> MixerProbeMetrics {
+    MixerProbeMetrics {
+        cached,
+        measured_at_ms: 1_700_000_000_000,
+        throughput_bps: 8_000_000,
+        ttff_ms: 45,
+        required_bitrate_bps: Some(128_000),
+    }
+}
+
+#[test]
+fn mixer_checkout_probe_uses_exact_saved_candidate_and_scope_revision() {
+    let mut state = with_probe_candidates();
+    let selected = candidate("input-b", "007");
+    assert!(state.begin_probe(&selected, Some("scope-r1")).is_none(), "not running on Categories");
+    assert_eq!(state.navigate(Navigation::Next), Ok(MixerCheckoutStep::Test));
+    assert!(state.begin_probe(&selected, None).is_none(), "missing scope revision");
+    assert!(state.begin_probe(&candidate("input-b", "7"), Some("scope-r1")).is_none(), "ID is exact");
+    assert!(state.begin_probe(&candidate("other", "007"), Some("scope-r1")).is_none(), "not in the draft");
+    let attempt = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert_eq!(attempt.source_index, 0);
+    assert_eq!(attempt.candidate.input.as_ref(), "input-b");
+    assert_eq!(attempt.candidate.stream_id.as_ref(), "007");
+    assert_eq!(attempt.revision, "scope-r1");
+}
+
+#[test]
+fn mixer_checkout_probe_retries_without_overwriting_a_different_inputs_result() {
+    let mut state = with_probe_candidates();
+    state.navigate(Navigation::Next).unwrap();
+    let first = candidate("input-a", "007");
+    let second = candidate("input-b", "007");
+    let failed = state.begin_probe(&first, Some("scope-r1")).unwrap();
+    assert!(state.begin_probe(&first, Some("scope-r1")).is_none(), "duplicate click while pending");
+    assert!(state.begin_probe(&second, Some("scope-r1")).is_none(), "no automatic parallel requests");
+    assert!(state.complete_probe(&failed, Err(Error::RequestError)));
+    assert!(matches!(state.probe_status(&first), ProbeStatus::Failed(_)));
+    let retry = state.begin_probe(&first, Some("scope-r1")).unwrap();
+    assert!(!state.complete_probe(&failed, Ok(probe_metrics(false))), "previous attempt completed late");
+    assert!(state.complete_probe(&retry, Ok(probe_metrics(true))));
+    let next = state.begin_probe(&second, Some("scope-r1")).unwrap();
+    assert!(state.complete_probe(&next, Ok(probe_metrics(false))));
+    assert_eq!(state.probe_status(&first), ProbeStatus::Ready(probe_metrics(true)));
+    assert_eq!(state.probe_status(&second), ProbeStatus::Ready(probe_metrics(false)));
+}
+
+#[test]
+fn mixer_checkout_probe_drops_results_when_leaving_test() {
+    let mut state = with_probe_candidates();
+    state.navigate(Navigation::Next).unwrap();
+    let selected = candidate("input-a", "007");
+    let old = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert_eq!(state.navigate(Navigation::Back), Ok(MixerCheckoutStep::Categories));
+    assert_eq!(state.navigate(Navigation::Next), Ok(MixerCheckoutStep::Test));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+    let current = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert!(!state.complete_probe(&old, Ok(probe_metrics(true))));
+    assert!(state.complete_probe(&current, Ok(probe_metrics(false))));
+    assert_eq!(state.navigate(Navigation::ContinueWithoutTest), Ok(MixerCheckoutStep::Confirmation));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+}
+
+#[test]
+fn mixer_checkout_probe_does_not_leave_running_state_after_auth_or_tab_session_invalidation() {
+    let mut state = with_probe_candidates();
+    state.navigate(Navigation::Next).unwrap();
+    let selected = candidate("input-a", "007");
+    let attempt = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert!(state.probe_running());
+
+    // The component invalidates attempts when its authenticated web token changes or disappears.
+    state.clear_probes();
+    assert!(!state.probe_running());
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+    assert!(!state.complete_probe(&attempt, Ok(probe_metrics(true))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+
+    let other = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert!(state.complete_probe(&other, Ok(probe_metrics(false))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Ready(probe_metrics(false)));
+}
+
 #[test]
 fn mixer_checkout_cannot_advance_with_ambiguous_names() {
     let sources = fixture();
