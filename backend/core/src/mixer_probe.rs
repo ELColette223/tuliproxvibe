@@ -312,6 +312,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mixer_http_probe_reuses_fresh_cached_measurement() {
+        let (address, requests, task) = start_http_fixture(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde".to_vec(),
+        ])
+        .await;
+        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 0));
+        let url = format!("http://{address}/payload").parse().expect("fixture URL");
+        let mut cache = MixerProbeCache::default();
+
+        let first = probe
+            .measure_cached(&mut cache, "provider-a", "100", "live", url.clone(), Some(3_000_000), 1_000, 1_000)
+            .await
+            .expect("first probe result");
+        let second = probe
+            .measure_cached(&mut cache, "provider-a", "100", "live", url, Some(3_000_000), 1_500, 1_000)
+            .await
+            .expect("cached probe result");
+
+        assert_eq!(second, first);
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn mixer_http_probe_rejects_redirects_past_its_limit() {
         let (address, _requests, task) = start_http_fixture(vec![
             b"HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
