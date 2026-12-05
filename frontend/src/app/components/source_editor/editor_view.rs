@@ -3,13 +3,13 @@ use crate::{
         components::{
             block_plugin_id,
             bouquet_editor::TargetBouquetView,
-            can_connect, plugin_block_label, plugin_issue_text, plugin_ref_issue,
+            can_connect, map_sources_to_playlist_rows, plugin_block_label, plugin_issue_text, plugin_ref_issue,
             source_editor::layout::{layout, plugin_tile_origin},
-            use_plugin_ui, Block, BlockId, BlockInstance, BlockSpec, BlockType, BlockView, Connection, EditMode,
-            InputRow, PluginTileView, PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar,
+            use_plugin_ui, Block, BlockFormToken, BlockId, BlockInstance, BlockSpec, BlockType, BlockView, Connection,
+            EditMode, InputRow, PluginTileView, PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar,
             TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT, BLOCK_WIDTH,
         },
-        ConfigContext, PlaylistContext,
+        ConfigContext,
     },
     hooks::{is_text_input_focused, use_key_down, use_service_context, use_unsaved_changes_guard},
     i18n::use_translation,
@@ -19,9 +19,9 @@ use crate::{
 use gloo_timers::callback::Timeout;
 use shared::{
     model::{
-        permission::Permission, ConfigInputDto, ConfigSourceDto, ConfigTargetDto, HdHomeRunTargetOutputDto, InputType,
-        M3uTargetOutputDto, PluginSlotDto, PluginTargetOutputDto, SourcesConfigDto, StrmTargetOutputDto,
-        TargetOutputDto, XtreamTargetOutputDto,
+        permission::Permission, AppConfigDto, ConfigInputDto, ConfigProviderDto, ConfigSourceDto, ConfigTargetDto,
+        HdHomeRunTargetOutputDto, InputType, M3uTargetOutputDto, PluginSlotDto, PluginTargetOutputDto,
+        SourcesConfigDto, StrmTargetOutputDto, TargetOutputDto, XtreamTargetOutputDto,
     },
     utils::BATCH_SCHEME_PREFIX,
 };
@@ -54,7 +54,7 @@ type BlockCreatePosition = (BlockSpec, Position);
 #[derive(Properties, Clone, PartialEq)]
 pub struct SourceEditorProps {
     #[prop_or_default]
-    pub on_sources_change: Option<Callback<SourcesConfigDto>>,
+    pub on_sources_change: Option<Callback<Result<SourcesConfigDto, String>>>,
     #[prop_or(true)]
     pub show_save_button: bool,
 }
@@ -174,7 +174,21 @@ impl SelectionState {
     }
 }
 
+struct ProtectedSource {
+    source_index: usize,
+    input_ids: Vec<BlockId>,
+    target_ids: Vec<BlockId>,
+    // The next graph ID after loading this Source; orders targetless Sources without a Target block.
+    after_loaded_id: BlockId,
+}
+
 struct EditorState {
+    source_revision: Option<String>,
+    // Accepted provider metadata advances with the revision; Mixer membership stays frozen.
+    accepted_providers: Option<Vec<ConfigProviderDto>>,
+    address_epoch: u64,
+    loaded_config: Option<Rc<AppConfigDto>>,
+    protected_sources: Vec<ProtectedSource>,
     canvas_offset: Position,
     zoom_factor: f32,
     pinch_distance: Option<f32>,
@@ -195,6 +209,11 @@ struct EditorState {
 impl Default for EditorState {
     fn default() -> Self {
         Self {
+            source_revision: None,
+            accepted_providers: None,
+            address_epoch: 0,
+            loaded_config: None,
+            protected_sources: Vec::new(),
             canvas_offset: (0.0f32, 0.0f32),
             zoom_factor: 1.0,
             pinch_distance: None,
@@ -221,6 +240,71 @@ impl EditorState {
 
     pub fn get_block_mut(&mut self, block_id: BlockId) -> Option<&mut Block> {
         block_id.checked_sub(1).and_then(|idx| self.blocks.get_mut(idx as usize))
+    }
+
+    fn accept_saved_sources(
+        &mut self,
+        request_revision: Option<&str>,
+        revision: Option<String>,
+        providers: Option<Vec<ConfigProviderDto>>,
+    ) -> bool {
+        // A config refresh may have already advanced the mounted graph while the POST was in flight.
+        if self.source_revision.as_deref() != request_revision {
+            return false;
+        }
+        self.source_revision = revision;
+        self.accepted_providers = providers;
+        true
+    }
+
+    fn replace_graph(&mut self, mut graph: Self) {
+        self.selection.reset_selection();
+        graph.selection.select_rect_elem = self.selection.select_rect_elem.take();
+        graph.address_epoch = self.address_epoch.wrapping_add(1);
+        *self = graph;
+    }
+
+    fn form_token(&self, block_id: BlockId) -> BlockFormToken {
+        BlockFormToken { block_id, address_epoch: self.address_epoch }
+    }
+
+    fn apply_block_form(&mut self, token: BlockFormToken, instance: BlockInstance) -> bool {
+        if token.address_epoch != self.address_epoch {
+            return false;
+        }
+        let Some(block) = self.get_block_mut(token.block_id) else { return false };
+        block.instance = match instance {
+            BlockInstance::Input(input_cfg) => {
+                let mut normalized_input = input_cfg.as_ref().clone();
+                normalize_input_type_by_url(&mut normalized_input, block.block_type);
+                BlockInstance::Input(Rc::new(normalized_input))
+            }
+            other => other,
+        };
+        true
+    }
+
+    // Canvas IDs are one-based indexes, not persistent block identity.
+    fn remove_block(&mut self, id: BlockId) -> bool {
+        if self.get_block(id).is_none() {
+            return false;
+        }
+        self.blocks.remove(usize::from(id) - 1);
+        self.connections.retain(|conn| conn.from != id && conn.to != id);
+        for block in &mut self.blocks[usize::from(id) - 1..] {
+            block.id -= 1;
+        }
+        for conn in &mut self.connections {
+            if conn.from > id {
+                conn.from -= 1;
+            }
+            if conn.to > id {
+                conn.to -= 1;
+            }
+        }
+        self.next_id -= 1;
+        self.address_epoch = self.address_epoch.wrapping_add(1);
+        true
     }
 
     pub fn clear_pending(&mut self) {
@@ -391,7 +475,7 @@ fn create_instance(spec: &BlockSpec) -> BlockInstance {
 }
 
 fn create_block(block_id: BlockId, block_type: BlockType, instance: BlockInstance) -> Block {
-    Block { id: block_id, block_type, position: (0.0, 0.0), instance }
+    Block { id: block_id, loaded_id: None, block_type, position: (0.0, 0.0), instance }
 }
 
 fn create_output_instance(output: &TargetOutputDto) -> (BlockInstance, BlockType) {
@@ -411,6 +495,115 @@ fn create_output_instance(output: &TargetOutputDto) -> (BlockInstance, BlockType
         TargetOutputDto::Plugin(dto) => {
             (BlockInstance::Output(Rc::new(TargetOutputDto::Plugin(dto.clone()))), BlockType::OutputPlugin)
         }
+    }
+}
+
+fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
+    let entries = map_sources_to_playlist_rows(&base.sources);
+    let mut current_id = 1;
+    let mut gen_blocks = Vec::new();
+    let mut gen_connections = Vec::new();
+    let mut protected_sources = Vec::new();
+    let mut added_inputs = HashMap::<String, BlockId>::new();
+    // The row projection preserves the base Source and Target order, even for shared inputs.
+    for (source_index, (inputs, targets)) in entries.iter().enumerate() {
+        let mut input_ids = vec![];
+        for input_row in inputs {
+            match input_row.as_ref() {
+                InputRow::Input(input_config) => {
+                    let dedupe_key = input_dedupe_key(input_config);
+
+                    let block_id = if let Some(key) = dedupe_key {
+                        if let Some(&existing_id) = added_inputs.get(&key) {
+                            existing_id
+                        } else {
+                            let id = current_id;
+                            current_id += 1;
+                            added_inputs.insert(key, id);
+                            gen_blocks.push(create_block(
+                                id,
+                                BlockType::from(input_config.input_type),
+                                BlockInstance::Input(input_config.clone()),
+                            ));
+                            id
+                        }
+                    } else {
+                        let id = current_id;
+                        current_id += 1;
+                        gen_blocks.push(create_block(
+                            id,
+                            BlockType::from(input_config.input_type),
+                            BlockInstance::Input(input_config.clone()),
+                        ));
+                        id
+                    };
+                    input_ids.push(block_id);
+                }
+                InputRow::Alias(_, _) => {}
+            }
+        }
+        let mut target_ids = Vec::with_capacity(targets.len());
+        for target_config in targets {
+            let target_id = current_id;
+            current_id += 1;
+            target_ids.push(target_id);
+            gen_blocks.push(create_block(target_id, BlockType::Target, BlockInstance::Target(target_config.clone())));
+            input_ids.iter().for_each(|input_id| {
+                gen_connections.push(Connection { from: *input_id, to: target_id });
+            });
+
+            for output in &target_config.output {
+                let (block_instance, block_type) = create_output_instance(output);
+                let output_id = current_id;
+                current_id += 1;
+                let block = create_block(output_id, block_type, block_instance);
+                gen_blocks.push(block);
+                gen_connections.push(Connection { from: target_id, to: output_id });
+            }
+        }
+        if !base.sources.sources[source_index].mixers.is_empty() {
+            protected_sources.push(ProtectedSource {
+                source_index,
+                input_ids,
+                target_ids,
+                after_loaded_id: current_id,
+            });
+        }
+    }
+
+    // Also include standalone inputs from sources.yml that are currently not wired to any source.
+    for input_config in &base.sources.inputs {
+        let dedupe_key = input_dedupe_key(input_config);
+        if let Some(ref key) = dedupe_key {
+            if added_inputs.contains_key(key) {
+                continue;
+            }
+        }
+
+        let block_id = current_id;
+        current_id += 1;
+        if let Some(key) = dedupe_key {
+            added_inputs.insert(key, block_id);
+        }
+        gen_blocks.push(create_block(
+            block_id,
+            BlockType::from(input_config.input_type),
+            BlockInstance::Input(Rc::new(input_config.clone())),
+        ));
+    }
+    for block in &mut gen_blocks {
+        if !block.block_type.is_output() {
+            block.loaded_id = Some(block.id);
+        }
+    }
+    EditorState {
+        accepted_providers: base.sources.provider.clone(),
+        loaded_config: Some(base),
+        protected_sources,
+        blocks: gen_blocks,
+        connections: gen_connections,
+        next_id: current_id,
+        ..EditorState::default()
     }
 }
 
@@ -448,6 +641,98 @@ fn unique_copy_name(base: &str, existing: &HashSet<String>) -> String {
     }
 }
 
+fn duplicate_selected_blocks(editor_state: &mut EditorState) -> bool {
+    let mut selected: Vec<BlockId> = editor_state.selection.selected_blocks.iter().copied().collect();
+    if selected.is_empty() {
+        return false;
+    }
+    // Clone in id order so new ids are allocated deterministically.
+    selected.sort_unstable();
+    let selected_set: HashSet<BlockId> = selected.iter().copied().collect();
+
+    // Track names per namespace, kept current as clone names are minted.
+    let mut input_names: HashSet<String> = editor_state
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.instance {
+            BlockInstance::Input(dto) => Some(dto.name.to_string()),
+            _ => None,
+        })
+        .collect();
+    let mut target_names: HashSet<String> = editor_state
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.instance {
+            BlockInstance::Target(dto) => Some(dto.name.clone()),
+            _ => None,
+        })
+        .collect();
+
+    let mut old_to_new: HashMap<BlockId, BlockId> = HashMap::new();
+    let mut new_blocks: Vec<Block> = Vec::with_capacity(selected.len());
+
+    for old_id in &selected {
+        let Some(source) = editor_state.blocks.iter().find(|b| b.id == *old_id) else {
+            continue;
+        };
+        let block_type = source.block_type;
+        let position = (source.position.0 + CLONE_OFFSET, source.position.1 + CLONE_OFFSET);
+        let source_instance = source.instance.clone();
+        let new_id = editor_state.next_id;
+        editor_state.next_id += 1;
+        old_to_new.insert(*old_id, new_id);
+
+        let instance = match &source_instance {
+            BlockInstance::Input(dto) => {
+                let mut cloned = dto.as_ref().clone();
+                let old_name = cloned.name.to_string();
+                let new_name = unique_copy_name(&old_name, &input_names);
+                if !new_name.is_empty() {
+                    input_names.insert(new_name.clone());
+                    cloned.name = new_name.into();
+                }
+                BlockInstance::Input(Rc::new(cloned))
+            }
+            BlockInstance::Target(dto) => {
+                let mut cloned = dto.as_ref().clone();
+                let new_name = unique_copy_name(&cloned.name, &target_names);
+                if !new_name.is_empty() {
+                    target_names.insert(new_name.clone());
+                    cloned.name = new_name;
+                }
+                BlockInstance::Target(Rc::new(cloned))
+            }
+            BlockInstance::Output(dto) => BlockInstance::Output(Rc::new(dto.as_ref().clone())),
+        };
+
+        // Clones retain the DTO's fields, but are never members of the original Source.
+        new_blocks.push(Block { position, ..create_block(new_id, block_type, instance) });
+    }
+
+    if new_blocks.is_empty() {
+        return false;
+    }
+
+    // Duplicate connections fully contained in the selection.
+    let cloned_connections: Vec<Connection> = editor_state
+        .connections
+        .iter()
+        .filter(|c| selected_set.contains(&c.from) && selected_set.contains(&c.to))
+        .filter_map(|c| match (old_to_new.get(&c.from), old_to_new.get(&c.to)) {
+            (Some(&from), Some(&to)) => Some(Connection { from, to }),
+            _ => None,
+        })
+        .collect();
+
+    let new_ids: HashSet<BlockId> = new_blocks.iter().map(|b| b.id).collect();
+    editor_state.blocks.extend(new_blocks);
+    editor_state.connections.extend(cloned_connections);
+    editor_state.selection.selected_blocks = new_ids;
+    editor_state.block_elements.clear();
+    editor_state.connection_elements.clear();
+    true
+}
+
 fn input_dedupe_key(input_config: &ConfigInputDto) -> Option<String> {
     if input_config.id > 0 {
         Some(format!("id:{}", input_config.id))
@@ -466,14 +751,113 @@ fn output_has_target_curation(state: &EditorState, output_id: BlockId) -> bool {
     })
 }
 
-fn editor_state_to_sources_config(base_sources: &SourcesConfigDto, editor_state: &EditorState) -> SourcesConfigDto {
-    let mut sources_config = base_sources.clone();
-    let mut gen_sources: Vec<ConfigSourceDto> = Vec::new();
-    let mut gen_inputs: Vec<ConfigInputDto> = Vec::new();
+fn connected_inputs(state: &EditorState, target_id: BlockId) -> impl Iterator<Item = (&Block, &ConfigInputDto)> {
+    state.connections.iter().filter(move |conn| conn.to == target_id).filter_map(|conn| {
+        let block = state.get_block(conn.from)?;
+        match &block.instance {
+            BlockInstance::Input(input) if block.block_type.is_input() => Some((block, input.as_ref())),
+            _ => None,
+        }
+    })
+}
 
-    // find all input blocks first
-    let input_blocks: Vec<&Block> = editor_state.blocks.iter().filter(|b| b.block_type.is_input()).collect();
-    for block in input_blocks {
+fn rebuild_target(state: &EditorState, target_id: BlockId, dto: &ConfigTargetDto) -> ConfigTargetDto {
+    let mut target = dto.clone();
+    target.output = state
+        .connections
+        .iter()
+        .filter(|conn| conn.from == target_id)
+        .filter_map(|conn| {
+            let block = state.get_block(conn.to)?;
+            match &block.instance {
+                BlockInstance::Output(output) if block.block_type.is_output() => Some(output.as_ref().clone()),
+                _ => None,
+            }
+        })
+        .collect();
+    target
+}
+
+#[derive(Default)]
+struct RebuiltProtectedSources {
+    by_first_target: HashMap<BlockId, ConfigSourceDto>,
+    targetless: Vec<(BlockId, ConfigSourceDto)>,
+}
+
+fn rebuild_protected_sources(
+    base: &SourcesConfigDto,
+    state: &EditorState,
+    inputs: &[ConfigInputDto],
+) -> Result<RebuiltProtectedSources, String> {
+    let mut protected = RebuiltProtectedSources::default();
+    if state.protected_sources.is_empty() {
+        return Ok(protected);
+    }
+    let loaded_blocks: HashMap<_, _> =
+        state.blocks.iter().filter_map(|block| block.loaded_id.map(|loaded_id| (loaded_id, block))).collect();
+    let mut input_name_counts = HashMap::new();
+    for input in inputs {
+        *input_name_counts.entry(input.name.trim()).or_insert(0) += 1;
+    }
+    for group in &state.protected_sources {
+        let original = &base.sources[group.source_index];
+        let fail = |reason: &str| format!("Cannot save Source {} with Mixers: {reason}", group.source_index + 1);
+        // Saved references use the original names and order. A matching name on a different
+        // block is not a substitute for the loaded input, and normalized names cannot shadow it.
+        if group.input_ids.len() != original.inputs.len()
+            || group.input_ids.iter().zip(&original.inputs).any(|(id, name)| {
+                !matches!(loaded_blocks.get(id).map(|block| &block.instance),
+                Some(BlockInstance::Input(input)) if input.name == *name)
+                    || input_name_counts.get(name.trim()) != Some(&1)
+            })
+        {
+            return Err(fail("restore its original input blocks and names."));
+        }
+        if group.target_ids.is_empty() {
+            protected.targetless.push((group.after_loaded_id, original.clone()));
+            continue;
+        }
+        // The graph represents incoming links, not the order in which those links were drawn.
+        // Compare the original membership (including multiplicity), then retain the YAML order.
+        let mut expected_inputs = group.input_ids.iter().copied().map(Some).collect::<Vec<_>>();
+        expected_inputs.sort_unstable();
+        let mut rebuilt = ConfigSourceDto { targets: Vec::new(), ..original.clone() };
+        let mut first_target_id = None;
+        for (id, previous_target) in group.target_ids.iter().zip(&original.targets) {
+            let Some(block) = loaded_blocks.get(id) else { continue };
+            let BlockInstance::Target(target) = &block.instance else {
+                return Err(fail("restore its original Target blocks."));
+            };
+            let mut incoming = connected_inputs(state, block.id).map(|(input, _)| input.loaded_id).collect::<Vec<_>>();
+            incoming.sort_unstable();
+            if incoming != expected_inputs {
+                return Err(fail(&format!("restore the original input connections for Target '{}'.", target.name)));
+            }
+            if target.mixer != previous_target.mixer
+                || target.mixer.as_ref().is_some_and(|name| !original.mixers.iter().any(|mixer| mixer.name == *name))
+            {
+                return Err(fail(&format!(
+                    "Target '{}' must keep its original source-local Mixer binding.",
+                    target.name
+                )));
+            }
+            first_target_id.get_or_insert(block.id);
+            rebuilt.targets.push(rebuild_target(state, block.id, target));
+        }
+        let Some(id) = first_target_id else {
+            return Err(fail("keep at least one original Target."));
+        };
+        protected.by_first_target.insert(id, rebuilt);
+    }
+    Ok(protected)
+}
+
+fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesConfigDto, String> {
+    let mut sources_config = editor_state.loaded_config.as_ref().map(|cfg| cfg.sources.clone()).unwrap_or_default();
+    let mut gen_sources = Vec::new();
+    let mut gen_inputs = Vec::new();
+
+    for block in editor_state.blocks.iter().filter(|block| block.block_type.is_input()) {
         if let BlockInstance::Input(input) = &block.instance {
             let mut normalized_input = input.as_ref().clone();
             normalize_input_type_by_url(&mut normalized_input, block.block_type);
@@ -481,54 +865,46 @@ fn editor_state_to_sources_config(base_sources: &SourcesConfigDto, editor_state:
         }
     }
 
-    // each target block becomes one source entry
-    let target_blocks: Vec<&Block> = editor_state.blocks.iter().filter(|b| b.block_type.is_target()).collect();
-    for target_block in target_blocks {
-        if let BlockInstance::Target(target_dto) = &target_block.instance {
-            let mut source_dto =
-                ConfigSourceDto { mixers: Vec::new(), targets: vec![(**target_dto).clone()], inputs: Vec::new() };
-
-            // map incoming input links to input names
-            for conn in &editor_state.connections {
-                if conn.to == target_block.id {
-                    if let Some(input_block) = editor_state.get_block(conn.from) {
-                        if input_block.block_type.is_input() {
-                            if let BlockInstance::Input(input_dto) = &input_block.instance {
-                                source_dto.inputs.push(input_dto.name.clone());
-                            }
-                        }
-                    }
-                }
+    let RebuiltProtectedSources { mut by_first_target, targetless } =
+        rebuild_protected_sources(&sources_config, editor_state, &gen_inputs)?;
+    let mut targetless = targetless.into_iter().peekable();
+    let protected_targets: HashSet<_> =
+        editor_state.protected_sources.iter().flat_map(|group| group.target_ids.iter().copied()).collect();
+    for block in editor_state.blocks.iter().filter(|block| block.block_type.is_target()) {
+        // Loaded Targets retain their relative order even when deleted/reindexed. New Targets
+        // are appended to the canvas, after every original (including targetless) Source.
+        while targetless.peek().is_some_and(|(boundary, _)| block.loaded_id.is_none_or(|id| id >= *boundary)) {
+            gen_sources.extend(targetless.next().map(|(_, source)| source));
+        }
+        if let Some(source) = by_first_target.remove(&block.id) {
+            gen_sources.push(source);
+            continue;
+        }
+        if block.loaded_id.is_some_and(|id| protected_targets.contains(&id)) {
+            continue; // A sibling Target was already rebuilt as part of its original Source.
+        }
+        if let BlockInstance::Target(target) = &block.instance {
+            if target.mixer.is_some() {
+                return Err(format!("Cannot save Target '{}': a Mixer-bound Target must remain in its original Source. Remove the duplicate or restore the original graph.", target.name));
             }
-
-            // collect all output blocks connected to this target
-            let mut outputs = Vec::new();
-            for conn in &editor_state.connections {
-                if conn.from == target_block.id {
-                    if let Some(output_block) = editor_state.get_block(conn.to) {
-                        if output_block.block_type.is_output() {
-                            if let BlockInstance::Output(output_dto) = &output_block.instance {
-                                outputs.push((**output_dto).clone());
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let Some(target) = source_dto.targets.get_mut(0) {
-                target.output = outputs;
-            }
-
-            gen_sources.push(source_dto);
+            gen_sources.push(ConfigSourceDto {
+                inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
+                mixers: Vec::new(),
+                targets: vec![rebuild_target(editor_state, block.id, target)],
+            });
         }
     }
+    gen_sources.extend(targetless.map(|(_, source)| source));
 
     // Aggregate per-input providers into the source-level provider list.
     // If any input has provider overrides, build from input-level providers only.
     // Otherwise keep existing source-level providers untouched.
     let has_input_provider_overrides = gen_inputs.iter().any(|input| input.provider.is_some());
-    let mut all_providers: Vec<shared::model::ConfigProviderDto> =
-        if has_input_provider_overrides { Vec::new() } else { sources_config.provider.take().unwrap_or_default() };
+    let mut all_providers = if has_input_provider_overrides {
+        Vec::new()
+    } else {
+        editor_state.accepted_providers.clone().unwrap_or_default()
+    };
     let mut provider_index_by_name: HashMap<String, usize> =
         all_providers.iter().enumerate().map(|(idx, provider)| (provider.name.to_string(), idx)).collect();
     for input in &gen_inputs {
@@ -552,14 +928,13 @@ fn editor_state_to_sources_config(base_sources: &SourcesConfigDto, editor_state:
 
     sources_config.inputs = gen_inputs;
     sources_config.sources = gen_sources;
-    sources_config
+    Ok(sources_config)
 }
 
 // ----------------- Component -----------------
 #[component]
 pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     let canvas_ref = use_node_ref();
-    let playlist_ctx = use_context::<PlaylistContext>().expect("Playlist context not found");
     let config_ctx = use_context::<ConfigContext>().expect("ConfigContext not found");
     let dialog = use_context::<DialogService>().expect("Dialog service not found");
     let services = use_service_context();
@@ -570,14 +945,14 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     let force_update = use_state(|| 0);
     // ----------------- virtual canvas offset -----------------
     let editor_state_ref = use_mut_ref(EditorState::default);
-    let initialized_from_playlist = use_state(|| false);
+    let edit_mode = use_state(|| EditMode::Inactive);
+    let initialized_graph = use_state(|| false);
     let is_local_mode = props.on_sources_change.is_some();
     // Tracks unsaved editor changes for the beforeunload guard
     let is_dirty = use_state(|| false);
     // Monotonic edit revision; a save only clears is_dirty when no edit happened while it was in flight
     let edit_revision = use_mut_ref(|| 0u64);
     let saved_edit_revision = use_mut_ref(|| 0u64);
-    let source_revision = use_mut_ref(|| None::<String>);
     // Delete mode toggle
     let delete_mode = use_state(|| false);
     let cursor_grabbing = use_state(|| false);
@@ -640,17 +1015,14 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     let emit_sources_change = {
         let on_sources_change = props.on_sources_change.clone();
         let editor_state_ref = editor_state_ref.clone();
-        let config_ctx = config_ctx.clone();
         let is_dirty = is_dirty.clone();
         let edit_revision = edit_revision.clone();
         Callback::from(move |()| {
             *edit_revision.borrow_mut() += 1;
             is_dirty.set(true);
             if let Some(on_sources_change) = on_sources_change.as_ref() {
-                let base_sources = config_ctx.config.as_ref().map(|c| c.sources.clone()).unwrap_or_default();
-                let editor_state = editor_state_ref.borrow();
-                let dto = editor_state_to_sources_config(&base_sources, &editor_state);
-                on_sources_change.emit(dto);
+                let result = editor_state_to_sources_config(&editor_state_ref.borrow());
+                on_sources_change.emit(result);
             }
         })
     };
@@ -659,126 +1031,28 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     use_unsaved_changes_guard(*is_dirty && !is_local_mode);
 
     {
-        let playlists = playlist_ctx.clone();
         let config_ctx = config_ctx.clone();
         let editor_state_ref = editor_state_ref.clone();
         let force_update = force_update.clone();
-        let initialized_from_playlist = initialized_from_playlist.clone();
+        let initialized_graph = initialized_graph.clone();
+        let edit_mode = edit_mode.clone();
         let services = services.clone();
         let edit_revision = edit_revision.clone();
         let saved_edit_revision = saved_edit_revision.clone();
-        let source_revision = source_revision.clone();
         use_effect_with(
-            (playlists.sources.clone(), config_ctx.config.clone(), is_local_mode, *initialized_from_playlist),
-            move |(sources, app_config, local_mode, initialized)| {
+            (config_ctx.config.clone(), is_local_mode, *initialized_graph),
+            move |(app_config, local_mode, initialized)| {
                 if !(*local_mode && *initialized) && *edit_revision.borrow() == *saved_edit_revision.borrow() {
-                    if let Some(entries) = sources.as_ref() {
-                        let mut current_id = 1;
-                        let mut gen_blocks = Vec::new();
-                        let mut gen_connections = Vec::new();
-                        let mut added_inputs = HashMap::<String, BlockId>::new();
-                        for (inputs, targets) in entries.as_ref() {
-                            let mut input_ids = vec![];
-                            for input_row in inputs {
-                                match input_row.as_ref() {
-                                    InputRow::Input(input_config) => {
-                                        let dedupe_key = input_dedupe_key(input_config);
-
-                                        let block_id = if let Some(key) = dedupe_key {
-                                            if let Some(&existing_id) = added_inputs.get(&key) {
-                                                existing_id
-                                            } else {
-                                                let id = current_id;
-                                                current_id += 1;
-                                                added_inputs.insert(key, id);
-                                                gen_blocks.push(create_block(
-                                                    id,
-                                                    BlockType::from(input_config.input_type),
-                                                    BlockInstance::Input(input_config.clone()),
-                                                ));
-                                                id
-                                            }
-                                        } else {
-                                            let id = current_id;
-                                            current_id += 1;
-                                            gen_blocks.push(create_block(
-                                                id,
-                                                BlockType::from(input_config.input_type),
-                                                BlockInstance::Input(input_config.clone()),
-                                            ));
-                                            id
-                                        };
-                                        input_ids.push(block_id);
-                                    }
-                                    InputRow::Alias(_, _) => {}
-                                }
-                            }
-                            for target_config in targets {
-                                let target_id = current_id;
-                                current_id += 1;
-                                gen_blocks.push(create_block(
-                                    target_id,
-                                    BlockType::Target,
-                                    BlockInstance::Target(target_config.clone()),
-                                ));
-                                input_ids.iter().for_each(|input_id| {
-                                    gen_connections.push(Connection { from: *input_id, to: target_id });
-                                });
-
-                                for output in &target_config.output {
-                                    let (block_instance, block_type) = create_output_instance(output);
-                                    let output_id = current_id;
-                                    current_id += 1;
-                                    let block = create_block(output_id, block_type, block_instance);
-                                    gen_blocks.push(block);
-                                    gen_connections.push(Connection { from: target_id, to: output_id });
-                                }
-                            }
+                    if let Some(app_config) = app_config.as_ref() {
+                        let mut graph = load_editor_graph(app_config.clone());
+                        if !graph.blocks.is_empty() {
+                            layout(&mut graph.blocks, &graph.connections);
                         }
-
-                        // Also include standalone inputs from sources.yml that are currently not wired to any source.
-                        if let Some(cfg) = app_config.as_ref() {
-                            for input_config in &cfg.sources.inputs {
-                                let dedupe_key = input_dedupe_key(input_config);
-                                if let Some(ref key) = dedupe_key {
-                                    if added_inputs.contains_key(key) {
-                                        continue;
-                                    }
-                                }
-
-                                let block_id = current_id;
-                                current_id += 1;
-                                if let Some(key) = dedupe_key {
-                                    added_inputs.insert(key, block_id);
-                                }
-                                gen_blocks.push(create_block(
-                                    block_id,
-                                    BlockType::from(input_config.input_type),
-                                    BlockInstance::Input(Rc::new(input_config.clone())),
-                                ));
-                            }
-                        }
-
-                        if !gen_blocks.is_empty() {
-                            layout(&mut gen_blocks, &gen_connections);
-                        }
-                        {
-                            let mut editor_state = editor_state_ref.borrow_mut();
-                            reset_layout_view(&mut editor_state);
-                            editor_state.pinch_distance = None;
-                            editor_state.pan_start = (0.0, 0.0);
-                            editor_state.drag.reset_dragging();
-                            editor_state.selection.reset_selection();
-                            editor_state.clear_pending();
-                            editor_state.is_panning = false;
-                            editor_state.blocks = gen_blocks;
-                            editor_state.connections = gen_connections;
-                            editor_state.next_id = current_id;
-                        }
+                        graph.source_revision = services.config.sources_revision_for(app_config);
+                        editor_state_ref.borrow_mut().replace_graph(graph);
+                        edit_mode.set(EditMode::Inactive);
                         force_update.set(*force_update + 1);
-                        *source_revision.borrow_mut() =
-                            app_config.as_ref().and_then(|config| services.config.sources_revision_for(config));
-                        initialized_from_playlist.set(true);
+                        initialized_graph.set(true);
                     }
                 }
 
@@ -791,6 +1065,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         let editor_state_ref = editor_state_ref.clone();
         let force_update = force_update.clone();
         let emit_sources_change = emit_sources_change.clone();
+        let edit_mode = edit_mode.clone();
         use_key_down((can_write_sources, *force_update), move |event: &KeyboardEvent| {
             if !can_write_sources || event.key() != "Delete" {
                 return;
@@ -810,36 +1085,15 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
 
             let mut changed = false;
             for id in ids {
-                let before_blocks = editor_state.blocks.len();
-                editor_state.blocks.retain(|b| b.id != id);
-                editor_state.connections.retain(|c| c.from != id && c.to != id);
-                if before_blocks == editor_state.blocks.len() {
-                    continue;
-                }
-                changed = true;
-                for block in &mut editor_state.blocks {
-                    if block.id >= id {
-                        block.id -= 1;
-                    }
-                }
-                for conn in &mut editor_state.connections {
-                    if conn.from >= id {
-                        conn.from -= 1;
-                    }
-                    if conn.to >= id {
-                        conn.to -= 1;
-                    }
-                }
+                changed |= editor_state.remove_block(id);
             }
-
-            let max_id = editor_state.blocks.iter().map(|b| b.id).max().unwrap_or(0);
-            editor_state.next_id = max_id + 1;
             editor_state.selection.reset_selection();
             editor_state.block_elements.clear();
             editor_state.connection_elements.clear();
             drop(editor_state);
 
             if changed {
+                edit_mode.set(EditMode::Inactive);
                 event.prevent_default();
                 force_update.set(*force_update + 1);
                 emit_sources_change.emit(());
@@ -862,93 +1116,9 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
             }
 
             let mut editor_state = editor_state_ref.borrow_mut();
-            let mut selected: Vec<BlockId> = editor_state.selection.selected_blocks.iter().copied().collect();
-            if selected.is_empty() {
+            if !duplicate_selected_blocks(&mut editor_state) {
                 return;
             }
-            // Clone in id order so new ids are allocated deterministically.
-            selected.sort_unstable();
-            let selected_set: HashSet<BlockId> = selected.iter().copied().collect();
-
-            // Track names per namespace, kept current as clone names are minted.
-            let mut input_names: HashSet<String> = editor_state
-                .blocks
-                .iter()
-                .filter_map(|b| match &b.instance {
-                    BlockInstance::Input(dto) => Some(dto.name.to_string()),
-                    _ => None,
-                })
-                .collect();
-            let mut target_names: HashSet<String> = editor_state
-                .blocks
-                .iter()
-                .filter_map(|b| match &b.instance {
-                    BlockInstance::Target(dto) => Some(dto.name.clone()),
-                    _ => None,
-                })
-                .collect();
-
-            let mut old_to_new: HashMap<BlockId, BlockId> = HashMap::new();
-            let mut new_blocks: Vec<Block> = Vec::with_capacity(selected.len());
-
-            for old_id in &selected {
-                let Some(source) = editor_state.blocks.iter().find(|b| b.id == *old_id) else {
-                    continue;
-                };
-                let block_type = source.block_type;
-                let position = (source.position.0 + CLONE_OFFSET, source.position.1 + CLONE_OFFSET);
-                let source_instance = source.instance.clone();
-                let new_id = editor_state.next_id;
-                editor_state.next_id += 1;
-                old_to_new.insert(*old_id, new_id);
-
-                let instance = match &source_instance {
-                    BlockInstance::Input(dto) => {
-                        let mut cloned = dto.as_ref().clone();
-                        let old_name = cloned.name.to_string();
-                        let new_name = unique_copy_name(&old_name, &input_names);
-                        if !new_name.is_empty() {
-                            input_names.insert(new_name.clone());
-                            cloned.name = new_name.into();
-                        }
-                        BlockInstance::Input(Rc::new(cloned))
-                    }
-                    BlockInstance::Target(dto) => {
-                        let mut cloned = dto.as_ref().clone();
-                        let new_name = unique_copy_name(&cloned.name, &target_names);
-                        if !new_name.is_empty() {
-                            target_names.insert(new_name.clone());
-                            cloned.name = new_name;
-                        }
-                        BlockInstance::Target(Rc::new(cloned))
-                    }
-                    BlockInstance::Output(dto) => BlockInstance::Output(Rc::new(dto.as_ref().clone())),
-                };
-
-                new_blocks.push(Block { id: new_id, block_type, position, instance });
-            }
-
-            if new_blocks.is_empty() {
-                return;
-            }
-
-            // Duplicate connections fully contained in the selection.
-            let cloned_connections: Vec<Connection> = editor_state
-                .connections
-                .iter()
-                .filter(|c| selected_set.contains(&c.from) && selected_set.contains(&c.to))
-                .filter_map(|c| match (old_to_new.get(&c.from), old_to_new.get(&c.to)) {
-                    (Some(&from), Some(&to)) => Some(Connection { from, to }),
-                    _ => None,
-                })
-                .collect();
-
-            let new_ids: HashSet<BlockId> = new_blocks.iter().map(|b| b.id).collect();
-            editor_state.blocks.extend(new_blocks);
-            editor_state.connections.extend(cloned_connections);
-            editor_state.selection.selected_blocks = new_ids;
-            editor_state.block_elements.clear();
-            editor_state.connection_elements.clear();
             drop(editor_state);
 
             event.prevent_default();
@@ -1047,12 +1217,9 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
 
             let mut editor_state = editor_state_ref.borrow_mut();
             let next_id = editor_state.next_id;
-            editor_state.blocks.push(Block {
-                id: next_id,
-                block_type: spec.block_type,
-                position,
-                instance: create_instance(&spec),
-            });
+            editor_state
+                .blocks
+                .push(Block { position, ..create_block(next_id, spec.block_type, create_instance(&spec)) });
             editor_state.next_id += 1;
             drop(editor_state);
 
@@ -1069,11 +1236,15 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         let is_dirty = is_dirty.clone();
         let edit_revision = edit_revision.clone();
         let saved_edit_revision = saved_edit_revision.clone();
-        let source_revision = source_revision.clone();
         Callback::from(move |()| {
-            let base_sources = config_ctx.config.as_ref().map(|c| c.sources.clone()).unwrap_or_default();
-            let editor_state = editor_state_ref.borrow();
-            let sources_config = editor_state_to_sources_config(&base_sources, &editor_state);
+            let converted = editor_state_to_sources_config(&editor_state_ref.borrow());
+            let sources_config = match converted {
+                Ok(dto) => dto,
+                Err(error) => {
+                    services.toastr.error(error);
+                    return;
+                }
+            };
             let mut sources_to_validate = sources_config.clone();
             let hdhr_overview = config_ctx.config.as_ref().and_then(|cfg| cfg.config.get_hdhr_device_overview());
             let global_templates =
@@ -1089,16 +1260,23 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
             let edit_revision = edit_revision.clone();
             let saved_revision = *edit_revision.borrow();
             let saved_edit_revision = saved_edit_revision.clone();
-            let source_revision = source_revision.clone();
-            let revision = source_revision.borrow().clone();
+            let editor_state_ref = editor_state_ref.clone();
+            let revision = editor_state_ref.borrow().source_revision.clone();
+            let providers = sources_config.provider.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                match services.config.save_sources(sources_config, revision).await {
-                    Ok(revision) => {
-                        *saved_edit_revision.borrow_mut() = saved_revision;
-                        *source_revision.borrow_mut() = revision;
-                        // Preserve the dirty flag if the editor changed while the save was in flight
-                        if *edit_revision.borrow() == saved_revision {
-                            is_dirty.set(false);
+                match services.config.save_sources(sources_config, revision.clone()).await {
+                    Ok(accepted_revision) => {
+                        let accepted = editor_state_ref.borrow_mut().accept_saved_sources(
+                            revision.as_deref(),
+                            accepted_revision,
+                            providers,
+                        );
+                        if accepted {
+                            *saved_edit_revision.borrow_mut() = saved_revision;
+                            // Preserve the dirty flag if the editor changed while the save was in flight.
+                            if *edit_revision.borrow() == saved_revision {
+                                is_dirty.set(false);
+                            }
                         }
                         services.toastr.success(translate.t("MESSAGES.SAVE.SOURCES_CONFIG.SUCCESS"));
                     }
@@ -1862,39 +2040,18 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         let editor_state_ref = editor_state_ref.clone();
         let force_update = force_update.clone();
         let emit_sources_change = emit_sources_change.clone();
+        let edit_mode = edit_mode.clone();
         Callback::from(move |block_id: BlockId| {
             if !can_write_sources {
                 return;
             }
             let mut editor_state = editor_state_ref.borrow_mut();
-            let before_blocks = editor_state.blocks.len();
-            editor_state.blocks.retain(|b| b.id != block_id);
-            editor_state.connections.retain(|c| c.from != block_id && c.to != block_id);
-            let changed = before_blocks != editor_state.blocks.len();
-
-            for block in &mut editor_state.blocks {
-                if block.id >= block_id {
-                    block.id -= 1;
-                }
-            }
-
-            // udpate connection ids
-            for conn in &mut editor_state.connections {
-                if conn.from >= block_id {
-                    conn.from -= 1;
-                }
-                if conn.to >= block_id {
-                    conn.to -= 1;
-                }
-            }
-
-            let max_id = editor_state.blocks.iter().map(|b| b.id).max().unwrap_or(0);
-            editor_state.next_id = max_id + 1;
-
+            let changed = editor_state.remove_block(block_id);
             editor_state.selection.with_cleared_blocks(block_id);
             drop(editor_state);
             force_update.set(*force_update + 1);
             if changed {
+                edit_mode.set(EditMode::Inactive);
                 emit_sources_change.emit(());
             }
         })
@@ -1939,27 +2096,17 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     let form_changed = {
         let editor_state_ref = editor_state_ref.clone();
         let emit_sources_change = emit_sources_change.clone();
-        Callback::<(BlockId, BlockInstance)>::from(move |(block_id, instance): (BlockId, BlockInstance)| {
+        Callback::from(move |(token, instance)| {
             if !can_write_sources {
                 return;
             }
-            let mut editor_state = editor_state_ref.borrow_mut();
-            if let Some(block) = editor_state.get_block_mut(block_id) {
-                block.instance = match instance {
-                    BlockInstance::Input(input_cfg) => {
-                        let mut normalized_input = input_cfg.as_ref().clone();
-                        normalize_input_type_by_url(&mut normalized_input, block.block_type);
-                        BlockInstance::Input(Rc::new(normalized_input))
-                    }
-                    other => other,
-                };
+            let applied = editor_state_ref.borrow_mut().apply_block_form(token, instance);
+            if applied {
+                emit_sources_change.emit(());
             }
-            drop(editor_state);
-            emit_sources_change.emit(());
         })
     };
 
-    let edit_mode = use_state(|| EditMode::Inactive);
     let target_bouquet = use_state(|| Option::<String>::None);
     let bouquet_revision = use_state(|| 0_u64);
 
@@ -1983,7 +2130,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         Callback::from(move |block_id: BlockId| {
             let mut editor_state = editor_state_ref.borrow_mut();
             if let Some(block) = editor_state.get_block(block_id) {
-                edit_mode_set.set(EditMode::Active(block.clone()));
+                edit_mode_set.set(EditMode::Active(block.clone(), editor_state.form_token(block_id)));
                 editor_state.selection.reset_selection();
             }
         })
@@ -1994,7 +2141,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         open_target_bouquet,
         bouquet_revision: *bouquet_revision,
         output_curation_managed: match &*edit_mode {
-            EditMode::Active(block) => output_has_target_curation(&editor_state_ref.borrow(), block.id),
+            EditMode::Active(block, _) => output_has_target_curation(&editor_state_ref.borrow(), block.id),
             EditMode::Inactive => false,
         },
         edit_mode: edit_mode.clone(),
@@ -2003,7 +2150,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
 
     let edited_block_id = match *edit_mode {
         EditMode::Inactive => 0,
-        EditMode::Active(ref b) => b.id,
+        EditMode::Active(ref b, _) => b.id,
     };
     let grabbed = *cursor_grabbing;
 
@@ -2292,6 +2439,330 @@ fn update_pending_line(line: &Element, from: Position, to: Position) -> Result<(
 mod tests {
     use super::*;
 
+    fn mixer_sources() -> SourcesConfigDto {
+        let mut sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [
+                {"name": "first", "type": "xtream", "url": "https://first.example"},
+                {"name": "second", "type": "xtream", "url": "https://second.example"}
+            ],
+            "sources": [
+                {"inputs": ["second", "first"], "targets": [
+                    {"name": "bound", "mixer": "Sports", "output": [
+                        {"type": "xtream"}, {"type": "m3u", "filename": "original.m3u"}
+                    ]},
+                    {"name": "plain", "output": [{"type": "m3u", "filename": "plain.m3u"}]}
+                ], "mixers": [
+                    {"name": "Sports", "live": [{"name": "Match", "candidates": [
+                        {"input": "first", "stream_id": "100"}, {"input": "second", "stream_id": "200"}
+                    ]}], "categories": [{"name": "Sports", "channels": ["Match"]}]},
+                    {"name": "Unbound", "enabled": false}
+                ]},
+                {"inputs": ["second", "first"], "targets": [
+                    {"name": "separate", "output": [{"type": "xtream"}]}
+                ]}
+            ]
+        }))
+        .unwrap();
+        for (index, input) in sources.inputs.iter_mut().enumerate() {
+            input.id = u16::try_from(index + 1).unwrap();
+        }
+        for (index, target) in sources.sources.iter_mut().flat_map(|source| &mut source.targets).enumerate() {
+            target.id = u16::try_from(index + 1).unwrap();
+        }
+        sources
+    }
+
+    fn loaded_mixer_graph() -> EditorState {
+        load_editor_graph(Rc::new(AppConfigDto { sources: mixer_sources(), ..Default::default() }))
+    }
+
+    fn target_block_id(state: &EditorState, name: &str) -> BlockId {
+        state
+            .blocks
+            .iter()
+            .find(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == name))
+            .unwrap()
+            .id
+    }
+
+    fn input_block_id(state: &EditorState, name: &str) -> BlockId {
+        state
+            .blocks
+            .iter()
+            .find(|block| matches!(&block.instance, BlockInstance::Input(input) if input.name.as_ref() == name))
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn source_editor_rejects_stale_output_form_after_graph_refresh() {
+        let mut state = loaded_mixer_graph();
+        let output = state.connections.iter().find(|conn| conn.from == target_block_id(&state, "bound")).unwrap().to;
+        let old_form = state.form_token(output);
+        let mut refreshed = mixer_sources();
+        refreshed.sources[0].targets[0].name = "new-target".into();
+        let graph = load_editor_graph(Rc::new(AppConfigDto { sources: refreshed, ..Default::default() }));
+        state.replace_graph(graph);
+        assert!(state
+            .connections
+            .iter()
+            .any(|conn| conn.from == target_block_id(&state, "new-target") && conn.to == output));
+
+        let changed = create_instance(&BlockSpec::of(BlockType::OutputXtream));
+        assert!(!state.apply_block_form(old_form, changed.clone()));
+        assert!(state.apply_block_form(state.form_token(output), changed), "a freshly opened form is still editable");
+    }
+
+    #[test]
+    fn source_editor_rejects_stale_output_form_after_block_reindex() {
+        let mut state = loaded_mixer_graph();
+        let bound = target_block_id(&state, "bound");
+        let plain = target_block_id(&state, "plain");
+        let output = state
+            .connections
+            .iter()
+            .find(|conn| conn.from == bound && state.get_block(conn.to).unwrap().block_type == BlockType::OutputM3u)
+            .unwrap()
+            .to;
+        let old_form = state.form_token(output);
+        let other_output = state.connections.iter().find(|conn| conn.from == plain).unwrap().to;
+        assert!(state.remove_block(bound));
+        assert!(state.remove_block(bound)); // The old bound Xtream output shifts into the deleted Target slot.
+        assert!(state.connections.iter().any(|conn| conn.from == plain - 2 && conn.to == other_output - 2));
+        assert_eq!(output, other_output - 2, "the other Target's M3U occupies the old form address");
+
+        assert!(!state.apply_block_form(old_form, create_instance(&BlockSpec::of(BlockType::OutputM3u))));
+    }
+
+    #[test]
+    fn source_editor_second_save_keeps_accepted_provider_when_override_block_is_deleted() {
+        let mut base = mixer_sources();
+        let old: shared::model::ConfigProviderDto = serde_json::from_value(serde_json::json!({
+            "name": "upstream", "urls": ["https://old.example"]
+        }))
+        .unwrap();
+        let updated: shared::model::ConfigProviderDto = serde_json::from_value(serde_json::json!({
+            "name": "upstream", "urls": ["https://updated.example"]
+        }))
+        .unwrap();
+        base.provider = Some(vec![old]);
+        base.inputs.push(ConfigInputDto {
+            id: 3,
+            name: "unused".into(),
+            provider: Some(vec![updated.clone()]),
+            ..Default::default()
+        });
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: base, ..Default::default() }));
+        let sent = editor_state_to_sources_config(&state).unwrap();
+        assert_eq!(sent.provider.as_deref(), Some(std::slice::from_ref(&updated)));
+        assert!(state.remove_block(input_block_id(&state, "unused")));
+        assert_eq!(
+            editor_state_to_sources_config(&state).unwrap().provider.unwrap()[0].urls[0].as_ref(),
+            "https://old.example"
+        );
+
+        // The first POST completed after the local edit. The next payload uses its accepted providers.
+        state.accept_saved_sources(None, Some("accepted".into()), sent.provider);
+        assert_eq!(state.source_revision.as_deref(), Some("accepted"));
+        let next = editor_state_to_sources_config(&state).unwrap();
+        assert_eq!(next.provider.as_deref(), Some(std::slice::from_ref(&updated)));
+    }
+
+    #[test]
+    fn source_editor_second_save_keeps_newer_provider_override_after_first_accept() {
+        let mut state = loaded_mixer_graph();
+        let original: shared::model::ConfigProviderDto = serde_json::from_value(serde_json::json!({
+            "name": "upstream", "urls": ["https://first-save.example"]
+        }))
+        .unwrap();
+        let newer: shared::model::ConfigProviderDto = serde_json::from_value(serde_json::json!({
+            "name": "upstream", "urls": ["https://newer-edit.example"]
+        }))
+        .unwrap();
+        let input = input_block_id(&state, "first");
+        let set_provider = |state: &mut EditorState, provider| {
+            let BlockInstance::Input(dto) = &mut state.get_block_mut(input).unwrap().instance else { panic!("input") };
+            Rc::make_mut(dto).provider = Some(vec![provider]);
+        };
+        set_provider(&mut state, original);
+        let sent = editor_state_to_sources_config(&state).unwrap();
+        set_provider(&mut state, newer.clone());
+        state.accept_saved_sources(None, Some("accepted".into()), sent.provider);
+        assert_eq!(editor_state_to_sources_config(&state).unwrap().provider, Some(vec![newer]));
+    }
+
+    #[test]
+    fn source_editor_second_save_prefers_newer_refreshed_provider_snapshot_over_late_ack() {
+        let mut state = loaded_mixer_graph();
+        state.source_revision = Some("old".into());
+        let mut base = mixer_sources();
+        let refreshed_provider: ConfigProviderDto = serde_json::from_value(serde_json::json!({
+            "name": "upstream", "urls": ["https://from-refresh.example"]
+        }))
+        .unwrap();
+        base.provider = Some(vec![refreshed_provider.clone()]);
+        let mut refreshed = load_editor_graph(Rc::new(AppConfigDto { sources: base, ..Default::default() }));
+        refreshed.source_revision = Some("refreshed".into());
+        state.replace_graph(refreshed);
+
+        assert!(!state.accept_saved_sources(Some("old"), Some("late-ack".into()), None));
+        assert_eq!(state.source_revision.as_deref(), Some("refreshed"));
+        assert_eq!(editor_state_to_sources_config(&state).unwrap().provider, Some(vec![refreshed_provider]));
+    }
+
+    #[test]
+    fn source_editor_preserves_initially_targetless_mixer_sources_in_order() {
+        let mut base = mixer_sources();
+        let empty = |name: &str| ConfigSourceDto {
+            inputs: vec!["second".into(), "first".into()],
+            targets: Vec::new(),
+            mixers: vec![shared::model::MixerDto { name: name.into(), ..Default::default() }],
+        };
+        base.sources.insert(0, empty("first empty"));
+        base.sources.insert(2, empty("middle empty"));
+        base.sources.push(empty("last empty"));
+        base.sources.push(empty("another last empty"));
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: base.clone(), ..Default::default() }));
+        let id = state.next_id;
+        let target = ConfigTargetDto { name: "new target".into(), ..Default::default() };
+        state.blocks.push(create_block(id, BlockType::Target, BlockInstance::Target(Rc::new(target.clone()))));
+        state.connections.push(Connection { from: input_block_id(&state, "first"), to: id });
+
+        let saved = editor_state_to_sources_config(&state).unwrap();
+        assert_eq!(&saved.sources[..base.sources.len()], base.sources.as_slice());
+        assert_eq!(saved.sources[base.sources.len()].targets, [target]);
+    }
+
+    #[test]
+    fn source_editor_rejects_split_mixer_source() {
+        let mut state = loaded_mixer_graph();
+        let plain = target_block_id(&state, "plain");
+        let first = input_block_id(&state, "first");
+        state.connections.retain(|conn| (conn.from, conn.to) != (first, plain));
+        assert!(editor_state_to_sources_config(&state).is_err());
+
+        state.connections.push(Connection { from: first, to: plain });
+        let repaired = editor_state_to_sources_config(&state).unwrap();
+        assert_eq!(repaired.sources, mixer_sources().sources);
+    }
+
+    #[test]
+    fn source_editor_rejects_renamed_candidate_even_when_name_is_reused() {
+        let mut state = loaded_mixer_graph();
+        let first = input_block_id(&state, "first");
+        state.selection.selected_blocks = HashSet::from([first]);
+        assert!(duplicate_selected_blocks(&mut state));
+        let copy = input_block_id(&state, "first_copy");
+        for (id, name) in [(first, "renamed"), (copy, "first")] {
+            let BlockInstance::Input(input) = &mut state.get_block_mut(id).unwrap().instance else {
+                panic!("expected an input")
+            };
+            Rc::make_mut(input).name = name.into();
+        }
+        // Rewire both original Targets to the clone so their input names and DTO IDs still match.
+        for conn in &mut state.connections {
+            if conn.from == first {
+                conn.from = copy;
+            }
+        }
+        assert!(editor_state_to_sources_config(&state).is_err());
+    }
+
+    #[test]
+    fn source_editor_rejects_replacing_deleted_candidate_with_same_name_and_dto_id() {
+        let mut state = loaded_mixer_graph();
+        let first = input_block_id(&state, "first");
+        let replacement = state.get_block(first).unwrap().instance.clone();
+        assert!(state.remove_block(first));
+        let new_id = state.next_id;
+        state.blocks.push(create_block(new_id, BlockType::InputXtream, replacement));
+        for name in ["bound", "plain", "separate"] {
+            state.connections.push(Connection { from: new_id, to: target_block_id(&state, name) });
+        }
+        assert!(editor_state_to_sources_config(&state).is_err());
+    }
+
+    #[test]
+    fn source_editor_rejects_recycled_target_id_after_last_mixer_target_is_deleted() {
+        let mut state = loaded_mixer_graph();
+        let bound = target_block_id(&state, "bound");
+        let mut ids = vec![bound, target_block_id(&state, "plain")];
+        let outputs: Vec<_> =
+            state.connections.iter().filter(|conn| ids.contains(&conn.from)).map(|conn| conn.to).collect();
+        ids.extend(outputs);
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        for id in ids {
+            assert!(state.remove_block(id));
+        }
+        assert_eq!(target_block_id(&state, "separate"), bound, "the plain block now occupies the old ID");
+        assert!(editor_state_to_sources_config(&state).is_err());
+    }
+
+    #[test]
+    fn source_editor_rejects_bound_clone_even_with_original_inputs() {
+        let mut state = loaded_mixer_graph();
+        let bound = target_block_id(&state, "bound");
+        state.selection.selected_blocks = HashSet::from([bound]);
+        assert!(duplicate_selected_blocks(&mut state));
+        let copy = target_block_id(&state, "bound_copy");
+        for input in ["second", "first"] {
+            state.connections.push(Connection { from: input_block_id(&state, input), to: copy });
+        }
+        assert!(editor_state_to_sources_config(&state).is_err());
+    }
+
+    #[test]
+    fn source_editor_keeps_remaining_mixer_target_after_reindex() {
+        let mut state = loaded_mixer_graph();
+        let plain = target_block_id(&state, "plain");
+        assert!(state.remove_block(target_block_id(&state, "bound")));
+        assert_eq!(target_block_id(&state, "plain"), plain - 1);
+
+        let saved = editor_state_to_sources_config(&state).unwrap();
+        let base = mixer_sources();
+        assert_eq!(saved.sources[0].mixers, base.sources[0].mixers);
+        assert_eq!(saved.sources[0].targets, base.sources[0].targets[1..]);
+        assert_eq!(saved.sources[1], base.sources[1]);
+    }
+
+    #[test]
+    fn source_editor_plain_source_still_splits_by_target() {
+        let mut base = mixer_sources();
+        base.sources[0].mixers.clear();
+        base.sources[0].targets[0].mixer = None;
+        let state = load_editor_graph(Rc::new(AppConfigDto { sources: base.clone(), ..Default::default() }));
+        let saved = editor_state_to_sources_config(&state).unwrap();
+        assert_eq!(saved.sources.len(), 3);
+        for (source, target) in saved.sources.iter().zip(base.sources.iter().flat_map(|source| &source.targets)) {
+            assert_eq!(source.inputs, base.sources[0].inputs);
+            assert_eq!(source.targets.as_slice(), std::slice::from_ref(target));
+            assert_eq!(source.mixers.as_slice(), &[]);
+        }
+    }
+
+    #[test]
+    fn source_editor_preserves_mixer_source_on_output_edit() {
+        let base = mixer_sources();
+        let mut state = loaded_mixer_graph();
+        for block in &mut state.blocks {
+            if let BlockInstance::Output(output) = &mut block.instance {
+                if let TargetOutputDto::M3u(output) = Rc::make_mut(output) {
+                    if output.filename.as_deref() == Some("original.m3u") {
+                        output.filename = Some("edited.m3u".into());
+                    }
+                }
+            }
+        }
+
+        let saved = editor_state_to_sources_config(&state).unwrap();
+
+        let mut expected = base.sources.clone();
+        let TargetOutputDto::M3u(output) = &mut expected[0].targets[0].output[1] else { panic!("fixture output") };
+        output.filename = Some("edited.m3u".into());
+        assert_eq!(saved.sources.len(), 2, "the protected Source stays together; the plain Source stays separate");
+        assert_eq!(saved.sources, expected);
+    }
+
     #[test]
     fn source_editor_preserves_yaml_curation_when_rebuilding_target_outputs() {
         let target: ConfigTargetDto = serde_json::from_value(serde_json::json!({"name": "discovery", "curation": {"enabled": false, "catalog_selection": "curated", "tmdb": {"enabled": false, "api": {"access_token": "test-token"}, "trending": [
@@ -2309,7 +2780,7 @@ mod tests {
         state.connections.push(Connection { from: 1, to: 2 });
         assert!(output_has_target_curation(&state, 2), "disabled declarations still own policy");
         assert!(!output_has_target_curation(&state, 1));
-        let result = editor_state_to_sources_config(&SourcesConfigDto::default(), &state);
+        let result = editor_state_to_sources_config(&state).unwrap();
         let saved = &result.sources[0].targets[0];
         assert_eq!(saved.curation, target.curation);
         assert!(matches!(&saved.output[0], TargetOutputDto::Xtream(output) if output.trakt.is_none()));
@@ -2370,7 +2841,7 @@ mod tests {
         ));
         state.connections.push(Connection { from: 1, to: 2 });
 
-        let saved = editor_state_to_sources_config(&SourcesConfigDto::default(), &state);
+        let saved = editor_state_to_sources_config(&state).unwrap();
 
         let TargetOutputDto::Plugin(saved_output) = &saved.sources[0].targets[0].output[0] else {
             panic!("plugin output block was not saved as a plugin output")
@@ -2394,7 +2865,7 @@ mod tests {
             ..Default::default()
         };
 
-        let saved = editor_state_to_sources_config(&SourcesConfigDto::default(), &state);
+        let saved = editor_state_to_sources_config(&state).unwrap();
         assert_eq!(saved.inputs[0].input_type, InputType::XtreamBatch);
         assert_eq!(saved.sources[0].inputs, ["batch".into()]);
         assert_eq!(saved.sources[0].targets[0].output, [m3u]);
@@ -2456,7 +2927,7 @@ mod tests {
             ));
             state.connections.push(Connection { from: 1, to: 2 });
 
-            let saved = editor_state_to_sources_config(&SourcesConfigDto::default(), &state);
+            let saved = editor_state_to_sources_config(&state).unwrap();
             assert_eq!(saved.inputs.len(), 1);
             assert_eq!(saved.inputs[0].input_type, input_type);
             assert_eq!(saved.inputs[0].name, input.name);
@@ -2476,12 +2947,14 @@ mod tests {
             blocks: vec![
                 Block {
                     id: 1,
+                    loaded_id: None,
                     block_type: BlockType::InputXtream,
                     position: (10.0, 20.0),
                     instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
                 Block {
                     id: 2,
+                    loaded_id: None,
                     block_type: BlockType::InputXtream,
                     position: (30.0, 40.0),
                     instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
@@ -2506,12 +2979,14 @@ mod tests {
             blocks: vec![
                 Block {
                     id: 1,
+                    loaded_id: None,
                     block_type: BlockType::InputXtream,
                     position: (100.0, 100.0),
                     instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
                 Block {
                     id: 2,
+                    loaded_id: None,
                     block_type: BlockType::InputXtream,
                     position: (200.0, 200.0),
                     instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
@@ -2539,12 +3014,14 @@ mod tests {
             blocks: vec![
                 Block {
                     id: 1,
+                    loaded_id: None,
                     block_type: BlockType::InputXtream,
                     position: (100.0, 100.0),
                     instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),
                 },
                 Block {
                     id: 2,
+                    loaded_id: None,
                     block_type: BlockType::InputXtream,
                     position: (200.0, 200.0),
                     instance: create_instance(&BlockSpec::of(BlockType::InputXtream)),

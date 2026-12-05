@@ -6,8 +6,9 @@ use crate::{
     app::{
         components::{
             build_options, config::HasFormData, dto_field_id, failover_groups::FailoverGroupsPreselect, select::Select,
-            selection_parse_first, AppIcon, BlockId, BlockInstance, Card, ClusterFlagsInput, ClusterFlagsInputMode,
-            DropDownSelection, EditMode, FilterInput, IconButton, Panel, SourceEditorContext, TextButton, ToggleSwitch,
+            selection_parse_first, AppIcon, BlockFormToken, BlockInstance, Card, ClusterFlagsInput,
+            ClusterFlagsInputMode, DropDownSelection, EditMode, FilterInput, IconButton, Panel, SourceEditorContext,
+            TextButton, ToggleSwitch,
         },
         context::FailoverGroupsNavigation,
     },
@@ -255,7 +256,7 @@ generate_form_reducer!(
 
 #[derive(Properties, PartialEq, Clone)]
 pub struct ConfigTargetViewProps {
-    pub(crate) block_id: BlockId,
+    pub(crate) form_token: BlockFormToken,
     pub(crate) target: Option<Rc<ConfigTargetDto>>,
     #[prop_or(true)]
     pub(crate) allow_write: bool,
@@ -826,7 +827,7 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
         let source_editor_ctx = source_editor_ctx.clone();
         let target_form_state = target_form_state.clone();
         let target_options_state = target_options_state.clone();
-        let block_id = props.block_id;
+        let form_token = props.form_token;
         Callback::from(move |_| {
             let mut target = target_form_state.data().clone();
             let target_options = target_options_state.data();
@@ -835,7 +836,7 @@ pub fn ConfigTargetView(props: &ConfigTargetViewProps) -> Html {
             } else {
                 target.options = Some(target_options.clone());
             }
-            source_editor_ctx.on_form_change.emit((block_id, BlockInstance::Target(Rc::new(target))));
+            source_editor_ctx.on_form_change.emit((form_token, BlockInstance::Target(Rc::new(target))));
             source_editor_ctx.edit_mode.set(EditMode::Inactive);
         })
     };

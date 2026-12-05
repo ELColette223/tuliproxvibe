@@ -26,7 +26,7 @@ pub fn ApiUsersStep() -> Html {
         (
             config_ctx.clone(),
             (*setup_ctx.config_forms).clone(),
-            (*setup_ctx.sources).clone(),
+            (*setup_ctx.sources).clone().unwrap_or_default(),
             (*setup_ctx.api_users).clone(),
         ),
         |(config_ctx, form_state, sources, api_users)| {
@@ -62,8 +62,8 @@ pub fn ApiUsersStep() -> Html {
         let config_ctx = config_ctx.clone();
         let services = services.clone();
         Callback::from(move |_| {
-            let mut app_config =
-                build_setup_app_config(&config_ctx, &setup_ctx.config_forms, (*setup_ctx.sources).clone());
+            let Some(sources) = setup_ctx.sources.as_ref() else { return };
+            let mut app_config = build_setup_app_config(&config_ctx, &setup_ctx.config_forms, sources.clone());
             apply_setup_api_users(&mut app_config, setup_ctx.api_users.as_ref());
 
             for warning in collect_setup_warnings(&app_config) {
@@ -131,6 +131,7 @@ pub fn ApiUsersStep() -> Html {
                         name="setup_api_users_next"
                         icon="ArrowRight"
                         title={next_title}
+                        disabled={setup_ctx.sources.is_none()}
                         onclick={handle_next}
                     />
                 </div>

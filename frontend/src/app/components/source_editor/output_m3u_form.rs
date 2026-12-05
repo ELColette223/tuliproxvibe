@@ -1,6 +1,7 @@
 use crate::{
     app::components::{
-        config::HasFormData, BlockId, BlockInstance, Card, EditMode, FilterInput, SourceEditorContext, TextButton,
+        config::HasFormData, BlockFormToken, BlockInstance, Card, EditMode, FilterInput, SourceEditorContext,
+        TextButton,
     },
     config_field_bool, config_field_child, config_field_optional, edit_field_bool, edit_field_text_option,
     generate_form_reducer,
@@ -28,7 +29,7 @@ generate_form_reducer!(
 
 #[derive(Properties, PartialEq, Clone)]
 pub struct M3uTargetOutputViewProps {
-    pub(crate) block_id: BlockId,
+    pub(crate) form_token: BlockFormToken,
     pub(crate) output: Option<Rc<M3uTargetOutputDto>>,
     #[prop_or(true)]
     pub(crate) allow_write: bool,
@@ -92,12 +93,12 @@ pub fn M3uTargetOutputView(props: &M3uTargetOutputViewProps) -> Html {
     let handle_apply = {
         let source_editor_ctx = source_editor_ctx.clone();
         let output_form_state = output_form_state.clone();
-        let block_id = props.block_id;
+        let form_token = props.form_token;
         Callback::from(move |_| {
             let output = output_form_state.data().clone();
             source_editor_ctx
                 .on_form_change
-                .emit((block_id, BlockInstance::Output(Rc::new(TargetOutputDto::M3u(output)))));
+                .emit((form_token, BlockInstance::Output(Rc::new(TargetOutputDto::M3u(output)))));
             source_editor_ctx.edit_mode.set(EditMode::Inactive);
         })
     };

@@ -18,7 +18,7 @@ use crate::{
             first_panel_with_errors, host_section_title, plugin_output_sections, prefill_sections, replaces_plugin,
             validate_sections, SECTION_MAIN, SECTION_OPTIONS,
         },
-        use_plugin_ui, BlockId, BlockInstance, Card, EditMode, FilterInput, IconButton, Panel, PluginPicker,
+        use_plugin_ui, BlockFormToken, BlockInstance, Card, EditMode, FilterInput, IconButton, Panel, PluginPicker,
         PluginSection, PluginSectionCard, SourceEditorContext, TextButton, OUTPUT_RENDER_HOOK,
     },
     config_field_child, edit_field_text_option, generate_form_reducer,
@@ -55,7 +55,7 @@ generate_form_reducer!(
 
 #[derive(Properties, PartialEq, Clone)]
 pub struct PluginTargetOutputViewProps {
-    pub(crate) block_id: BlockId,
+    pub(crate) form_token: BlockFormToken,
     pub(crate) output: Option<Rc<PluginTargetOutputDto>>,
     #[prop_or(true)]
     pub(crate) allow_write: bool,
@@ -204,7 +204,7 @@ pub fn PluginTargetOutputView(props: &PluginTargetOutputViewProps) -> Html {
     let handle_apply = {
         let state = state.clone();
         let ctx = source_editor_ctx.clone();
-        let block_id = props.block_id;
+        let form_token = props.form_token;
         let sections = sections.clone();
         let show_errors = show_errors.clone();
         let active_panel = active_panel.clone();
@@ -218,7 +218,7 @@ pub fn PluginTargetOutputView(props: &PluginTargetOutputViewProps) -> Html {
                 active_panel.set(Arc::from(panel.as_str()));
                 return;
             }
-            ctx.on_form_change.emit((block_id, BlockInstance::Output(Rc::new(TargetOutputDto::Plugin(output)))));
+            ctx.on_form_change.emit((form_token, BlockInstance::Output(Rc::new(TargetOutputDto::Plugin(output)))));
             ctx.edit_mode.set(EditMode::Inactive);
         })
     };
