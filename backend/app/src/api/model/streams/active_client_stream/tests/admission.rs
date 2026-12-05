@@ -831,6 +831,7 @@ async fn test_user_grace_failure_preserves_soft_kind_on_exhausted() {
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
         grace_resolution_context: Some(grace_context.clone()),
         custom_reason: None,
+        retryable_mixer_open: false,
         response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
         session_registration: None,
     };
@@ -1084,6 +1085,7 @@ async fn test_user_grace_failure_reentry_suppression_terminates_quietly() {
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
         grace_resolution_context: Some(grace_context.clone()),
         custom_reason: None,
+        retryable_mixer_open: false,
         response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
         session_registration: None,
     };

@@ -501,7 +501,7 @@ pub(crate) async fn stream_response_with_provider_handle(
     let mixer_retry_is_safe = allow_mixer_retry
         && stream_channel.input_name.as_ref() == initial_input.name.as_ref()
         && matches!(source, PlaybackSource::Single { .. })
-        && !share_stream
+        && !is_stream_share_enabled(item_type, target)
         && !is_free_join
         && connection_permission != UserConnectionPermission::GracePeriod
         && connection_permission != UserConnectionPermission::Exhausted
