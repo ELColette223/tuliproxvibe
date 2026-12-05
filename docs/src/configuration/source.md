@@ -1398,8 +1398,10 @@ sources:
 ```
 
 `candidates[].input` references an existing configured input name and `stream_id` is the upstream Xtream stream ID.
-The optional target `mixer` name is persisted with the target while a missing value preserves normal source input
-behavior. This initial contract alone does not create a new output type or a new public Xtream endpoint.
+A target that names a Mixer processes only playlists from inputs referenced by that Mixer's live candidates; their source
+order is retained. A target without `mixer` continues processing every input in its Source. Mixer does not create a new
+output type or a new public Xtream endpoint: the existing Target output and Xtream delivery path remain the boundary.
+QoS probing, runtime fallback, VOD/Series unification, and the checkout UI are added in later Mixer stages.
 
 ### 3.3 `targets`
 

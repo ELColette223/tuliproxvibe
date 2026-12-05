@@ -9,6 +9,58 @@ use crate::parser::xmltv::PreserveProgrammeRows;
 use shared::{model::ItemOverride, utils::sanitize_sensitive_info};
 use tuliprox_core::model::VodCatchupChannels;
 
+/// Resolve the source inputs a target may consume. A target without a Mixer
+/// keeps the complete source input list. A Mixer narrows the list to inputs
+/// referenced by its live candidates while retaining the source declaration's
+/// ordering.
+pub(crate) fn mixer_selected_input_names(
+    source_inputs: &[Arc<str>],
+    target_name: &str,
+    mixers: &[tuliprox_core::model::ConfigMixer],
+    target_mixers: &HashMap<String, Arc<str>>,
+) -> Vec<Arc<str>> {
+    let Some(mixer_name) = target_mixers.get(target_name) else { return source_inputs.to_vec() };
+    let Some(mixer) = mixers.iter().find(|mixer| mixer.name == *mixer_name) else { return Vec::new() };
+    let selected: HashSet<&str> = mixer
+        .live
+        .iter()
+        .flat_map(|channel| channel.candidates.iter().map(|candidate| candidate.input.as_ref()))
+        .collect();
+    source_inputs.iter().filter(|input| selected.contains(input.as_ref())).cloned().collect()
+}
+
+fn mixer_input_names_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
+    ctx: &PlaylistProcessingContext<E, M, P>,
+    target: &ConfigTarget,
+) -> Option<Vec<Arc<str>>> {
+    let sources = ctx.config.sources.load();
+    let source_index = sources
+        .sources
+        .iter()
+        .position(|source| source.targets.iter().any(|configured| configured.name == target.name))?;
+    let mixers = sources.mixers.get(source_index)?;
+    sources.target_mixers.get(&target.name)?;
+    Some(mixer_selected_input_names(
+        &sources.sources[source_index].inputs,
+        &target.name,
+        mixers,
+        &sources.target_mixers,
+    ))
+}
+
+fn clone_mixer_playlists<'a>(
+    playlists: &[FetchedPlaylist<'a>],
+    selected_inputs: &[Arc<str>],
+) -> Result<Vec<FetchedPlaylist<'a>>, TuliproxError> {
+    playlists
+        .iter()
+        .filter(|playlist| selected_inputs.iter().any(|input| input == &playlist.input.name))
+        .map(|playlist| {
+            Ok(FetchedPlaylist { input: playlist.input, source: playlist.clone_source()?, epg: playlist.epg.clone() })
+        })
+        .collect()
+}
+
 pub(crate) fn join_arc_strs(values: &[Arc<str>], separator: &str) -> String {
     let mut result = String::new();
     for value in values {
@@ -605,6 +657,13 @@ pub(crate) async fn prepare_playlist_for_target<
     debug_if_enabled!("Processing order is {}", &target.processing_order);
     log_memory_snapshot(format!("target '{}' start", target.name).as_str());
 
+    let mut mixer_playlists = mixer_input_names_for_target(ctx, target)
+        .map(|selected_inputs| clone_mixer_playlists(playlists, &selected_inputs))
+        .transpose()
+        .map_err(|err| vec![err])?;
+    let mixer_selected = mixer_playlists.is_some();
+    let playlists = mixer_playlists.as_deref_mut().unwrap_or(playlists);
+
     let mut duplicates: HashSet<UUIDType> = HashSet::new();
     let mut new_epg = vec![];
     let mut new_playlist: Vec<PlaylistGroup> = vec![];
@@ -648,7 +707,7 @@ pub(crate) async fn prepare_playlist_for_target<
             &pipe,
             provider_fpl,
             &mut duplicates,
-            consume_input_source,
+            consume_input_source && !mixer_selected,
             bouquet_filter.as_ref(),
             &ctx.plugins,
             Some(&target_overrides),
