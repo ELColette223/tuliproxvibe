@@ -15,9 +15,8 @@ use crate::{
             redirect, redirect_response, reentry_suppressed_response, resource_proxy_response,
             resource_redirect_or_proxy, separate_number_and_remainder, serve_recording_vod,
             should_allow_exhausted_shared_reconnect, stream_response_with_mixer_retry,
-            stream_response_with_provider_handle,
-            try_option_bad_request, try_result_bad_request, try_unwrap_body, visible_recording_by_vod_id,
-            AppendRecordingVod, RedirectParams,
+            stream_response_with_provider_handle, try_option_bad_request, try_result_bad_request, try_unwrap_body,
+            visible_recording_by_vod_id, AppendRecordingVod, RedirectParams,
         },
         endpoints::{
             hls_api::{
