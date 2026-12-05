@@ -906,7 +906,6 @@ async fn xtream_player_api_stream_with_query(
             grace_mode,
             None,
             false,
-            false,
             may_free_join,
             dedicated,
             allow_mixer_retry,
