@@ -10,6 +10,8 @@
 
 pub mod response_macros;
 
+mod mixer_probe;
+
 pub mod model;
 pub mod scripting;
 pub mod utils;
