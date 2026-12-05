@@ -1404,7 +1404,9 @@ named channel from the first available candidate, while retaining that candidate
 Target-owned Xtream delivery. A target without `mixer` continues processing every input in its Source. Mixer does not
 create a new output type or a new public Xtream endpoint. Mixer media identity prioritizes a positive TMDB ID; when
 absent, VOD falls back to normalized title plus year and episodes fall back to normalized series title plus season and
-episode. QoS probing, runtime fallback, and the checkout UI are added in later Mixer stages.
+episode. Equivalent VOD and Series candidates collapse to the first source item after identity matching, so existing
+Target-owned Xtream publication and playback retain the selected candidate's stream identity. QoS probing, runtime
+fallback, and the checkout UI are added in later Mixer stages.
 
 ### 3.3 `targets`
 

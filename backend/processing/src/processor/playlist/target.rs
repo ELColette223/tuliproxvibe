@@ -153,6 +153,20 @@ pub(crate) fn mixer_media_identity(item: &PlaylistItem) -> Option<String> {
     }
 }
 
+/// Collapse equivalent VOD and Series candidates in a Mixer target while
+/// preserving the first source's item as the target-owned playback candidate.
+pub(crate) fn mixer_media_catalog(mut playlist: Vec<PlaylistGroup>) -> Vec<PlaylistGroup> {
+    let mut identities = HashSet::new();
+    for group in &mut playlist {
+        if group.xtream_cluster == XtreamCluster::Live {
+            continue;
+        }
+        group.channels.retain(|item| mixer_media_identity(item).is_none_or(|identity| identities.insert(identity)));
+    }
+    playlist.retain(|group| group.xtream_cluster == XtreamCluster::Live || !group.channels.is_empty());
+    playlist
+}
+
 pub(crate) fn join_arc_strs(values: &[Arc<str>], separator: &str) -> String {
     let mut result = String::new();
     for value in values {
@@ -903,7 +917,7 @@ pub(crate) async fn prepare_playlist_for_target<
         }
     }
     let new_playlist = if let Some(definitions) = mixer_live_definitions_for_target(ctx, target) {
-        replace_live_with_mixer_catalog(new_playlist, &definitions)
+        mixer_media_catalog(replace_live_with_mixer_catalog(new_playlist, &definitions))
     } else {
         new_playlist
     };
