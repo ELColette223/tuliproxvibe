@@ -1,12 +1,11 @@
-# Mixer checkout (review-only draft)
+# Mixer checkout
 
-> Findable terms: Mixer, Source, saved Live catalog, ordered candidates, stable stream ID, continue without test.
+> Findable terms: Mixer, Source, saved Live catalog, ordered candidates, explicit save, stale Source revision.
 
-Open **Mixer** in the Home sidebar (or use `#mixer_checkout`). Both `SourceRead` and `PlaylistRead` are required. Mixer
-is separate from the Source Editor and is not a configurable landing page. It starts a new draft in memory and does
-not edit any saved Mixer, Source, Target, or output.
+Open **Mixer** in the Home sidebar (or use `#mixer_checkout`). Both `SourceRead` and `PlaylistRead` are required.
+The checkout starts a new draft in memory. Only an explicit save can append its Mixer definition to the Source.
 
-## Review a draft in four steps
+## Review and save a draft in four steps
 
 1. **Channels**: Choose a configured Source, name the Mixer, and add a named channel. Choose one of the Source's
    registered inputs to read its saved Live catalog, then pick a channel and select **Add selected candidate** on the
@@ -18,9 +17,14 @@ not edit any saved Mixer, Source, Target, or output.
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
 3. **Test**: Testing is unavailable in this view. **Continue without test** is required to reach Confirmation; no
    probe, playback, or measurement runs.
-4. **Confirmation**: Review the Mixer name, channels, candidate priority, and categories. The summary is read-only
-   and has no save or publish action. **Back** retains the draft. **Close**, **Cancel**, changing the Source, or leaving
-   Mixer discards it.
+4. **Confirmation**: Review the Mixer name, channels, candidate priority, and categories. With `SourceWrite`, select
+   **Save** to append the Mixer to the selected Source. Saving does not bind a Target, update a playlist, or change a
+   published stream ID. **Back** retains the draft. **Close**, **Cancel**, changing the Source, or leaving Mixer discards
+   the unsaved draft without writing.
+
+A missing or changed Source-file revision prevents saving. The checkout does not retry or replace a stale revision
+with a newer one. If configuration changed while editing and the save is rejected, reload the configuration and
+review a new draft before saving.
 
 The picker only accepts rows of type `Live` in the Live catalog of the selected input with a nonblank stable stream
 ID. URLs, provider-ID fallbacks, and virtual IDs are not accepted. Changing inputs discards the previous picker

@@ -6,30 +6,54 @@ use crate::{
         components::{input::Input, Card, DropDownOption, DropDownSelection, LoadingIndicator, Select},
         context::ConfigContext,
     },
+    error::Error,
     hooks::use_service_context,
     i18n::{use_translation, YewI18n},
     model::{
-        mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutStep},
+        mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutSaveError, MixerCheckoutStep},
         t_fmt,
     },
 };
-use shared::model::{MixerDto, MixerLiveCandidateDto};
-use std::{cell::RefCell, rc::Rc};
+use shared::model::{permission::Permission, AppConfigDto, MixerDto, MixerLiveCandidateDto};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 use web_sys::HtmlSelectElement;
 use yew::{platform::spawn_local, prelude::*};
 
 #[component]
 pub(super) fn MixerCheckoutView() -> Html {
-    let config = use_context::<ConfigContext>();
-    let sources = use_memo(config.and_then(|ctx| ctx.config), |config| {
+    let services = use_service_context();
+    let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
+    let revision = config.as_ref().and_then(|snapshot| services.config.sources_revision_for(snapshot));
+    let can_save = services.auth.has_permission(Permission::SourceWrite);
+    let sources = use_memo(config.clone(), |config| {
         config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
     });
-    html! { <Checkout {sources}/> }
+    html! { <Checkout {sources} {config} {revision} {can_save}/> }
 }
 
-#[derive(Properties, PartialEq)]
+#[derive(Properties)]
 struct CheckoutProps {
     sources: Rc<Vec<SourceChoice>>,
+    config: Option<Rc<AppConfigDto>>,
+    revision: Option<String>,
+    can_save: bool,
+}
+
+impl PartialEq for CheckoutProps {
+    fn eq(&self, other: &Self) -> bool {
+        let same_snapshot = match (&self.config, &other.config) {
+            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        };
+        same_snapshot
+            && self.sources == other.sources
+            && self.revision == other.revision
+            && self.can_save == other.can_save
+    }
 }
 
 #[component]
@@ -40,6 +64,9 @@ fn Checkout(props: &CheckoutProps) -> Html {
     // A new Source list starts a fresh draft synchronously. Old async callbacks keep only the old state.
     let state = use_memo(sources.clone(), |_| RefCell::new(CheckoutState::default()));
     let issue = use_state(|| None::<CheckoutIssue>);
+    let save_issue = use_state(|| None::<&'static str>);
+    let saving = use_mut_ref(|| Cell::new(false));
+    let reviewed_revision = use_memo(sources.clone(), |_| RefCell::new(None::<String>));
     let changed = use_force_update();
     {
         let state = state.clone();
@@ -50,8 +77,18 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let issue = issue.clone();
         let changed = changed.clone();
         let sources = sources.clone();
+        let reviewed_revision = reviewed_revision.clone();
+        let revision = props.revision.clone();
+        let save_issue = save_issue.clone();
+        let saving = saving.clone();
         Callback::from(move |value: String| {
-            state.borrow_mut().select_source(value.parse().ok(), &sources);
+            if saving.borrow().get() {
+                return;
+            }
+            let selected = value.parse::<usize>().ok();
+            state.borrow_mut().select_source(selected, &sources);
+            reviewed_revision.replace(selected.and(revision.clone()));
+            save_issue.set(None);
             issue.set(None);
             changed.force_update();
         })
@@ -96,19 +133,91 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let state = state.clone();
         let issue = issue.clone();
         let changed = changed.clone();
+        let saving = saving.clone();
+        let save_issue = save_issue.clone();
         Callback::from(move |navigation| {
-            issue.set(state.borrow_mut().navigate(navigation).err());
-            changed.force_update();
+            if !saving.borrow().get() {
+                issue.set(state.borrow_mut().navigate(navigation).err());
+                save_issue.set(None);
+                changed.force_update();
+            }
         })
     };
     let pick_candidate = {
         let state = state.clone();
+        let changed = changed.clone();
         Callback::from(move |(generation, index)| {
             state.borrow_mut().pick_candidate(generation, index);
             changed.force_update();
         })
     };
 
+    let save = {
+        let snapshot = props.config.clone();
+        let state = state.clone();
+        let saving = saving.clone();
+        let save_issue = save_issue.clone();
+        let reviewed_revision = reviewed_revision.clone();
+        let changed = changed.clone();
+        let services = services.clone();
+        let translate = translate.clone();
+        let select_source = select_source.clone();
+        Callback::from(move |_| {
+            if saving.borrow().get() || !services.auth.has_permission(Permission::SourceWrite) {
+                return;
+            }
+            let Some(snapshot) = snapshot.as_ref() else { return };
+            let current_revision = services.config.sources_revision_for(snapshot);
+            let prepared = {
+                let state = state.borrow();
+                let (Some(draft), Some(source)) = (state.draft(), state.source) else { return };
+                draft.prepare_save(
+                    &snapshot.sources,
+                    source,
+                    reviewed_revision.borrow().as_deref(),
+                    current_revision.as_deref(),
+                )
+            };
+            let prepared = match prepared {
+                Ok(prepared) => prepared,
+                Err(MixerCheckoutSaveError::MissingRevision | MixerCheckoutSaveError::StaleRevision) => {
+                    save_issue.set(Some("MIXER_CHECKOUT.SAVE_STALE"));
+                    return;
+                }
+                Err(_) => {
+                    save_issue.set(Some("MESSAGES.SAVE.SOURCES_CONFIG.FAIL"));
+                    return;
+                }
+            };
+            saving.borrow().set(true);
+            save_issue.set(None);
+            changed.force_update();
+            let services = services.clone();
+            let saving = saving.clone();
+            let changed = changed.clone();
+            let save_issue = save_issue.clone();
+            let translate = translate.clone();
+            let select_source = select_source.clone();
+            spawn_local(async move {
+                let result = services.config.save_sources(prepared.sources, Some(prepared.revision)).await;
+                saving.borrow().set(false);
+                match result {
+                    Ok(_) => {
+                        select_source.emit(String::new());
+                        services.toastr.success(translate.t("MESSAGES.SAVE.SOURCES_CONFIG.SUCCESS"));
+                        services.config.get_server_config().await;
+                    }
+                    Err(Error::PreconditionFailed(_) | Error::PreconditionRequired(_)) => {
+                        save_issue.set(Some("MIXER_CHECKOUT.SAVE_STALE"));
+                    }
+                    Err(_) => save_issue.set(Some("MESSAGES.SAVE.SOURCES_CONFIG.FAIL")),
+                }
+                changed.force_update();
+            });
+        })
+    };
+
+    let is_saving = saving.borrow().get();
     let state = state.borrow();
     let draft = state.draft();
     let step = draft.map_or(MixerCheckoutStep::Channels, MixerCheckoutDraft::step);
@@ -164,19 +273,32 @@ fn Checkout(props: &CheckoutProps) -> Html {
                 if let Some(error) = issue.as_ref() {
                     <p class="tp__input-error" role="alert">{issue_message(&translate, error)}</p>
                 }
+                if let Some(key) = *save_issue {
+                    <p class="tp__input-error" role="alert">{translate.t(key)}</p>
+                }
+                if is_saving {
+                    <p role="status">{translate.t("LABEL.LOADING")}</p>
+                }
                 <div class="tp__form-page__toolbar">
                     if step != MixerCheckoutStep::Confirmation {
                         { button("cancel", translate.t("LABEL.CANCEL"), false, false, on_exit.clone()) }
                     }
                     if step != MixerCheckoutStep::Channels {
-                        { button("back", translate.t("LABEL.BACK"), false, false, navigate.reform(|_| Navigation::Back)) }
+                        { button("back", translate.t("LABEL.BACK"), false, is_saving, navigate.reform(|_| Navigation::Back)) }
                     }
                     { match step {
                         MixerCheckoutStep::Channels | MixerCheckoutStep::Categories =>
                             button("next", translate.t("MIXER_CHECKOUT.NEXT"), true, false, navigate.reform(|_| Navigation::Next)),
                         MixerCheckoutStep::Test => button("continue-without-test", translate.t("MIXER_CHECKOUT.CONTINUE_WITHOUT_TEST"),
                             true, false, navigate.reform(|_| Navigation::ContinueWithoutTest)),
-                        MixerCheckoutStep::Confirmation => button("finish", translate.t("LABEL.CLOSE"), true, false, on_exit),
+                        MixerCheckoutStep::Confirmation => html! {
+                            <>
+                                { button("finish", translate.t("LABEL.CLOSE"), !props.can_save, is_saving, on_exit) }
+                                if props.can_save {
+                                    { button("save", translate.t("LABEL.SAVE"), true, is_saving, save) }
+                                }
+                            </>
+                        },
                     } }
                 </div>
             }

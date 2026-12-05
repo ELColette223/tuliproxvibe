@@ -109,11 +109,11 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 ### Mixer checkout draft
 
-[Mixer checkout](operator/mixer-checkout.md) is a separate, review-only Home panel. `MixerCheckoutView` wraps the
+[Mixer checkout](operator/mixer-checkout.md) is a separate Home panel for creating and saving a new Mixer. `MixerCheckoutView` wraps the
 in-memory `MixerCheckoutDraft` model and derives Sources and registered inputs from `ConfigContext`. For a selected
 input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without
 Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view generation so stale responses and
-picker actions cannot replace the current catalog. No probe or configuration write is wired to this view.
+picker actions cannot replace the current catalog. Reviewing a draft does not write configuration.
 
 * Start with the selected Source's identity and allowed input names plus a `MixerDto`. The draft starts at Channels.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
@@ -125,6 +125,11 @@ picker actions cannot replace the current catalog. No probe or configuration wri
 * At Test, only `continue_without_probe()` reaches read-only Confirmation. It validates the draft again and does not
   imply that any test ran. `back()` retains the DTO. A channel edit returns to Channels and a category edit from Test
   returns to Categories, so the edited draft must be reviewed again. To edit from Confirmation, go back first.
+* **Save** is a separate Confirmation action gated by `SourceWrite`. The view pins the Source-file revision on Source
+  selection, not the playlist scope revision. `MixerCheckoutDraft::prepare_save` clones Sources and appends only the
+  new Mixer on the selected Source. `ConfigService::save_sources` sends the file revision via `If-Match`; the server
+  checks it under the Source write lock. A missing revision or a `412` preserves the draft and does not retry. Saving
+  does not modify Targets, bind the new Mixer to a Target, or trigger a playlist update.
 
 The view and its native and WASM browser tests live in `frontend/src/app/components/mixer_checkout/`. The model and
 its unit tests are in `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`.
