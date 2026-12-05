@@ -19,6 +19,8 @@ mod curation_publication;
 
 mod mapping_stage;
 
+mod mixer_selection;
+
 mod curation_effect_gate;
 
 mod watch_contexts;
