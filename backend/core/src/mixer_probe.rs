@@ -5,6 +5,10 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+mod shared_cache;
+use shared_cache::CacheLookup;
+pub use shared_cache::MixerSharedProbeCache;
+
 /// Limits that bound one HTTP source-channel measurement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MixerHttpProbeLimits {
@@ -38,11 +42,20 @@ pub enum MixerProbeError {
 }
 
 /// Identifies one candidate and probe profile in the in-memory cache.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct MixerProbeKey<'a> {
     pub input: &'a str,
     pub stream_id: &'a str,
+    /// For shared tests, identify the admitted account, resolved source/route,
+    /// and effective HTTP settings that determine the measurement. Change the
+    /// profile when any of those change; do not pass raw credentials or URLs.
     pub profile: &'a str,
+}
+
+impl std::fmt::Debug for MixerProbeKey<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MixerProbeKey").finish_non_exhaustive()
+    }
 }
 
 /// A server-resolved candidate. The caller is responsible for matching the key
@@ -63,6 +76,36 @@ pub struct MixerCandidateTestContext<'a> {
     pub probe_size: u64,
     pub timeout_secs: u64,
     pub cancel: Option<&'a CancellationToken>,
+}
+
+/// Caller-owned source client, ffprobe settings, and cancellation for a shared test.
+#[derive(Clone, Copy)]
+pub struct MixerSharedCandidateTestContext<'a> {
+    /// Measurement timestamp for the result only. Shared freshness is determined
+    /// by the cache's monotonic clock and fixed TTL.
+    pub now_ms: u64,
+    pub ffprobe_client: &'a reqwest::Client,
+    pub user_agent: Option<&'a str>,
+    pub analyze_duration: u64,
+    pub probe_size: u64,
+    pub timeout_secs: u64,
+    pub cancel: Option<&'a CancellationToken>,
+}
+
+impl<'a> MixerSharedCandidateTestContext<'a> {
+    fn from_local(context: MixerCandidateTestContext<'a>) -> Self {
+        let MixerCandidateTestContext {
+            now_ms,
+            ffprobe_client,
+            user_agent,
+            analyze_duration,
+            probe_size,
+            timeout_secs,
+            cancel,
+            ..
+        } = context;
+        Self { now_ms, ffprobe_client, user_agent, analyze_duration, probe_size, timeout_secs, cancel }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,32 +157,93 @@ impl MixerHttpProbe {
         candidate: MixerTestCandidate<'_>,
         context: MixerCandidateTestContext<'_>,
     ) -> Result<MixerCandidateTestResult, MixerCandidateTestError> {
-        if context.cancel.is_some_and(CancellationToken::is_cancelled) {
-            return Err(MixerCandidateTestError::Cancelled);
-        }
-        if !matches!(candidate.url.scheme(), "http" | "https") {
-            return Err(MixerProbeError::UnsupportedScheme.into());
-        }
+        Self::validate_candidate(&candidate.url, context.cancel)?;
         let MixerProbeKey { input, stream_id, profile } = candidate.key;
         let cached = cache.get_fresh(input, stream_id, profile, context.now_ms, context.ttl_ms);
         let (http, http_sample_use) = if let Some(cached) = cached {
             (cached.clone(), MixerHttpSampleUse::Cached)
         } else {
-            let measure = self.measure(candidate.url.clone(), None, context.now_ms);
-            let result = if let Some(cancel) = context.cancel {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => return Err(MixerCandidateTestError::Cancelled),
-                    result = measure => result,
-                }
-            } else {
-                measure.await
-            }?;
+            let result = self.measure_candidate_http(candidate.url.clone(), context.now_ms, context.cancel).await?;
             cache.insert(input, stream_id, profile, result.clone());
             (result, MixerHttpSampleUse::Fresh)
         };
+        Self::enrich_candidate(
+            http,
+            http_sample_use,
+            &candidate.url,
+            MixerSharedCandidateTestContext::from_local(context),
+        )
+        .await
+    }
+
+    /// Tests one resolved candidate with an instance-owned cache for the raw HTTP sample.
+    /// As with [`Self::test_candidate`], the caller owns provider admission and must
+    /// preserve the candidate binding in both clients and redirect policies. The
+    /// candidate's profile must distinguish the admitted account, route, and HTTP
+    /// measurement settings. A hit skips only the HTTP measurement, not ffprobe.
+    /// Successful HTTP samples are eligible for publication before ffprobe starts.
+    ///
+    /// # Errors
+    /// Returns cancellation or the typed failure of the HTTP or ffprobe stage.
+    pub async fn test_candidate_shared(
+        &self,
+        cache: &MixerSharedProbeCache,
+        candidate: MixerTestCandidate<'_>,
+        context: MixerSharedCandidateTestContext<'_>,
+    ) -> Result<MixerCandidateTestResult, MixerCandidateTestError> {
+        Self::validate_candidate(&candidate.url, context.cancel)?;
+        let (http, http_sample_use) = match cache.begin(candidate.key) {
+            CacheLookup::Hit(sample) => (sample, MixerHttpSampleUse::Cached),
+            CacheLookup::Miss(reservation) => {
+                let sample = self.measure_candidate_http(candidate.url.clone(), context.now_ms, context.cancel).await?;
+                if let Some(reservation) = reservation {
+                    reservation.publish(sample.clone());
+                }
+                (sample, MixerHttpSampleUse::Fresh)
+            }
+        };
+        Self::enrich_candidate(http, http_sample_use, &candidate.url, context).await
+    }
+
+    fn validate_candidate(
+        url: &reqwest::Url,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<(), MixerCandidateTestError> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(MixerCandidateTestError::Cancelled);
+        }
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(MixerProbeError::UnsupportedScheme.into());
+        }
+        Ok(())
+    }
+
+    async fn measure_candidate_http(
+        &self,
+        url: reqwest::Url,
+        now_ms: u64,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<MixerProbeResult, MixerCandidateTestError> {
+        let measure = self.measure(url, None, now_ms);
+        if let Some(cancel) = cancel {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(MixerCandidateTestError::Cancelled),
+                result = measure => Ok(result?),
+            }
+        } else {
+            Ok(measure.await?)
+        }
+    }
+
+    async fn enrich_candidate(
+        http: MixerProbeResult,
+        http_sample_use: MixerHttpSampleUse,
+        url: &reqwest::Url,
+        context: MixerSharedCandidateTestContext<'_>,
+    ) -> Result<MixerCandidateTestResult, MixerCandidateTestError> {
         let params = ProbeParams {
-            url: candidate.url.as_str(),
+            url: url.as_str(),
             user_agent: context.user_agent,
             analyze_duration: context.analyze_duration,
             probe_size: context.probe_size,
@@ -397,6 +501,10 @@ impl MixerProbeMeasurement {
 }
 
 #[cfg(test)]
+#[path = "mixer_probe/shared_cache_tests.rs"]
+mod shared_cache_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         MixerFfprobeMetadata, MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache, MixerProbeMeasurement,
@@ -418,7 +526,7 @@ mod tests {
         sync::Mutex,
     };
 
-    async fn start_http_fixture(
+    pub(super) async fn start_http_fixture(
         responses: Vec<Vec<u8>>,
     ) -> (SocketAddr, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("fixture listener binds");
@@ -448,7 +556,7 @@ mod tests {
         (address, requests, task)
     }
 
-    async fn start_recording_http_fixture(
+    pub(super) async fn start_recording_http_fixture(
         responses: Vec<Vec<u8>>,
     ) -> (SocketAddr, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("fixture listener binds");
@@ -512,9 +620,9 @@ mod tests {
         (address, task)
     }
 
-    fn client_builder() -> reqwest::ClientBuilder { reqwest::Client::builder().no_proxy() }
+    pub(super) fn client_builder() -> reqwest::ClientBuilder { reqwest::Client::builder().no_proxy() }
 
-    fn limits(max_sample_bytes: u64, max_redirects: u16) -> MixerHttpProbeLimits {
+    pub(super) fn limits(max_sample_bytes: u64, max_redirects: u16) -> MixerHttpProbeLimits {
         MixerHttpProbeLimits { max_sample_bytes, max_redirects, timeout: Duration::from_secs(1) }
     }
 
@@ -635,7 +743,7 @@ mod tests {
         task.abort();
     }
 
-    fn pcm_wav_response() -> Vec<u8> {
+    pub(super) fn pcm_wav_response() -> Vec<u8> {
         // One second of mono, 8 kHz, 16-bit PCM (128 kbps).
         let mut wav =
             b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0"
@@ -891,7 +999,7 @@ mod tests {
         task.abort();
     }
 
-    fn http_sample() -> MixerProbeResult {
+    pub(super) fn http_sample() -> MixerProbeResult {
         MixerProbeResult {
             measurement: MixerProbeMeasurement { throughput_bps: 256_000, required_bitrate_bps: None, ttff_ms: 17 },
             bytes_sampled: 4096,
