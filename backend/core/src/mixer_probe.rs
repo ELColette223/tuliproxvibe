@@ -36,6 +36,14 @@ pub enum MixerProbeError {
     Timeout,
 }
 
+/// Identifies one candidate and probe profile in the in-memory cache.
+#[derive(Debug, Clone, Copy)]
+pub struct MixerProbeKey<'a> {
+    pub input: &'a str,
+    pub stream_id: &'a str,
+    pub profile: &'a str,
+}
+
 /// Bounded redirect-aware HTTP source-channel measurement.
 #[derive(Clone)]
 pub struct MixerHttpProbe {
@@ -53,19 +61,17 @@ impl MixerHttpProbe {
     pub async fn measure_cached(
         &self,
         cache: &mut MixerProbeCache,
-        input: &str,
-        stream_id: &str,
-        profile: &str,
+        key: MixerProbeKey<'_>,
         url: reqwest::Url,
         required_bitrate_bps: Option<u64>,
         now_ms: u64,
         ttl_ms: u64,
     ) -> Result<MixerProbeResult, MixerProbeError> {
-        if let Some(result) = cache.get_fresh(input, stream_id, profile, now_ms, ttl_ms) {
+        if let Some(result) = cache.get_fresh(key.input, key.stream_id, key.profile, now_ms, ttl_ms) {
             return Ok(result.clone());
         }
         let result = self.measure(url, required_bitrate_bps, now_ms).await?;
-        cache.insert(input, stream_id, profile, result.clone());
+        cache.insert(key.input, key.stream_id, key.profile, result.clone());
         Ok(result)
     }
 
@@ -150,9 +156,9 @@ impl MixerHttpProbe {
             return Err(MixerProbeError::EmptySample);
         };
         let payload_duration = first_payload_at.elapsed().max(Duration::from_millis(1));
-        let throughput_bps = (u128::from(bytes_sampled) * 8 * 1_000 / payload_duration.as_millis().max(1))
-            .min(u128::from(u64::MAX)) as u64;
-        let ttff_ms = first_payload_at.duration_since(started_at).as_millis().min(u128::from(u64::MAX)) as u64;
+        let throughput_bps = u64::try_from(u128::from(bytes_sampled) * 8 * 1_000 / payload_duration.as_millis().max(1))
+            .unwrap_or(u64::MAX);
+        let ttff_ms = u64::try_from(first_payload_at.duration_since(started_at).as_millis()).unwrap_or(u64::MAX);
 
         Ok(MixerProbeResult {
             measurement: MixerProbeMeasurement { throughput_bps, required_bitrate_bps, ttff_ms },
