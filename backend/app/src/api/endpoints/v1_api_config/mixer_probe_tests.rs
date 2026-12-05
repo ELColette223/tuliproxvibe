@@ -236,6 +236,44 @@ async fn mixer_probe_failed_http_sample_releases_its_provider_slot() {
 }
 
 #[tokio::test]
+async fn mixer_probe_honors_effective_proxy_policy() {
+    const CHILD_CASE: &str = "TULIPROX_MIXER_PROXY_TEST_CASE";
+    if let Some(case) = std::env::var_os(CHILD_CASE) {
+        let mut fixture = ProbeFixture::start(StatusCode::SERVICE_UNAVAILABLE).await;
+        let status = fixture.probe().await.status();
+        if case == "bypass" {
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "the exempt origin should be reached");
+            assert!(matches!(fixture.requests.try_recv(), Ok(Some(_))));
+        } else {
+            assert_eq!(case, "proxy");
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "a proxied origin should be refused");
+            assert!(fixture.requests.try_recv().is_err());
+        }
+        assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
+        return;
+    }
+
+    // Isolate proxy variables from every other test in the parent process.
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let test = format!("{module}::mixer_probe_honors_effective_proxy_policy");
+    for (case, no_proxy) in [("bypass", "127.0.0.1"), ("proxy", "unmatched.invalid")] {
+        let output = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(CHILD_CASE, case)
+            .env_remove("REQUEST_METHOD")
+            .env_remove("http_proxy")
+            .env_remove("no_proxy")
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("NO_PROXY", no_proxy)
+            .output()
+            .await
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{case}: {stdout}");
+    }
+}
+
+#[tokio::test]
 async fn mixer_probe_cache_hit_repeats_only_the_metadata_read_when_the_origin_rejects_it() {
     let mut fixture = ProbeFixture::start_with_followup(StatusCode::OK, StatusCode::SERVICE_UNAVAILABLE).await;
     for _ in 0..2 {
