@@ -234,6 +234,25 @@ Graceful shutdown first closes the admission gate, then removes shared origins a
 leases, flushes stream history and cancels and joins the owned background workers. Cleanup emitted by a later body drop
 is harmless because the terminal indices have already been emptied.
 
+### Completion-guarded provider allocations
+
+`ManagedProviderHandle::register_completion_guarded_body_owner()` claims a single, one-shot provider allocation for
+one body owner. Call it inside the session's Tokio runtime, using the current open generation, before starting any I/O.
+`false` means no claim was made: do not start I/O. A missing, stale, closing, cancelled, completed, or already-owned
+allocation cannot be claimed. A guarded single cannot be reopened or promoted to a shared origin.
+
+The allocation's cancellation token requests stop. The worker must signal its **matching completion token** only after
+local I/O is dropped on every exit path, then release the handle. Handle drop alone requests stop and does not prove
+completion. Exact-provider and lineup priority preemption still use the existing caller deadline (at most 1.5 seconds);
+they cannot free an incomplete guarded allocation on timeout. The manager reaps independently after stop and completion
+are both signalled, keeping the slot counted through reconciliation and notifying the provider's capacity waiters when freed.
+The reaper stops waiting at explicit manager shutdown or when the last manager reference is dropped. Neither signals body
+completion.
+
+Legacy playback retains its timed preemption reaper. Provider grace policy is unchanged. The guard does not guarantee
+remote EOF or child-process reaping, and it does not delay terminal manager shutdown. Without the completion signal the
+slot stays occupied during normal operation. Implementation: `backend/session/src/active_provider_manager/`.
+
 ### Shared MPEG-TS subscriber isolation
 
 A shared origin is keyed by stream URL, but its viewers are keyed by `SharedSubscriberId`, never by `SocketAddr`. This

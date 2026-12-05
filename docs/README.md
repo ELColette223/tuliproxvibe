@@ -7,6 +7,8 @@
 - [Connection handling internals](src/configuration/connection-handling-runtime-internals.md): playback and Mixer probe
   provider admission.
 - [REST API cookbook](src/rest-api-cookbook.md): authentication, admin, playlist management, and streaming requests.
+- Completion-guarded provider allocations: internal preemption, completion tokens, and capacity wakeups.
+  [Session implementation notes](src/configuration/connection-handling-session-implementation-notes.md#completion-guarded-provider-allocations).
 - [DVR and recording library](src/operator/dvr.md): recording rules, storage, and playback.
 - [Plugin platform](src/plugins/quickstart.md): configuration, extension hooks, and output setup.
 - [Mixer checkout](src/operator/mixer-checkout.md): review a local draft from saved Live channels without testing or saving.

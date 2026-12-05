@@ -479,7 +479,9 @@ impl ActiveProviderManager {
         let _transition = self.lock_capacity_transition();
         let mut connections = self.write_connections();
         if let Some(info) = connections.single.get_mut(&alloc_id) {
-            if info.lifecycle != ConnectionLifecycle::Closing && info.lifecycle != ConnectionLifecycle::Closed {
+            if !info.completion_guarded
+                && matches!(info.lifecycle, ConnectionLifecycle::Active | ConnectionLifecycle::Opening)
+            {
                 info.lifecycle = ConnectionLifecycle::Opening;
                 info.open_generation = info.open_generation.wrapping_add(1);
                 info.reaper_spawned = false;

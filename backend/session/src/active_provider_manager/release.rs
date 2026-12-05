@@ -71,12 +71,11 @@ impl ActiveProviderManagerCore {
         expected_generation: Option<u64>,
         cancel_body: bool,
     ) -> Option<ProviderAllocation> {
-        if let Some(info) = connections.single.get(&alloc_id) {
-            if let Some(expected_gen) = expected_generation {
-                if info.open_generation != expected_gen {
-                    return None;
-                }
-            }
+        let info = connections.single.get(&alloc_id)?;
+        if expected_generation.is_some_and(|generation| generation != info.open_generation)
+            || (info.completion_guarded && !info.completion_token.is_cancelled())
+        {
+            return None;
         }
         if let Some(mut info) = connections.single.remove(&alloc_id) {
             ActiveProviderManager::unindex_owner(connections, alloc_id, info.session_owner.as_ref());
@@ -332,13 +331,17 @@ impl ActiveProviderManager {
         let _transition = self.lock_capacity_transition();
         let wait_action = {
             let mut connections = self.write_connections();
-            if connections.single.contains_key(&handle.allocation_id) {
-                if handle.completion_token.as_ref().is_some_and(CancellationToken::is_cancelled) {
-                    if let Some(info) = connections.single.get_mut(&handle.allocation_id) {
-                        if info.open_generation == handle.open_generation {
-                            info.completion_token.cancel();
-                        }
+            if let Some(info) = connections.single.get(&handle.allocation_id) {
+                // A guarded owner acknowledges completion only on the registry's token. A stale
+                // handle may not stop or complete this generation.
+                if info.completion_guarded {
+                    if info.open_generation != handle.open_generation {
+                        return;
                     }
+                } else if info.open_generation == handle.open_generation
+                    && handle.completion_token.as_ref().is_some_and(CancellationToken::is_cancelled)
+                {
+                    info.completion_token.cancel();
                 }
                 ActiveProviderManagerCore::plan_single_release_locked(&mut connections, handle.allocation_id)
             } else {

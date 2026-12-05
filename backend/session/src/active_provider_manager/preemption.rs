@@ -359,22 +359,25 @@ impl ActiveProviderManager {
             }
             PriorityOwner::Single(victim_alloc_id) => {
                 let mut connections = self.write_connections();
-                if let Some(info) = connections.single.get(&victim_alloc_id) {
-                    if info.priority != v_prio || info.created_at != victim_created_at {
-                        return false;
-                    }
+                let Some(info) = connections.single.get(&victim_alloc_id) else {
+                    return false;
+                };
+                if info.priority != v_prio || info.created_at != victim_created_at {
+                    return false;
                 }
-                if let Some(info) = connections.single.get_mut(&victim_alloc_id) {
-                    debug_if_enabled!(
-                        "Grace-evicting single connection from {} (prio={}) on input {} for higher priority request (prio={})",
-                        sanitize_sensitive_info(&info.client_addr.to_string()),
-                        v_prio,
-                        sanitize_sensitive_info(input_name),
-                        new_priority
-                    );
-                    info.close_reason.store(ProviderCloseReason::PriorityPreempted as u8, Ordering::Release);
-                }
+                debug_if_enabled!(
+                    "Grace-evicting single connection from {} (prio={}) on input {} for higher priority request (prio={})",
+                    sanitize_sensitive_info(&info.client_addr.to_string()),
+                    v_prio,
+                    sanitize_sensitive_info(input_name),
+                    new_priority
+                );
+                info.close_reason.store(ProviderCloseReason::PriorityPreempted as u8, Ordering::Release);
+                let completion_guarded = info.completion_guarded;
                 let action = ActiveProviderManagerCore::plan_single_release_locked(&mut connections, victim_alloc_id);
+                if completion_guarded && matches!(action, ReleaseAction::None) {
+                    return false; // The guard's reaper owns the still-occupied slot.
+                }
                 if let ReleaseAction::Wait(alloc_id, gen, completion_token) = action {
                     let shutdown_token = self.shutdown_token.clone();
                     let core = Arc::clone(&self.core);
@@ -490,27 +493,24 @@ impl ActiveProviderManager {
                 }
             }
             PriorityOwner::Single(victim_alloc_id) => {
-                let (action, completion_token) = {
+                let (action, completion_token, generation, completion_guarded) = {
                     let mut connections = self.write_connections();
-                    if let Some(info) = connections.single.get(&victim_alloc_id) {
-                        if info.priority != v_prio || info.created_at != victim_created_at {
-                            return PreemptionOutcome::Exhausted;
-                        }
-                    } else {
+                    let Some(info) = connections.single.get(&victim_alloc_id) else {
+                        return PreemptionOutcome::Exhausted;
+                    };
+                    if info.priority != v_prio || info.created_at != victim_created_at {
                         return PreemptionOutcome::Exhausted;
                     }
-                    if let Some(info) = connections.single.get_mut(&victim_alloc_id) {
-                        debug_if_enabled!(
-                            "Preempting single connection from {} (prio={v_prio}) for higher priority request (prio={new_priority})",
-                            sanitize_sensitive_info(&info.client_addr.to_string())
-                        );
-                        info.close_reason.store(ProviderCloseReason::PriorityPreempted as u8, Ordering::Release);
-                    }
-                    let completion_token =
-                        connections.single.get(&victim_alloc_id).map(|info| info.completion_token.clone());
+                    debug_if_enabled!(
+                        "Preempting single connection from {} (prio={v_prio}) for higher priority request (prio={new_priority})",
+                        sanitize_sensitive_info(&info.client_addr.to_string())
+                    );
+                    info.close_reason.store(ProviderCloseReason::PriorityPreempted as u8, Ordering::Release);
+                    let (completion_token, generation, completion_guarded) =
+                        (info.completion_token.clone(), info.open_generation, info.completion_guarded);
                     let action =
                         ActiveProviderManagerCore::plan_single_release_locked(&mut connections, victim_alloc_id);
-                    (action, completion_token)
+                    (action, completion_token, generation, completion_guarded)
                 };
 
                 match action {
@@ -519,22 +519,12 @@ impl ActiveProviderManager {
                         PreemptionOutcome::PendingCompletion(Some((victim_id, gen)), comp_token)
                     }
                     ReleaseAction::None => {
-                        if let Some(token) = completion_token {
-                            // Retrieve the current generation for the idempotent self-release path.
-                            let victim_identity = {
-                                let connections = self.read_connections();
-                                connections
-                                    .single
-                                    .get(&victim_alloc_id)
-                                    .map(|info| (victim_alloc_id, info.open_generation))
-                            };
-                            if let Some((victim_id, gen)) = victim_identity {
-                                self.spawn_preemption_reaper(victim_id, gen, token.clone());
-                            }
-                            PreemptionOutcome::PendingCompletion(victim_identity, token)
-                        } else {
-                            PreemptionOutcome::Exhausted
+                        // Guarded owners already have a manager-owned completion reaper.
+                        // Keep the legacy forcing reaper only for ordinary allocations.
+                        if !completion_guarded {
+                            self.spawn_preemption_reaper(victim_alloc_id, generation, completion_token.clone());
                         }
+                        PreemptionOutcome::PendingCompletion(Some((victim_alloc_id, generation)), completion_token)
                     }
                     ReleaseAction::Immediate => {
                         if let Some(alloc) = self.try_acquire_allocation_after_freed(
