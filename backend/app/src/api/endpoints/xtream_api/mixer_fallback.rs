@@ -61,13 +61,12 @@ pub(super) async fn measured_ts_alternatives(
             continue;
         }
         let Ok(Some((input, row))) = read_mixer_live_candidate(
-            &state.app_config,
-            sources,
-            source_index,
-            &candidate.input,
-            &candidate.stream_id,
+            &state.app_config, sources, source_index, &candidate.input, &candidate.stream_id,
         )
-        .await else { continue };
+        .await
+        else {
+            continue;
+        };
         if !standard_ts(&row) || !input.enabled || input.get_user_info().is_none() || state.maintenance.is_in_maintenance(&input.name) {
             continue;
         }
@@ -80,5 +79,9 @@ pub(super) async fn measured_ts_alternatives(
             ..published.clone()
         });
     }
-    if Arc::ptr_eq(sources, &state.app_config.sources.load_full()) { alternatives } else { Vec::new() }
+    if Arc::ptr_eq(sources, &state.app_config.sources.load_full()) {
+        alternatives
+    } else {
+        Vec::new()
+    }
 }
