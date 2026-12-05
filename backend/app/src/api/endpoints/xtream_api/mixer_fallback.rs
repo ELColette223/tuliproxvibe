@@ -13,9 +13,8 @@ use tuliprox_repository::read_mixer_live_candidate;
 
 fn standard_ts(item: &XtreamPlaylistItem) -> bool {
     item.item_type == PlaylistItemType::Live
-        && reqwest::Url::parse(&item.url).is_ok_and(|url| {
-            matches!(url.scheme(), "http" | "https") && url.path().ends_with(TS_EXT)
-        })
+        && reqwest::Url::parse(&item.url)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.path().ends_with(TS_EXT))
         && !matches!(item.additional_properties.as_ref(), Some(StreamProperties::Live(properties))
             if !properties.direct_source.trim().is_empty())
 }

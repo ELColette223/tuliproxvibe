@@ -29,7 +29,9 @@ pub enum ProviderStreamOpen {
         headers: Vec<(String, String)>,
     },
     /// Exact origin 503, only for an opted-in Mixer startup retry.
-    MixerRetryableStatus { status: StatusCode },
+    MixerRetryableStatus {
+        status: StatusCode,
+    },
 }
 
 #[allow(clippy::too_many_lines)]

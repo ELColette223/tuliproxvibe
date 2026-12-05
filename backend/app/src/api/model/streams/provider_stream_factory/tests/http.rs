@@ -57,6 +57,7 @@ fn test_provider_stream_factory_options_range_logic() {
         buffer_max_bytes: 0,
         pipe_provider_stream: false,
         response_mode: StreamResponseMode::Stream,
+        allow_mixer_retry: false,
     };
     let disabled_headers = None;
 
@@ -160,10 +161,11 @@ fn test_provider_stream_factory_options_range_logic() {
 
 #[test]
 fn mixer_retry_signal_requires_explicit_opt_in_and_exact_origin_503() {
-    assert!(super::request::is_retryable_mixer_http_status(true, Some(StatusCode::SERVICE_UNAVAILABLE)));
-    assert!(!super::request::is_retryable_mixer_http_status(false, Some(StatusCode::SERVICE_UNAVAILABLE)));
-    assert!(!super::request::is_retryable_mixer_http_status(true, Some(StatusCode::FORBIDDEN)));
-    assert!(!super::request::is_retryable_mixer_http_status(true, None), "transport errors have no origin status");
+    let is_retryable = super::request::is_retryable_mixer_http_status;
+    assert!(is_retryable(true, Some(StatusCode::SERVICE_UNAVAILABLE)));
+    assert!(!is_retryable(false, Some(StatusCode::SERVICE_UNAVAILABLE)));
+    assert!(!is_retryable(true, Some(StatusCode::FORBIDDEN)));
+    assert!(!is_retryable(true, None), "transport errors have no origin status");
 }
 
 #[tokio::test]

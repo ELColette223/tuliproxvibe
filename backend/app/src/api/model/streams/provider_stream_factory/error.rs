@@ -69,11 +69,7 @@ pub(super) fn should_reject_success_response_content_type(
 #[derive(Debug)]
 pub(super) enum ProviderStreamRequestFailure {
     HlsStatus { status: StatusCode, headers: Vec<(String, String)> },
-    Status {
-        status: StatusCode,
-        provider_error_class: &'static str,
-        serve_channel_unavailable: bool,
-    },
+    Status { status: StatusCode, provider_error_class: &'static str, serve_channel_unavailable: bool },
     MixerRetryableStatus { status: StatusCode },
 }
 
@@ -107,14 +103,18 @@ impl ProviderStreamPreparationError {
 impl ProviderStreamRequestFailure {
     pub(super) fn status(&self) -> StatusCode {
         match self {
-            Self::Status { status, .. } | Self::HlsStatus { status, .. } | Self::MixerRetryableStatus { status } => *status,
+            Self::Status { status, .. } | Self::HlsStatus { status, .. } | Self::MixerRetryableStatus { status } => {
+                *status
+            }
         }
     }
 
     pub(super) fn provider_error_class(&self) -> &'static str {
         match self {
             Self::Status { provider_error_class, .. } => provider_error_class,
-            Self::HlsStatus { status, .. } | Self::MixerRetryableStatus { status } => classify_provider_status_error(*status),
+            Self::HlsStatus { status, .. } | Self::MixerRetryableStatus { status } => {
+                classify_provider_status_error(*status)
+            }
         }
     }
 
