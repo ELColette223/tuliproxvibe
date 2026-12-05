@@ -30,7 +30,23 @@ impl MixerProbeMeasurement {
 
 #[cfg(test)]
 mod tests {
-    use super::{MixerProbeMeasurement, MixerQosClass};
+    use super::{MixerProbeCache, MixerProbeMeasurement, MixerProbeResult, MixerQosClass};
+
+    #[test]
+    fn probe_cache_uses_a_fresh_result_for_the_same_candidate_and_profile() {
+        let mut cache = MixerProbeCache::default();
+        let result = MixerProbeResult {
+            measurement: MixerProbeMeasurement { throughput_bps: 6_000_000, required_bitrate_bps: Some(3_000_000), ttff_ms: 50 },
+            bytes_sampled: 1_500_000,
+            redirects_followed: 1,
+            measured_at_ms: 1_000,
+        };
+        cache.insert("provider-a", "100", "live", result.clone());
+
+        assert_eq!(cache.get_fresh("provider-a", "100", "live", 1_500, 1_000), Some(&result));
+        assert_eq!(cache.get_fresh("provider-a", "100", "live", 2_001, 1_000), None);
+        assert_eq!(cache.get_fresh("provider-a", "200", "live", 1_500, 1_000), None);
+    }
 
     #[test]
     fn probe_classification_prioritizes_throughput_over_latency() {
