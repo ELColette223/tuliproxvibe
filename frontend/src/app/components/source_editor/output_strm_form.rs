@@ -1,6 +1,6 @@
 use crate::{
     app::components::{
-        build_options, config::HasFormData, select::Select, selection_parse_first, BlockId, BlockInstance, Card,
+        build_options, config::HasFormData, select::Select, selection_parse_first, BlockFormToken, BlockInstance, Card,
         DropDownSelection, EditMode, FilterInput, IconButton, Panel, SourceEditorContext, TextButton,
     },
     config_field, config_field_bool, config_field_child, config_field_optional, edit_field_bool,
@@ -97,7 +97,7 @@ generate_form_reducer!(
 
 #[derive(Properties, PartialEq, Clone)]
 pub struct StrmTargetOutputViewProps {
-    pub(crate) block_id: BlockId,
+    pub(crate) form_token: BlockFormToken,
     pub(crate) output: Option<Rc<StrmTargetOutputDto>>,
     #[prop_or(true)]
     pub(crate) allow_write: bool,
@@ -249,12 +249,12 @@ pub fn StrmTargetOutputView(props: &StrmTargetOutputViewProps) -> Html {
     let handle_apply = {
         let source_editor_ctx = source_editor_ctx.clone();
         let output_form_state = output_form_state.clone();
-        let block_id = props.block_id;
+        let form_token = props.form_token;
         Callback::from(move |_| {
             let output = output_form_state.data().clone();
             source_editor_ctx
                 .on_form_change
-                .emit((block_id, BlockInstance::Output(Rc::new(TargetOutputDto::Strm(output)))));
+                .emit((form_token, BlockInstance::Output(Rc::new(TargetOutputDto::Strm(output)))));
             source_editor_ctx.edit_mode.set(EditMode::Inactive);
         })
     };

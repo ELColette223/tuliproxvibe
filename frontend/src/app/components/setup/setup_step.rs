@@ -23,7 +23,7 @@ pub fn Setup() -> Html {
     let setup_password = use_state(String::new);
     let setup_password_repeat = use_state(String::new);
     let config_forms = use_state(SetupConfigFormState::default);
-    let sources = use_state(|| config_ctx.config.as_ref().map_or_else(Default::default, |cfg| cfg.sources.clone()));
+    let sources = use_state(|| config_ctx.config.as_ref().map(|cfg| cfg.sources.clone()));
     let api_users = use_state(|| config_ctx.api_proxy.as_ref().map_or_else(Vec::new, |cfg| cfg.user.clone()));
     let is_submitting = use_state(|| false);
     let is_completed = use_state(|| false);
@@ -50,10 +50,8 @@ pub fn Setup() -> Html {
     {
         let sources = sources.clone();
         use_effect_with(config_ctx.config.clone(), move |cfg| {
-            if let Some(app_cfg) = cfg {
-                if sources.inputs.is_empty() && sources.sources.is_empty() {
-                    sources.set(app_cfg.sources.clone());
-                }
+            if let Some(app_cfg) = cfg.as_ref().filter(|_| sources.is_none()) {
+                sources.set(Some(app_cfg.sources.clone()));
             }
             || ()
         });
@@ -71,11 +69,16 @@ pub fn Setup() -> Html {
         });
     }
 
+    // Do not let sidebar navigation bypass the Sources step before the draft is loaded.
+    let unlocked_through = if sources.is_none() && max_unlocked_step.index() > SetupStep::Sources.index() {
+        SetupStep::Sources
+    } else {
+        *max_unlocked_step
+    };
     let handle_sidebar_nav = {
         let active_step = active_step.clone();
-        let max_unlocked_step = max_unlocked_step.clone();
         Callback::from(move |target_step: SetupStep| {
-            if target_step.index() <= max_unlocked_step.index() {
+            if target_step.index() <= unlocked_through.index() {
                 active_step.set(target_step);
             }
         })
@@ -140,7 +143,7 @@ pub fn Setup() -> Html {
                         {
                             for SetupStep::visible(plugin_step).into_iter().enumerate().map(|(index, step)| {
                                 let is_active = step == *active_step;
-                                let is_unlocked = step.index() <= max_unlocked_step.index();
+                                let is_unlocked = step.index() <= unlocked_through.index();
                                 let onclick = {
                                     let handle_sidebar_nav = handle_sidebar_nav.clone();
                                     Callback::from(move |_| handle_sidebar_nav.emit(step))

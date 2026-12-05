@@ -1450,14 +1450,18 @@ Target publication, playback selection, or runtime fallback and adds no configur
 #### Saving Mixer Sources in the Web UI Source Editor
 
 The Source Editor keeps a Mixer-bearing Source together when you edit its Targets or outputs. It preserves the ordered
-input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A separate Source
-with the same inputs stays separate. Sources without Mixers still save as one Source per Target.
+input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A Source that
+already had no Targets stays in its original order. A separate Source with the same inputs stays separate. Sources
+without Mixers still save as one Source per Target.
 
 Save is blocked if you change a protected Target's input connections, rename or replace any of the Source's original
 input blocks, delete its last original Target, or duplicate a Mixer-bound Target. Reusing the original input name on a
 new block does not restore the original connection. Correct the graph before saving; use `source.yml` for deliberate
-changes to Mixer definitions or bindings. In Setup, an invalid edit blocks forward navigation until corrected or
-until you leave the Sources step and discard the invalid edit.
+changes to Mixer definitions or bindings.
+
+A graph reload or block deletion closes open edit forms; reopen the form on the current block. In Setup, the Sources
+step waits for the server draft before enabling editing or Next. A delivered empty draft is valid for a fresh install.
+An invalid edit blocks forward navigation until corrected or until you leave the Sources step and discard the invalid edit.
 
 ### 3.3 `targets`
 

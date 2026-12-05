@@ -238,7 +238,8 @@ pub struct SetupContext {
     pub setup_password: UseStateHandle<String>,
     pub setup_password_repeat: UseStateHandle<String>,
     pub config_forms: UseStateHandle<SetupConfigFormState>,
-    pub sources: UseStateHandle<SourcesConfigDto>,
+    /// `None` until the server supplies the Setup draft; `Some(empty)` is a valid fresh install.
+    pub sources: UseStateHandle<Option<SourcesConfigDto>>,
     pub api_users: UseStateHandle<Vec<TargetUserDto>>,
     /// A plugin contributes a wizard step, so the plugin step is part of the wizard.
     pub plugin_step: bool,

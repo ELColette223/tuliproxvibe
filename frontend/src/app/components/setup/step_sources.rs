@@ -8,33 +8,43 @@ use crate::{
         context::ConfigContext,
     },
     hooks::use_service_context,
+    i18n::use_translation,
 };
-use shared::model::SourcesConfigDto;
+use shared::model::{AppConfigDto, SourcesConfigDto};
 use std::rc::Rc;
 use yew::prelude::*;
+
+fn source_editor_config(draft: Option<AppConfigDto>) -> ConfigContext {
+    ConfigContext {
+        api_proxy: draft.as_ref().and_then(|cfg| cfg.api_proxy.as_ref()).map(|api_proxy| Rc::new(api_proxy.clone())),
+        config: draft.map(Rc::new),
+    }
+}
 
 #[component]
 pub fn SourcesStep() -> Html {
     let setup_ctx = use_context::<SetupContext>().expect("Setup context not found");
     let config_ctx = use_context::<ConfigContext>().expect("ConfigContext not found");
     let services = use_service_context();
+    let translate = use_translation();
 
-    let local_app_config = use_memo(
+    let local_config_context = use_memo(
         (config_ctx.clone(), (*setup_ctx.config_forms).clone(), (*setup_ctx.sources).clone()),
-        |(config_ctx, form_state, sources)| build_setup_app_config(config_ctx, form_state, sources.clone()),
+        |(config_ctx, form_state, sources)| {
+            source_editor_config(
+                sources.as_ref().map(|draft| build_setup_app_config(config_ctx, form_state, draft.clone())),
+            )
+        },
     );
 
-    let local_config_context = ConfigContext {
-        config: Some(Rc::new((*local_app_config).clone())),
-        api_proxy: local_app_config.api_proxy.as_ref().map(|api_proxy| Rc::new(api_proxy.clone())),
-    };
+    let draft_ready = local_config_context.config.is_some();
     let source_error = use_state(|| None::<String>);
     let handle_sources_change = {
         let setup_ctx = setup_ctx.clone();
         let source_error = source_error.clone();
         Callback::from(move |result: Result<SourcesConfigDto, String>| match result {
             Ok(sources) => {
-                setup_ctx.sources.set(sources);
+                setup_ctx.sources.set(Some(sources));
                 source_error.set(None);
             }
             Err(error) => {
@@ -62,8 +72,8 @@ pub fn SourcesStep() -> Html {
             if source_error.is_some() {
                 return;
             }
-            let mut app_config =
-                build_setup_app_config(&config_ctx, &setup_ctx.config_forms, (*setup_ctx.sources).clone());
+            let Some(sources) = setup_ctx.sources.as_ref() else { return };
+            let mut app_config = build_setup_app_config(&config_ctx, &setup_ctx.config_forms, sources.clone());
             for warning in collect_setup_warnings(&app_config) {
                 services.toastr.warning(warning);
             }
@@ -91,11 +101,15 @@ pub fn SourcesStep() -> Html {
                         {"Step 13/16: configure source.yml using the source editor."}
                     </span>
                 </div>
-                <div class="tp__setup__source-editor-wrap">
-                    <ContextProvider<ConfigContext> context={local_config_context}>
-                        <SourceEditor show_save_button={false} on_sources_change={Some(handle_sources_change)} />
-                    </ContextProvider<ConfigContext>>
-                </div>
+                if draft_ready {
+                    <div class="tp__setup__source-editor-wrap">
+                        <ContextProvider<ConfigContext> context={(*local_config_context).clone()}>
+                            <SourceEditor show_save_button={false} on_sources_change={Some(handle_sources_change)} />
+                        </ContextProvider<ConfigContext>>
+                    </div>
+                } else {
+                    <p role="status">{ translate.t("LABEL.LOADING") }</p>
+                }
                 if let Some(error) = source_error.as_ref() {
                     <p class="tp__input-error" role="alert">{ error.clone() }</p>
                 }
@@ -112,11 +126,51 @@ pub fn SourcesStep() -> Html {
                         name="setup_sources_next"
                         icon="ArrowRight"
                         title={"Next: ApiUsers"}
-                        disabled={source_error.is_some()}
+                        disabled={!draft_ready || source_error.is_some()}
                         onclick={handle_next}
                     />
                 </div>
             </Card>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::model::{ConfigSourceDto, MixerDto};
+
+    #[test]
+    fn setup_source_editor_waits_for_delayed_mixer_draft() {
+        let initial = source_editor_config(None);
+        assert!(initial.config.is_none(), "a pending fetch must not mount the editor with an empty graph");
+
+        let mixer = MixerDto { name: "delivered mixer".into(), ..Default::default() };
+        let draft = AppConfigDto {
+            sources: SourcesConfigDto {
+                inputs: vec![shared::model::ConfigInputDto { name: "input".into(), ..Default::default() }],
+                sources: vec![ConfigSourceDto {
+                    inputs: vec!["input".into()],
+                    targets: vec![shared::model::ConfigTargetDto {
+                        name: "bound".into(),
+                        mixer: Some(mixer.name.clone()),
+                        ..Default::default()
+                    }],
+                    mixers: vec![mixer.clone()],
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let delivered = source_editor_config(Some(draft));
+        let config = delivered.config.unwrap();
+        assert_eq!(config.sources.sources[0].mixers, [mixer]);
+        assert_eq!(config.sources.sources[0].targets[0].mixer.as_deref(), Some("delivered mixer"));
+    }
+
+    #[test]
+    fn setup_source_editor_accepts_delivered_default_draft() {
+        let delivered = source_editor_config(Some(AppConfigDto::default()));
+        assert_eq!(delivered.config.unwrap().sources, SourcesConfigDto::default());
     }
 }
