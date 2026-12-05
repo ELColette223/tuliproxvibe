@@ -45,10 +45,13 @@ async fn probe_status(router: &Router, bearer: Option<&str>, revision: Option<&s
 async fn mixer_probe_route_is_authenticated_and_requires_source_write() {
     let config = secured_config();
     let reader = token(&config, "mixer-reader", Permission::SourceRead);
+    let config_writer = token(&config, "mixer-config-writer", Permission::ConfigWrite);
     let state = create_test_app_state(config);
     let router = v1_api_config_register_with_permissions(&state).with_state(state);
     assert_eq!(probe_status(&router, None, None, CANDIDATE).await, StatusCode::UNAUTHORIZED);
-    assert_eq!(probe_status(&router, Some(&reader), None, CANDIDATE).await, StatusCode::FORBIDDEN);
+    for bearer in [&reader, &config_writer] {
+        assert_eq!(probe_status(&router, Some(bearer), None, CANDIDATE).await, StatusCode::FORBIDDEN);
+    }
 
     let state = create_test_app_state(Config::default());
     let public_router = v1_api_config_register(Router::new()).with_state(state);
