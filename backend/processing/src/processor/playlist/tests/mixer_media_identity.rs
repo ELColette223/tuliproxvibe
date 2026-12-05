@@ -47,6 +47,30 @@ fn episode(series: &str, season: u32, episode: u32, tmdb: Option<u32>) -> Playli
 }
 
 #[test]
+fn mixer_media_catalog_collapses_equivalent_vod_candidates_by_identity() {
+    let catalog = vec![
+        PlaylistGroup {
+            id: 10,
+            title: "Provider A".intern(),
+            channels: vec![video("Movie HD", Some(42), Some(2020))],
+            xtream_cluster: XtreamCluster::Video,
+        },
+        PlaylistGroup {
+            id: 20,
+            title: "Provider B".intern(),
+            channels: vec![video("Movie 4K", Some(42), Some(2020))],
+            xtream_cluster: XtreamCluster::Video,
+        },
+    ];
+
+    let catalog = mixer_media_catalog(catalog);
+
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0].channels.len(), 1);
+    assert_eq!(catalog[0].channels[0].header.name.as_ref(), "Movie HD");
+}
+
+#[test]
 fn mixer_media_identity_prefers_tmdb_and_falls_back_to_normalized_metadata() {
     assert_eq!(mixer_media_identity(&video("Movie [4K]", Some(42), Some(2020))), Some("vod:tmdb:42".to_string()));
     assert_eq!(
