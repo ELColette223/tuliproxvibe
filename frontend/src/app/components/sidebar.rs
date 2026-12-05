@@ -172,6 +172,10 @@ fn nav_sections(access: &NavAccess) -> Vec<NavSection> {
                 (access.config_read, NavEntry::new(ViewType::Plans, "Group", "LABEL.PLANS")),
                 (access.source_read, NavEntry::new(ViewType::SourceEditor, "SourceEditor", "LABEL.SOURCE_EDITOR")),
                 (access.playlist_read, NavEntry::new(ViewType::FailoverGroups, "Failover", "LABEL.FAILOVER_GROUPS")),
+                (
+                    access.source_read && access.playlist_read,
+                    NavEntry::new(ViewType::MixerCheckout, "PlaylistAdd", "MIXER_CHECKOUT.TITLE"),
+                ),
             ],
         ),
         nav_section(
@@ -575,6 +579,7 @@ mod tests {
                 ViewType::Plans,
                 ViewType::SourceEditor,
                 ViewType::FailoverGroups,
+                ViewType::MixerCheckout,
                 ViewType::PlaylistUpdate,
                 ViewType::PlaylistStats,
                 ViewType::PlaylistExplorer,
@@ -586,6 +591,15 @@ mod tests {
         );
         let titles: Vec<_> = sections.iter().map(|section| section.title_key).collect();
         assert_eq!(titles, vec![None, Some("LABEL.SETTINGS"), Some("LABEL.PLAYLIST"), Some("LABEL.RECORDING")]);
+    }
+
+    #[test]
+    fn mixer_checkout_sidebar_requires_both_reads() {
+        for (source_read, playlist_read) in [(true, true), (true, false), (false, true), (false, false)] {
+            let access = NavAccess { source_read, playlist_read, ..NavAccess::default() };
+            let views = views(&nav_sections(&access));
+            assert_eq!(views.iter().any(|view| view.as_str() == "mixer_checkout"), source_read && playlist_read);
+        }
     }
 
     #[test]

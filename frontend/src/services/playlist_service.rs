@@ -242,6 +242,13 @@ impl PlaylistService {
         }
     }
 
+    /// Read the existing persisted Live catalog for one registered input, without Explorer overlays.
+    pub(crate) async fn get_saved_live_input(&self, input: &str) -> Result<Vec<UiPlaylistItem>, Error> {
+        post_scoped(&self.playlist_api_live_path, &PlaylistRequest::Input(input.to_owned()), None, Some(Encoding::Cbor))
+            .await
+            .map(Option::unwrap_or_default)
+    }
+
     pub async fn get_playlist_categories(
         &self,
         playlist_request: &PlaylistRequest,

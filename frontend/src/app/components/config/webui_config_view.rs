@@ -130,10 +130,12 @@ pub fn WebUiConfigView() -> Html {
             label: html! { translate.t("LABEL.LAST_PAGE") },
             selected: landing_page.is_none(),
         }];
-        options.extend(ViewType::iter().map(|view_type| DropDownOption {
-            id: view_type.to_string(),
-            label: html! { translate.t(&format!("LABEL.VIEW_TYPE_{}", view_type.to_string().to_uppercase()))},
-            selected: *landing_page == Some(view_type),
+        options.extend(ViewType::iter().filter(|view_type| *view_type != ViewType::MixerCheckout).map(|view_type| {
+            DropDownOption {
+                id: view_type.to_string(),
+                label: html! { translate.t(&format!("LABEL.VIEW_TYPE_{}", view_type.to_string().to_uppercase()))},
+                selected: *landing_page == Some(view_type),
+            }
         }));
         options
     });
