@@ -10,6 +10,12 @@
 
 pub mod response_macros;
 
+mod mixer_probe;
+pub use mixer_probe::{
+    MixerEnrichedProbeResult, MixerFfprobeMetadata, MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache,
+    MixerProbeError, MixerProbeKey, MixerProbeMeasurement, MixerProbeResult, MixerQosClass,
+};
+
 pub mod model;
 pub mod scripting;
 pub mod utils;
