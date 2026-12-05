@@ -583,6 +583,7 @@ mod tests {
             .collect(),
             sources: vec![ConfigSourceDto {
                 inputs: vec!["input-41".intern(), "input-7".intern(), "input-3".intern()],
+                mixers: Vec::new(),
                 targets: vec![ConfigTargetDto { id: 20, name: "target".to_owned(), ..ConfigTargetDto::default() }],
             }],
             ..SourcesConfigDto::default()

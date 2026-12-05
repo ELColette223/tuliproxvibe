@@ -1273,6 +1273,8 @@ mod tests {
                 group_lookup: build_group_lookup(&inputs),
                 inputs,
                 sources: vec![],
+                mixers: vec![],
+                target_mixers: std::collections::HashMap::new(),
             };
             Arc::new(AppConfig {
                 config: Arc::new(ArcSwap::from_pointee(Config::default())),

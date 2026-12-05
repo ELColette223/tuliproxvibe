@@ -1532,6 +1532,7 @@ mod tests {
                 }],
                 sources: vec![shared::model::ConfigSourceDto {
                     inputs: vec![Arc::from("secret-provider")],
+                    mixers: Vec::new(),
                     targets: vec![shared::model::ConfigTargetDto {
                         id: 1,
                         enabled: false,
@@ -1691,6 +1692,7 @@ mod tests {
             }],
             sources: vec![shared::model::ConfigSourceDto {
                 inputs: vec!["input1".into()],
+                mixers: Vec::new(),
                 targets: vec![shared::model::ConfigTargetDto {
                     id: 1,
                     name: "target_1".to_string(),

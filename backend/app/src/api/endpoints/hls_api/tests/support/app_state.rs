@@ -14,6 +14,7 @@ use super::{
     },
     response_body, test_fingerprint,
 };
+use std::collections::HashMap;
 
 pub(in crate::api::endpoints::hls_api::tests) fn path_has_extension(path: &str, extension: &str) -> bool {
     std::path::Path::new(path).extension().is_some_and(|actual| actual.eq_ignore_ascii_case(extension))
@@ -173,6 +174,8 @@ pub(in crate::api::endpoints::hls_api::tests) fn store_test_sources_with_target(
         group_lookup: build_group_lookup(&inputs),
         inputs,
         sources: vec![ConfigSource { inputs: vec![Arc::clone(&input.name)], targets: vec![Arc::new(target)] }],
+        mixers: vec![],
+        target_mixers: HashMap::new(),
         templates: None,
     }));
 }
@@ -284,6 +287,8 @@ pub(in crate::api::endpoints::hls_api::tests) fn test_app_state_with_hls_proxy_a
             group_lookup: build_group_lookup(&inputs),
             inputs,
             sources: vec![],
+            mixers: vec![],
+            target_mixers: HashMap::new(),
             templates: None,
         }));
     }

@@ -1370,7 +1370,38 @@ sources:
 
 > **Note:** The `inputs` list only references previously defined input names. It does not define input behavior itself.
 
-### 3.2 `targets`
+### 3.2 Mixer contract (`mixers`)
+
+`mixers` is a source-local configuration contract for the Mixer workflow. It is separate from the Source Editor's
+Targets: it records named live mixes, their ordered input/stream candidates, and custom categories without replacing
+or changing a target's output configuration. Runtime channel selection, QoS probes, VOD/Series unification, and the
+checkout UI are added in later Mixer stages.
+
+```yaml
+sources:
+  - inputs: [provider-a]
+    mixers:
+      - name: Sports Mix
+        live:
+          - name: Sports
+            candidates:
+              - input: provider-a
+                stream_id: "100"
+        categories:
+          - name: Sports
+            channels: [Sports]
+    targets:
+      - name: household
+        mixer: Sports Mix
+        output:
+          - type: xtream
+```
+
+`candidates[].input` references an existing configured input name and `stream_id` is the upstream Xtream stream ID.
+The optional target `mixer` name is persisted with the target while a missing value preserves normal source input
+behavior. This initial contract alone does not create a new output type or a new public Xtream endpoint.
+
+### 3.3 `targets`
 
 A `target` defines the final transformed playlist that clients consume.
 Tuliprox supports multiple targets per source, and each target can export to multiple output formats simultaneously.
@@ -1424,6 +1455,7 @@ sources:
 | :----------------- | :------------ | :------: | :-------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `enabled`          | Bool          | No       | `true`    | If set to `false`, Tuliprox skips building this target during normal processing. This reduces CPU, disk, and upstream workload, but the target can still be selected explicitly via CLI target execution if matched by `-t`. |
 | `name`             | String        | No       | `default` | Logical target name. If not `default`, it must be unique. Unique names are important for selective execution (`-t <target_name>`) and for clearly separating output identities in Tuliprox's processing pipeline.            |
+| mixer              | String        | No       |           | Optional source-local Mixer; preserves target output configuration.                                                                                                                                                          |
 | `processing_order` | Enum          | No       | `frm`     | Defines execution order for **F**ilter, **R**ename, and **M**ap. This directly changes which intermediate state downstream steps operate on and can therefore materially alter the final playlist result.                    |
 | `filter`           | String or Map | No       |           | Optional target filter. A string is the backward-compatible `processing` filter. A map can define optional `processing` and `persist` stages.                                                                                |
 | `rename`           | List          | No       |           | Regex-based transformations applied to selected fields. This is commonly used to normalize channel/group labels before sorting, mapping, or export.                                                                          |

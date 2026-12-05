@@ -485,7 +485,8 @@ fn editor_state_to_sources_config(base_sources: &SourcesConfigDto, editor_state:
     let target_blocks: Vec<&Block> = editor_state.blocks.iter().filter(|b| b.block_type.is_target()).collect();
     for target_block in target_blocks {
         if let BlockInstance::Target(target_dto) = &target_block.instance {
-            let mut source_dto = ConfigSourceDto { targets: vec![(**target_dto).clone()], inputs: Vec::new() };
+            let mut source_dto =
+                ConfigSourceDto { mixers: Vec::new(), targets: vec![(**target_dto).clone()], inputs: Vec::new() };
 
             // map incoming input links to input names
             for conn in &editor_state.connections {

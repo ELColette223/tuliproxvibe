@@ -529,6 +529,7 @@ mod tests {
     fn mk_source(inputs: &[&str], targets: &[&str]) -> ConfigSourceDto {
         ConfigSourceDto {
             inputs: inputs.iter().map(|s| (*s).to_string().into()).collect(),
+            mixers: Vec::new(),
             targets: targets
                 .iter()
                 .map(|s| ConfigTargetDto { id: 0, name: (*s).to_string(), ..Default::default() })

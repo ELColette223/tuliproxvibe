@@ -240,6 +240,8 @@ fn resolve_provider_url_passthrough_for_ambiguous_target_request() {
         group_lookup: build_group_lookup(&inputs),
         inputs,
         sources: vec![source],
+        mixers: vec![],
+        target_mixers: std::collections::HashMap::new(),
         templates: None,
     };
 

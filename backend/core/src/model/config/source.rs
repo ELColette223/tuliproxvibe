@@ -4,7 +4,7 @@ use parking_lot::RwLock;
 use shared::{
     error::TuliproxError,
     model::{
-        provider_saturation::build_group_lookup, ConfigProviderDto, ConfigSourceDto, DnsPrefer, DnsScheme,
+        provider_saturation::build_group_lookup, ConfigProviderDto, ConfigSourceDto, DnsPrefer, DnsScheme, MixerDto,
         OnConnectErrorPolicy, OnResolveErrorPolicy, PatternTemplate, PlaylistUpdateInputDto, PlaylistUpdateScopeDto,
         PlaylistUpdateSourceDto, PlaylistUpdateTargetDto, ProviderUrlSelectionPolicy, SourcesConfigDto,
     },
@@ -377,6 +377,25 @@ impl ConfigProvider {
 }
 
 #[derive(Debug, Clone)]
+pub struct ConfigMixer {
+    pub name: Arc<str>,
+    pub enabled: bool,
+    pub live: Vec<shared::model::MixerLiveChannelDto>,
+    pub categories: Vec<shared::model::MixerCategoryDto>,
+}
+
+impl From<&MixerDto> for ConfigMixer {
+    fn from(dto: &MixerDto) -> Self {
+        Self {
+            name: Arc::from(dto.name.as_str()),
+            enabled: dto.enabled,
+            live: dto.live.clone(),
+            categories: dto.categories.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ConfigSource {
     pub inputs: Vec<Arc<str>>,
     pub targets: Vec<Arc<ConfigTarget>>,
@@ -415,6 +434,10 @@ pub struct SourcesConfig {
     pub provider: Vec<Arc<ConfigProvider>>,
     pub inputs: Vec<Arc<ConfigInput>>,
     pub sources: Vec<ConfigSource>,
+    /// Mixer definitions in source order, parallel to `sources`.
+    pub mixers: Vec<Vec<ConfigMixer>>,
+    /// Explicit Mixer chosen by a target name. Targets are globally unique after source preparation.
+    pub target_mixers: HashMap<String, Arc<str>>,
     /// Member name (input or alias) mapped to its main input name. Derived
     /// from `inputs` when the config is loaded; rebuild it after changing `inputs`.
     pub group_lookup: HashMap<Arc<str>, Arc<str>>,
@@ -449,6 +472,8 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
         let group_lookup = build_group_lookup(&inputs);
 
         let mut sources = Vec::new();
+        let mut mixers = Vec::new();
+        let mut target_mixers = HashMap::new();
         for source_dto in &dto.sources {
             // Validate that all input references exist
             for input_name in &source_dto.inputs {
@@ -456,10 +481,25 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
                     return Err(TuliproxError::ConfigSource(format!("Source references unknown input: {input_name}")));
                 }
             }
+            for target in &source_dto.targets {
+                if let Some(mixer) = target.mixer.as_deref() {
+                    target_mixers.insert(target.name.clone(), Arc::from(mixer));
+                }
+            }
+            mixers.push(source_dto.mixers.iter().map(ConfigMixer::from).collect());
             sources.push(ConfigSource::from(source_dto));
         }
 
-        Ok(Self { batch_files, templates: dto.templates.clone(), provider, inputs, sources, group_lookup })
+        Ok(Self {
+            batch_files,
+            templates: dto.templates.clone(),
+            provider,
+            inputs,
+            sources,
+            mixers,
+            target_mixers,
+            group_lookup,
+        })
     }
 }
 
@@ -643,8 +683,8 @@ impl SourcesConfig {
 mod tests {
     use super::{ConfigProvider, SourcesConfig};
     use shared::model::{
-        ConfigInputAliasDto, ConfigInputDto, ConfigProviderDto, ConfigSourceDto, ConfigTargetDto,
-        ProviderUrlSelectionPolicy, SourcesConfigDto,
+        ConfigInputAliasDto, ConfigInputDto, ConfigProviderDto, ConfigSourceDto, ConfigTargetDto, MixerCategoryDto,
+        MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, ProviderUrlSelectionPolicy, SourcesConfigDto,
     };
     use std::net::IpAddr;
 
@@ -664,13 +704,46 @@ mod tests {
     }
 
     #[test]
+    fn source_runtime_keeps_its_mixer_contract() {
+        let mut dto = sources_dto();
+        dto.sources = vec![ConfigSourceDto {
+            inputs: vec!["first-input".into()],
+            mixers: vec![MixerDto {
+                name: "Sports Mix".to_string(),
+                enabled: true,
+                live: vec![MixerLiveChannelDto {
+                    name: "Sports".to_string(),
+                    candidates: vec![MixerLiveCandidateDto { input: "first-input".into(), stream_id: "100".into() }],
+                }],
+                categories: vec![MixerCategoryDto { name: "Sports".to_string(), channels: vec!["Sports".to_string()] }],
+            }],
+            targets: vec![ConfigTargetDto {
+                name: "target".to_string(),
+                mixer: Some("Sports Mix".to_string()),
+                ..Default::default()
+            }],
+        }];
+
+        let sources = SourcesConfig::try_from(&dto).expect("sources load");
+        let mixer = &sources.mixers[0][0];
+        assert_eq!(mixer.name.as_ref(), "Sports Mix");
+        assert_eq!(mixer.live[0].candidates[0].stream_id.as_ref(), "100");
+        assert_eq!(sources.target_mixers.get("target").map(AsRef::as_ref), Some("Sports Mix"));
+    }
+
+    #[test]
     fn get_target_by_name_finds_targets_of_every_source() {
         let mut dto = sources_dto();
         let target = |id: u16, name: &str| ConfigTargetDto { id, name: name.to_string(), ..ConfigTargetDto::default() };
         dto.sources = vec![
-            ConfigSourceDto { inputs: vec!["first-input".into()], targets: vec![target(1, "Main TV")] },
             ConfigSourceDto {
                 inputs: vec!["first-input".into()],
+                mixers: Vec::new(),
+                targets: vec![target(1, "Main TV")],
+            },
+            ConfigSourceDto {
+                inputs: vec!["first-input".into()],
+                mixers: Vec::new(),
                 targets: vec![target(2, "Kids"), target(3, "Sport")],
             },
         ];
@@ -847,6 +920,7 @@ mod tests {
         let target = |id: u16, name: &str| ConfigTargetDto { id, name: name.to_string(), ..ConfigTargetDto::default() };
         dto.sources = vec![ConfigSourceDto {
             inputs: vec!["first-input".into()],
+            mixers: Vec::new(),
             targets: vec![target(1, "target-a"), target(2, "target-b"), target(3, "2"), target(42, "target-d")],
         }];
         let sources = SourcesConfig::try_from(&dto).expect("sources load");

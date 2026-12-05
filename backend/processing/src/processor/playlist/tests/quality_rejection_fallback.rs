@@ -6,6 +6,7 @@ use shared::model::{
     SeriesStreamDetailEpisodeProperties, SeriesStreamDetailProperties, SeriesStreamProperties, UpdateQualityPolicy,
 };
 use std::{
+    collections::HashMap,
     io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
@@ -494,6 +495,8 @@ fn install_source<E: EventSink>(
         group_lookup: build_group_lookup(&inputs),
         inputs,
         sources: vec![ConfigSource { inputs: vec![Arc::clone(&input.name)], targets: vec![Arc::clone(target)] }],
+        mixers: Vec::new(),
+        target_mixers: HashMap::new(),
     }));
 }
 

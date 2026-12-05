@@ -2,7 +2,8 @@ use crate::{
     error::TuliproxError,
     foundation::prepare_templates,
     model::{
-        config::target::ConfigTargetDto, ConfigInputDto, ConfigProviderDto, HdHomeRunDeviceOverview, PatternTemplate,
+        config::target::ConfigTargetDto, ConfigInputDto, ConfigProviderDto, HdHomeRunDeviceOverview, MixerDto,
+        PatternTemplate,
     },
     utils::{arc_str_vec_serde, is_sanitize_sensitive_info_enabled, Internable},
 };
@@ -52,6 +53,8 @@ fn duplicate_credentials_warning(
 pub struct ConfigSourceDto {
     #[serde(with = "arc_str_vec_serde")]
     pub inputs: Vec<Arc<str>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixers: Vec<MixerDto>,
     pub targets: Vec<ConfigTargetDto>,
 }
 
@@ -217,6 +220,45 @@ mod tests {
     };
 
     #[test]
+    fn mixer_source_yaml_round_trips_without_replacing_target_output() {
+        let yaml = r#"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: https://provider.example
+    username: user
+    password: pass
+sources:
+  - inputs: [provider-a]
+    mixers:
+      - name: Sports Mix
+        enabled: true
+        live:
+          - name: Sports
+            candidates:
+              - input: provider-a
+                stream_id: "100"
+        categories:
+          - name: Sports
+            channels: [Sports]
+    targets:
+      - name: target
+        mixer: Sports Mix
+        output:
+          - type: xtream
+"#;
+        let parsed: SourcesConfigDto = serde_saphyr::from_str(yaml).expect("mixer source should parse");
+        let candidate = &parsed.sources[0].mixers[0].live[0].candidates[0];
+        assert_eq!(candidate.input.as_ref(), "provider-a");
+        assert_eq!(candidate.stream_id.as_ref(), "100");
+        assert_eq!(parsed.sources[0].targets[0].mixer.as_deref(), Some("Sports Mix"));
+        let serialized = serde_saphyr::to_string(&parsed).expect("mixer source should serialize");
+        assert!(serialized.contains("type: xtream"));
+        let reparsed: SourcesConfigDto = serde_saphyr::from_str(&serialized).expect("serialized source should parse");
+        assert_eq!(reparsed, parsed);
+    }
+
+    #[test]
     fn legacy_source_yaml_without_update_quality_round_trips_with_disabled_defaults() {
         let yaml = r"
 inputs:
@@ -358,10 +400,12 @@ sources: []
             sources: vec![
                 ConfigSourceDto {
                     inputs: vec!["input-a".intern()],
+                    mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { name: "default".to_string(), ..Default::default() }],
                 },
                 ConfigSourceDto {
                     inputs: vec!["input-b".intern()],
+                    mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { name: "default".to_string(), ..Default::default() }],
                 },
             ],
@@ -377,6 +421,7 @@ sources: []
             inputs: vec![ConfigInputDto { name: "shared-name".intern(), ..Default::default() }],
             sources: vec![ConfigSourceDto {
                 inputs: vec!["shared-name".intern()],
+                mixers: Vec::new(),
                 targets: vec![ConfigTargetDto { name: "shared-name".to_string(), ..Default::default() }],
             }],
             ..Default::default()
@@ -412,6 +457,7 @@ sources: []
             }],
             sources: vec![ConfigSourceDto {
                 inputs: vec!["input_1".intern()],
+                mixers: Vec::new(),
                 targets: vec![ConfigTargetDto {
                     name: "target_1".to_string(),
                     filter: "!FILTER_NAME!".into(),

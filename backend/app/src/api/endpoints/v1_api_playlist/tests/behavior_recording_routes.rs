@@ -111,6 +111,8 @@ fn recording_target_resolution_uses_stable_name_and_input_across_runtime_ids() {
                     targets: vec![target(later_target_id, "stable-target")],
                 },
             ],
+            mixers: vec![],
+            target_mixers: std::collections::HashMap::new(),
             templates: None,
         }
     };
