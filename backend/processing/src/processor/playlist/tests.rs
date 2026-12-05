@@ -21,6 +21,8 @@ mod mapping_stage;
 
 mod mixer_live_catalog;
 
+mod mixer_media_identity;
+
 mod mixer_selection;
 
 mod curation_effect_gate;
