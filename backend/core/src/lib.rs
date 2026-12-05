@@ -12,8 +12,8 @@ pub mod response_macros;
 
 mod mixer_probe;
 pub use mixer_probe::{
-    MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache, MixerProbeError, MixerProbeMeasurement, MixerProbeResult,
-    MixerQosClass,
+    MixerEnrichedProbeResult, MixerFfprobeMetadata, MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache,
+    MixerProbeError, MixerProbeMeasurement, MixerProbeResult, MixerQosClass,
 };
 
 pub mod model;
