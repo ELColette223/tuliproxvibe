@@ -1,6 +1,6 @@
 use crate::{
     app::components::{
-        build_options, config::HasFormData, select::Select, selection_parse_first, BlockId, BlockInstance, Card,
+        build_options, config::HasFormData, select::Select, selection_parse_first, BlockFormToken, BlockInstance, Card,
         DropDownSelection, EditMode, FilterInput, IconButton, Panel, SourceEditorContext, TextButton, TitledCard,
         TraktChartItemForm, TraktListItemForm,
     },
@@ -126,7 +126,7 @@ generate_form_reducer!(
 
 #[derive(Properties, PartialEq, Clone)]
 pub struct XtreamTargetOutputViewProps {
-    pub(crate) block_id: BlockId,
+    pub(crate) form_token: BlockFormToken,
     pub(crate) output: Option<Rc<XtreamTargetOutputDto>>,
     #[prop_or(true)]
     pub(crate) allow_write: bool,
@@ -663,7 +663,7 @@ pub fn XtreamTargetOutputView(props: &XtreamTargetOutputViewProps) -> Html {
         let trakt_api_state = trakt_api_state.clone();
         let trakt_lists_state = trakt_lists_state.clone();
         let trakt_charts_state = trakt_charts_state.clone();
-        let block_id = props.block_id;
+        let form_token = props.form_token;
         Callback::from(move |_| {
             let mut output = output_form_state.data().clone();
 
@@ -682,7 +682,7 @@ pub fn XtreamTargetOutputView(props: &XtreamTargetOutputViewProps) -> Html {
 
             source_editor_ctx
                 .on_form_change
-                .emit((block_id, BlockInstance::Output(Rc::new(TargetOutputDto::Xtream(output)))));
+                .emit((form_token, BlockInstance::Output(Rc::new(TargetOutputDto::Xtream(output)))));
             source_editor_ctx.edit_mode.set(EditMode::Inactive);
         })
     };

@@ -89,7 +89,7 @@ pub fn ConfigStep(props: &ConfigStepProps) -> Html {
     };
 
     let local_app_config = use_memo(
-        (config_ctx.clone(), (*setup_ctx.config_forms).clone(), (*setup_ctx.sources).clone()),
+        (config_ctx.clone(), (*setup_ctx.config_forms).clone(), (*setup_ctx.sources).clone().unwrap_or_default()),
         |(config_ctx, form_state, sources)| build_setup_app_config(config_ctx, form_state, sources.clone()),
     );
 
@@ -108,8 +108,11 @@ pub fn ConfigStep(props: &ConfigStepProps) -> Html {
         let config_ctx = config_ctx.clone();
         let services = services.clone();
         Callback::from(move |_| {
-            let mut app_config =
-                build_setup_app_config(&config_ctx, &setup_ctx.config_forms, (*setup_ctx.sources).clone());
+            let mut app_config = build_setup_app_config(
+                &config_ctx,
+                &setup_ctx.config_forms,
+                (*setup_ctx.sources).clone().unwrap_or_default(),
+            );
             for warning in collect_setup_warnings(&app_config) {
                 services.toastr.warning(warning);
             }

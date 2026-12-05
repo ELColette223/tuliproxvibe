@@ -40,6 +40,7 @@ pub fn FinishStep() -> Html {
         })
     };
 
+    let sources = setup_ctx.sources.as_ref();
     let handle_submit = {
         let setup_ctx = setup_ctx.clone();
         let config_ctx = config_ctx.clone();
@@ -58,8 +59,8 @@ pub fn FinishStep() -> Html {
                 return;
             }
 
-            let mut app_config =
-                build_setup_app_config(&config_ctx, &setup_ctx.config_forms, (*setup_ctx.sources).clone());
+            let Some(sources) = setup_ctx.sources.as_ref() else { return };
+            let mut app_config = build_setup_app_config(&config_ctx, &setup_ctx.config_forms, sources.clone());
             apply_setup_api_users(&mut app_config, setup_ctx.api_users.as_ref());
             for warning in collect_setup_warnings(&app_config) {
                 services.toastr.warning(warning);
@@ -134,11 +135,11 @@ pub fn FinishStep() -> Html {
                         </div>
                         <div>
                             <strong>{format!("{}: ", translate.t("LABEL.INPUTS"))}</strong>
-                            {setup_ctx.sources.inputs.len()}
+                            {sources.map_or(0, |draft| draft.inputs.len())}
                         </div>
                         <div>
                             <strong>{format!("{}: ", translate.t("LABEL.SOURCES"))}</strong>
-                            {setup_ctx.sources.sources.len()}
+                            {sources.map_or(0, |draft| draft.sources.len())}
                         </div>
                         <div>
                             <strong>{format!("{}: ", translate.t(LABEL_SETUP_API_USERS))}</strong>
@@ -189,7 +190,7 @@ pub fn FinishStep() -> Html {
                                 translate.t(LABEL_SETUP_FINISH)
                             }
                         }
-                        disabled={*setup_ctx.is_submitting || *setup_ctx.is_completed}
+                        disabled={sources.is_none() || *setup_ctx.is_submitting || *setup_ctx.is_completed}
                         onclick={handle_submit}
                     />
                 </div>

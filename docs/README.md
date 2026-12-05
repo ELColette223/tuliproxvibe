@@ -2,11 +2,13 @@
 
 - [Book contents](src/SUMMARY.md): full navigation for operation, configuration, and development.
 - [Source and target configuration](src/configuration/source.md): Xtream and Xtream Batch accounts, Jellyfin/Emby catalogs,
-  provider failover, and output formats.
+  provider failover, output formats, and Source Editor save rules for Mixers.
 - [Main configuration](src/configuration/config.md): API, proxy, logging, schedules, messaging, and web UI.
 - [Connection handling internals](src/configuration/connection-handling-runtime-internals.md): playback and Mixer probe
   provider admission.
 - [REST API cookbook](src/rest-api-cookbook.md): authentication, admin, playlist management, and streaming requests.
+- Completion-guarded provider allocations: internal preemption, completion tokens, and capacity wakeups.
+  [Session implementation notes](src/configuration/connection-handling-session-implementation-notes.md#completion-guarded-provider-allocations).
 - [DVR and recording library](src/operator/dvr.md): recording rules, storage, and playback.
 - [Plugin platform](src/plugins/quickstart.md): configuration, extension hooks, and output setup.
 - [Mixer checkout](src/operator/mixer-checkout.md): review a local draft from saved Live channels without testing or saving.

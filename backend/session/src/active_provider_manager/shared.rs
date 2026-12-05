@@ -379,6 +379,9 @@ impl ActiveProviderManager {
     /// Removes the single allocation of `handle` from the single-connection indexes so a shared
     /// stream can own it.
     fn take_single_locked(connections: &mut Connections, handle: &ProviderHandle) -> Option<ActiveConnectionInfo> {
+        if connections.single.get(&handle.allocation_id)?.completion_guarded {
+            return None; // A shared origin has a different release protocol.
+        }
         let info = connections.single.remove(&handle.allocation_id)?;
         if let Some(set) = connections.single_by_addr.get_mut(&info.client_addr) {
             set.remove(&handle.allocation_id);

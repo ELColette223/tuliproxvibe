@@ -140,6 +140,9 @@ impl BlockSpec {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Block {
     pub id: BlockId,
+    /// Identity in this graph's load snapshot, independent of the current canvas index and DTO ID.
+    #[serde(skip)]
+    pub(crate) loaded_id: Option<BlockId>,
     pub block_type: BlockType,
     pub position: (f32, f32),
     pub instance: BlockInstance,
@@ -200,19 +203,26 @@ pub enum BlockInstance {
     Output(Rc<TargetOutputDto>),
 }
 
+/// A form submission is only valid while its canvas address has not been recycled.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct BlockFormToken {
+    pub block_id: BlockId,
+    pub address_epoch: u64,
+}
+
 #[derive(Clone, PartialEq)]
-pub enum EditMode {
+pub(crate) enum EditMode {
     Inactive,
-    Active(Block),
+    Active(Block, BlockFormToken),
 }
 
 #[derive(Clone)]
 pub struct SourceEditorContext {
-    pub on_form_change: Callback<(BlockId, BlockInstance)>,
+    pub(crate) on_form_change: Callback<(BlockFormToken, BlockInstance)>,
     pub open_target_bouquet: Callback<String>,
     pub bouquet_revision: u64,
     pub output_curation_managed: bool,
-    pub edit_mode: UseStateHandle<EditMode>,
+    pub(crate) edit_mode: UseStateHandle<EditMode>,
     pub allow_write: bool,
 }
 

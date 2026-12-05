@@ -8,7 +8,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 use tuliprox_core::model::{
     AllocationId, PlaybackKind, PlaybackRequestId, ProviderAllocation, ProviderHandle, SharedSubscriberId,
 };
@@ -87,6 +87,8 @@ pub(crate) enum PreemptionOutcome {
 }
 
 pub struct ActiveProviderManager {
+    // Cancel only guarded reapers when the manager goes away, even if legacy tasks hold the core.
+    guarded_reaper_lifetime: DropGuard,
     core: Arc<ActiveProviderManagerCore>,
     shared_stream_manager: OnceLock<Weak<SharedStreamManager>>,
 }

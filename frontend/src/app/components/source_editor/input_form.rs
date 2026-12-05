@@ -12,7 +12,7 @@ use self::{
 use crate::{
     app::{
         components::{
-            config::HasFormData, AliasItemForm, BlockId, BlockInstance, Card, EditMode, EpgSmartMatchForm,
+            config::HasFormData, AliasItemForm, BlockFormToken, BlockInstance, Card, EditMode, EpgSmartMatchForm,
             EpgSourceItemForm, IconButton, Panel, ProviderItemForm, SourceEditorContext, TextButton,
         },
         ConfigContext,
@@ -342,7 +342,7 @@ generate_form_reducer!(
 #[derive(Properties, PartialEq, Clone)]
 pub struct ConfigInputViewProps {
     #[prop_or_default]
-    pub(crate) block_id: Option<BlockId>,
+    pub(crate) form_token: Option<BlockFormToken>,
     pub(crate) input: Option<Rc<ConfigInputDto>>,
     #[prop_or(true)]
     pub(crate) allow_write: bool,
@@ -423,7 +423,7 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
         let headers_state = headers_state.clone();
         let providers_state = providers_state.clone();
         let providers_dirty_state = providers_dirty_state.clone();
-        let deps = (props.block_id, props.input.clone(), config_ctx.clone());
+        let deps = (props.form_token, props.input.clone(), config_ctx.clone());
         let view_visible = view_visible.clone();
         use_effect_with(deps, move |(_, cfg, config_ctx)| {
             let global_providers = config_ctx
@@ -1160,7 +1160,7 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
 
     let handle_apply_input = {
         let on_apply = props.on_apply.clone();
-        let block_id = props.block_id;
+        let form_token = props.form_token;
         let source_editor_ctx = source_editor_ctx.clone();
         let input_form_state = input_form_state.clone();
         let input_options_state = input_options_state.clone();
@@ -1213,8 +1213,8 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
 
             if let Some(on_apply) = &on_apply {
                 on_apply.emit(input);
-            } else if let (Some(ctx), Some(block_id)) = (&source_editor_ctx, block_id) {
-                ctx.on_form_change.emit((block_id, BlockInstance::Input(Rc::new(input))));
+            } else if let (Some(ctx), Some(form_token)) = (&source_editor_ctx, form_token) {
+                ctx.on_form_change.emit((form_token, BlockInstance::Input(Rc::new(input))));
                 ctx.edit_mode.set(EditMode::Inactive);
             }
         })

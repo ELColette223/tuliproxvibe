@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn only_plugin_blocks_name_a_plugin() {
-        let block = |block_type, instance| Block { id: 1, block_type, position: (0.0, 0.0), instance };
+        let block = |block_type, instance| Block { id: 1, loaded_id: None, block_type, position: (0.0, 0.0), instance };
         assert_eq!(
             block_plugin_id(&block(BlockType::InputXtream, BlockInstance::Input(Rc::new(ConfigInputDto::default())))),
             None

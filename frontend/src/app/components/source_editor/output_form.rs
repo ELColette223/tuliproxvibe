@@ -1,5 +1,5 @@
 use crate::app::components::{
-    BlockId, BlockType, EditMode, HdHomeRunTargetOutputView, M3uTargetOutputView, PluginTargetOutputView,
+    BlockFormToken, BlockType, EditMode, HdHomeRunTargetOutputView, M3uTargetOutputView, PluginTargetOutputView,
     SourceEditorContext, StrmTargetOutputView, XtreamTargetOutputView,
 };
 use shared::model::TargetOutputDto;
@@ -8,7 +8,7 @@ use yew::{component, html, use_context, Html, Properties};
 
 #[derive(Properties, PartialEq, Clone)]
 pub struct ConfigOutputViewProps {
-    pub(crate) block_id: BlockId,
+    pub(crate) form_token: BlockFormToken,
     pub(crate) output: Option<Rc<TargetOutputDto>>,
     #[prop_or(true)]
     pub(crate) allow_write: bool,
@@ -18,10 +18,10 @@ pub struct ConfigOutputViewProps {
 pub fn ConfigOutputView(props: &ConfigOutputViewProps) -> Html {
     let source_editor_ctx = use_context::<SourceEditorContext>().expect("SourceEditorContext not found");
 
-    let block_id = props.block_id;
+    let form_token = props.form_token;
 
     match &*source_editor_ctx.edit_mode {
-        EditMode::Active(block_instance) => match block_instance.block_type {
+        EditMode::Active(block_instance, _) => match block_instance.block_type {
             BlockType::InputXtream | BlockType::InputMediaServer | BlockType::Target => html! {},
             BlockType::OutputM3u => {
                 let output = props.output.as_ref().and_then(|to| {
@@ -32,7 +32,7 @@ pub fn ConfigOutputView(props: &ConfigOutputViewProps) -> Html {
                     }
                 });
 
-                html! { <M3uTargetOutputView block_id={block_id} output={output} allow_write={props.allow_write} /> }
+                html! { <M3uTargetOutputView form_token={form_token} output={output} allow_write={props.allow_write} /> }
             }
             BlockType::OutputXtream => {
                 let output = props.output.as_ref().and_then(|to| {
@@ -43,7 +43,7 @@ pub fn ConfigOutputView(props: &ConfigOutputViewProps) -> Html {
                     }
                 });
 
-                html! { <XtreamTargetOutputView block_id={block_id} output={output} allow_write={props.allow_write} /> }
+                html! { <XtreamTargetOutputView form_token={form_token} output={output} allow_write={props.allow_write} /> }
             }
             BlockType::OutputHdHomeRun => {
                 let output = props.output.as_ref().and_then(|to| {
@@ -54,7 +54,7 @@ pub fn ConfigOutputView(props: &ConfigOutputViewProps) -> Html {
                     }
                 });
 
-                html! { <HdHomeRunTargetOutputView block_id={block_id} output={output} allow_write={props.allow_write} /> }
+                html! { <HdHomeRunTargetOutputView form_token={form_token} output={output} allow_write={props.allow_write} /> }
             }
             BlockType::OutputStrm => {
                 let output = props.output.as_ref().and_then(|to| {
@@ -65,7 +65,7 @@ pub fn ConfigOutputView(props: &ConfigOutputViewProps) -> Html {
                     }
                 });
 
-                html! { <StrmTargetOutputView block_id={block_id} output={output} allow_write={props.allow_write} /> }
+                html! { <StrmTargetOutputView form_token={form_token} output={output} allow_write={props.allow_write} /> }
             }
             BlockType::OutputPlugin => {
                 let output = props.output.as_ref().and_then(|to| {
@@ -76,7 +76,7 @@ pub fn ConfigOutputView(props: &ConfigOutputViewProps) -> Html {
                     }
                 });
 
-                html! { <PluginTargetOutputView block_id={block_id} output={output} allow_write={props.allow_write} /> }
+                html! { <PluginTargetOutputView form_token={form_token} output={output} allow_write={props.allow_write} /> }
             }
         },
         EditMode::Inactive => html! {},
