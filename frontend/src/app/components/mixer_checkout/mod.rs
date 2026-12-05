@@ -26,9 +26,8 @@ pub(super) fn MixerCheckoutView() -> Html {
     let services = use_service_context();
     let credential_changed = use_force_update();
     use_effect_with((), move |()| {
-        let listener = web_sys::window().map(|window| {
-            EventListener::new(&window, "storage", move |_| credential_changed.force_update())
-        });
+        let listener = web_sys::window()
+            .map(|window| EventListener::new(&window, "storage", move |_| credential_changed.force_update()));
         move || drop(listener)
     });
     let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
@@ -60,7 +59,10 @@ impl PartialEq for CheckoutProps {
             (None, None) => true,
             _ => false,
         };
-        same_snapshot && self.sources == other.sources && self.revision == other.revision && self.can_probe == other.can_probe
+        same_snapshot
+            && self.sources == other.sources
+            && self.revision == other.revision
+            && self.can_probe == other.can_probe
     }
 }
 
