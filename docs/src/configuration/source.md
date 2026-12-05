@@ -1405,8 +1405,11 @@ Target-owned Xtream delivery. A target without `mixer` continues processing ever
 create a new output type or a new public Xtream endpoint. Mixer media identity prioritizes a positive TMDB ID; when
 absent, VOD falls back to normalized title plus year and episodes fall back to normalized series title plus season and
 episode. Equivalent VOD and Series candidates collapse to the first source item after identity matching, so existing
-Target-owned Xtream publication and playback retain the selected candidate's stream identity. QoS probing, runtime
-fallback, and the checkout UI are added in later Mixer stages.
+Target-owned Xtream publication and playback retain the selected candidate's stream identity. The internal Mixer probe
+contract can now measure a bounded HTTP(S) candidate sample with manual redirect tracking, time-to-first-payload,
+sampled-byte throughput, and an in-memory TTL result cache keyed by input, stream ID, and profile. It has no user-facing
+configuration, does not invoke ffprobe, does not persist results, and does not yet select runtime fallbacks. Runtime
+fallback and the checkout UI are added in later Mixer stages.
 
 ### 3.3 `targets`
 
