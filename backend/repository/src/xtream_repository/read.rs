@@ -8,7 +8,7 @@ use crate::{
     error_macros::cant_read_result,
     playlist_backend::{iter_raw_playlist, Xtream},
     playlist_scratch::PlaylistScratch,
-    storage::{get_input_storage_path, get_target_id_mapping_file, get_target_storage_path},
+    storage::{build_input_storage_path, get_input_storage_path, get_target_id_mapping_file, get_target_storage_path},
     storage_const,
     target_id_mapping::VirtualIdRecord,
     xtream_playlist_iterator::XtreamPlaylistJsonIterator,
@@ -35,7 +35,10 @@ use std::{
     sync::Arc,
 };
 use tuliprox_core::{
-    model::{AppConfig, ConfigInput, ConfigTarget, PlaylistXtreamCategory, ProxyUserCredentials},
+    model::{
+        AppConfig, ConfigInput, ConfigInputFlags, ConfigTarget, PlaylistXtreamCategory, ProxyUserCredentials,
+        SourcesConfig,
+    },
     utils::{file_exists_async, json_write_documents_to_file, FileReadGuard},
 };
 
@@ -333,6 +336,55 @@ pub async fn iter_raw_xtream_input_playlist(
     let xtream_path = xtream_get_file_path(&storage_path, cluster);
 
     iter_raw_playlist::<Xtream, u32, _>(app_config, &xtream_path, |_| true).await
+}
+
+/// Resolves a Mixer candidate against the selected Source in the caller's `sources` snapshot.
+///
+/// Only exact names of enabled Xtream or Xtream Batch root inputs with Live enabled are eligible.
+/// The stream ID must parse as a positive `u32` and exactly match the frozen identity of the keyed Live row.
+/// This point read does not create input directories or contact a provider. It returns only the
+/// configured input and upstream ID for internal use; catalog membership is not provider admission.
+///
+/// Missing, invalid, unsupported, or out-of-scope candidates return `Ok(None)`.
+/// Other catalog read failures are returned as errors.
+pub async fn resolve_mixer_catalog_candidate(
+    config: &AppConfig,
+    sources: &SourcesConfig,
+    source_index: usize,
+    input_name: &str,
+    input_stream_id: &str,
+) -> io::Result<Option<(Arc<ConfigInput>, u32)>> {
+    let Ok(stream_id) = input_stream_id.parse::<u32>() else {
+        return Ok(None);
+    };
+    if stream_id == 0 {
+        return Ok(None);
+    }
+    let Some(source) = sources.sources.get(source_index) else {
+        return Ok(None);
+    };
+    let Some(name) = source.inputs.iter().find(|name| name.as_ref() == input_name) else {
+        return Ok(None);
+    };
+    let Some(input) = sources
+        .get_input_by_name(name)
+        .filter(|input| input.enabled && input.input_type.is_xtream() && !input.has_flag(ConfigInputFlags::SkipLive))
+    else {
+        return Ok(None);
+    };
+
+    let storage_path = build_input_storage_path(&input.name, &config.config.load().storage_dir);
+    let item = match xtream_read_item_for_stream_id(config, stream_id, &storage_path, XtreamCluster::Live).await {
+        Ok(item) => item,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    Ok((item.xtream_cluster == XtreamCluster::Live
+        && item.item_type == PlaylistItemType::Live
+        && item.input_name.as_ref() == input_name
+        && item.input_stream_id.as_ref() == input_stream_id
+        && item.provider_id == stream_id)
+        .then(|| (Arc::clone(input), stream_id)))
 }
 
 /// Counts entries in one active persisted raw input cluster without materializing them.
