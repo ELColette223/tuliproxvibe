@@ -112,10 +112,8 @@ struct HarnessProps {
 fn MixerHarness(props: &HarnessProps) -> Html {
     let services = use_state(|| ServiceContext::new(&WebConfig::default(), FlagsService::default()));
     let authenticated = props.authenticated;
-    let config = use_state(|| ConfigContext {
-        config: (!authenticated).then(|| Rc::new(fixture_config())),
-        api_proxy: None,
-    });
+    let config =
+        use_state(|| ConfigContext { config: (!authenticated).then(|| Rc::new(fixture_config())), api_proxy: None });
     {
         let services = services.services();
         let config = config.clone();

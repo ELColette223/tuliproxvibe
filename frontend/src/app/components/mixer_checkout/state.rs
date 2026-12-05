@@ -205,7 +205,10 @@ impl CheckoutState {
         if self.active_probe.as_ref().is_some_and(|attempt| &attempt.candidate == candidate) {
             ProbeStatus::Running
         } else {
-            self.probe_results.iter().find(|(pair, _)| pair == candidate).map_or(ProbeStatus::Idle, |(_, status)| *status)
+            self.probe_results
+                .iter()
+                .find(|(pair, _)| pair == candidate)
+                .map_or(ProbeStatus::Idle, |(_, status)| *status)
         }
     }
 

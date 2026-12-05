@@ -25,8 +25,9 @@ pub(super) fn MixerCheckoutView() -> Html {
     let services = use_service_context();
     let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
     let revision = config.as_ref().and_then(|snapshot| services.config.playlist_scope_for(snapshot));
-    let sources =
-        use_memo(config.clone(), |config| config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources)));
+    let sources = use_memo(config.clone(), |config| {
+        config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
+    });
     let can_probe = services.auth.has_permission(Permission::SourceWrite);
     html! { <Checkout {sources} {config} {revision} {can_probe}/> }
 }
@@ -117,6 +118,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
     };
     let pick_candidate = {
         let state = state.clone();
+        let changed = changed.clone();
         Callback::from(move |(generation, index)| {
             state.borrow_mut().pick_candidate(generation, index);
             changed.force_update();
@@ -147,7 +149,8 @@ fn Checkout(props: &CheckoutProps) -> Html {
                 spawn_local(async move {
                     let current_scope = || {
                         services.auth.session_generation() == session
-                            && services.config.playlist_scope_for(&snapshot).as_deref() == Some(attempt.revision.as_str())
+                            && services.config.playlist_scope_for(&snapshot).as_deref()
+                                == Some(attempt.revision.as_str())
                     };
                     let result = if current_scope() {
                         services
@@ -476,10 +479,9 @@ fn probe_result(translate: &YewI18n, status: ProbeStatus) -> Html {
         }
         ProbeStatus::Ready(metrics) => {
             let cache = if metrics.cached { "MIXER_CHECKOUT.PROBE_CACHED" } else { "MIXER_CHECKOUT.PROBE_FRESH" };
-            let bitrate = metrics.required_bitrate_bps.map_or_else(
-                || translate.t("MIXER_CHECKOUT.PROBE_BITRATE_UNKNOWN"),
-                |value| format!("{value} bps"),
-            );
+            let bitrate = metrics
+                .required_bitrate_bps
+                .map_or_else(|| translate.t("MIXER_CHECKOUT.PROBE_BITRATE_UNKNOWN"), |value| format!("{value} bps"));
             let measured_at = i64::try_from(metrics.measured_at_ms)
                 .ok()
                 .and_then(chrono::DateTime::from_timestamp_millis)
