@@ -2,8 +2,8 @@ use crate::{
     error::Error,
     model::WebConfig,
     services::{
-        get_base_href, request_get, request_get_meta, request_post, request_post_meta, request_put_meta, AuthService,
-        Encoding, EventService,
+        get_base_href, request_get, request_get_meta, request_post, request_post_meta, request_post_meta_with_token,
+        request_put_meta, AuthService, Encoding, EventService,
     },
 };
 use futures::lock::Mutex;
@@ -477,10 +477,18 @@ impl ConfigService {
         let endpoint = concat_path_leading_slash(&self.config_path, "mixer/probe");
         let payload = MixerProbeRequest { source_index, input: &candidate.input, stream_id: &candidate.stream_id };
         let headers = [(HEADER_IF_MATCH.to_string(), revision)];
-        request_post_meta(&endpoint, payload, None, None, Some(&headers), &[], Some(authorization_token))
-            .await?
-            .body
-            .ok_or(Error::DeserializeError)
+        request_post_meta_with_token(
+            &endpoint,
+            payload,
+            None,
+            None,
+            Some(&headers),
+            &[],
+            Some(authorization_token.as_str()),
+        )
+        .await?
+        .body
+        .ok_or(Error::DeserializeError)
     }
 
     pub async fn save_sources(&self, dto: SourcesConfigDto, revision: Option<String>) -> Result<Option<String>, Error> {

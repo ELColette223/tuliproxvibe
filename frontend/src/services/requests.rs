@@ -533,6 +533,30 @@ pub async fn request_post_meta<B, T>(
     response_type: Option<Encoding>,
     request_headers: Option<&[(String, String)]>,
     response_header_keys: &[&str],
+) -> Result<ResponseMeta<T>, Error>
+where
+    T: DeserializeOwned + 'static + std::fmt::Debug,
+    B: Serialize + std::fmt::Debug,
+{
+    request_post_meta_with_token(
+        url,
+        body,
+        content_type,
+        response_type,
+        request_headers,
+        response_header_keys,
+        None,
+    )
+    .await
+}
+
+pub async fn request_post_meta_with_token<B, T>(
+    url: &str,
+    body: B,
+    content_type: Option<Encoding>,
+    response_type: Option<Encoding>,
+    request_headers: Option<&[(String, String)]>,
+    response_header_keys: &[&str],
     authorization_token: Option<&str>,
 ) -> Result<ResponseMeta<T>, Error>
 where
@@ -549,7 +573,7 @@ where
         Some(response_header_keys),
         authorization_token,
     )
-        .await
+    .await
 }
 
 /// A failed write request whose failure body is decoded by the caller.
@@ -655,7 +679,7 @@ where
         Some(response_header_keys),
         None,
     )
-        .await
+    .await
 }
 
 /// Patch request with a body
@@ -696,7 +720,7 @@ where
         Some(response_header_keys),
         None,
     )
-        .await
+    .await
 }
 
 /// Set limit for pagination

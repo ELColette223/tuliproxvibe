@@ -231,7 +231,10 @@ mod tests {
         let same_scope_revision = "scope-r1";
         let other_scope_revision = "scope-r2";
         assert_ne!(same_scope_revision, other_scope_revision);
-        assert!(before.config.as_ref().is_some_and(|old| reloaded.config.as_ref().is_some_and(|new| !Rc::ptr_eq(old, new))));
+        assert!(before
+            .config
+            .as_ref()
+            .is_some_and(|old| reloaded.config.as_ref().is_some_and(|new| !Rc::ptr_eq(old, new))));
         assert_ne!(probe_metrics(false), probe_metrics(true), "cached state is part of visible results");
     }
 }
