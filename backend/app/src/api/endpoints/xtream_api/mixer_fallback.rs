@@ -50,12 +50,16 @@ pub(super) async fn measured_ts_alternatives(
         definition.name == published.name.as_ref() && definition.candidates.iter().any(is_representative)
     });
     let Some(definition) = definitions.next() else { return Vec::new() };
-    if definitions.next().is_some() { return Vec::new() }
+    if definitions.next().is_some() {
+        return Vec::new();
+    }
     let samples = state.mixer_measurements.read(sources, source_index, &definition.candidates);
     let mut alternatives = Vec::new();
     for (index, class) in rank_mixer_candidates(&samples).ranked {
         let candidate = &definition.candidates[index];
-        if class == MixerQosClass::Insufficient || is_representative(candidate) { continue }
+        if class == MixerQosClass::Insufficient || is_representative(candidate) {
+            continue;
+        }
         let Ok(Some((input, row))) = read_mixer_live_candidate(
             &state.app_config,
             sources,
@@ -64,16 +68,16 @@ pub(super) async fn measured_ts_alternatives(
             &candidate.stream_id,
         )
         .await else { continue };
-        if !standard_ts(&row)
-            || !input.enabled
-            || input.get_user_info().is_none()
-            || state.maintenance.is_in_maintenance(&input.name)
-        {
+        if !standard_ts(&row) || !input.enabled || input.get_user_info().is_none() || state.maintenance.is_in_maintenance(&input.name) {
             continue;
         }
         alternatives.push(XtreamPlaylistItem {
-            provider_id: row.provider_id, input_name: row.input_name, input_stream_id: row.input_stream_id, url: row.url,
-            upstream_user_agent: row.upstream_user_agent, ..published.clone()
+            provider_id: row.provider_id,
+            input_name: row.input_name,
+            input_stream_id: row.input_stream_id,
+            url: row.url,
+            upstream_user_agent: row.upstream_user_agent,
+            ..published.clone()
         });
     }
     if Arc::ptr_eq(sources, &state.app_config.sources.load_full()) { alternatives } else { Vec::new() }
