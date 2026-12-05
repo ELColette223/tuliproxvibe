@@ -162,8 +162,7 @@ pub use self::{
         load_input_xtream_playlist, persist_input_xtream_playlist,
         persist_input_xtream_playlist_with_empty_replacements, playlist_iter_to_stream, read_mixer_live_candidate,
         resolve_mixer_catalog_candidate, xtream_get_epg_file_path_for_target, xtream_get_item_for_stream_id,
-        xtream_get_playlist_categories,
-        xtream_load_rewrite_playlist, xtream_read_playlist_categories,
+        xtream_get_playlist_categories, xtream_load_rewrite_playlist, xtream_read_playlist_categories,
     },
     target_publish::{write_playlist_batch_item_upsert, write_playlist_item_update, xtream_write_playlist},
 };
