@@ -20,7 +20,11 @@ const PROBE_PATH: &str = "/config/mixer/probe";
 const CANDIDATE: &str = r#"{"source_index":0,"input":"fixture-input","stream_id":"123"}"#;
 
 fn candidate() -> shared::model::MixerLiveCandidateDto {
-    shared::model::MixerLiveCandidateDto { input: INPUT.into(), stream_id: STREAM.into() }
+    let value: serde_json::Value = serde_json::from_str(CANDIDATE).unwrap();
+    shared::model::MixerLiveCandidateDto {
+        input: value["input"].as_str().unwrap().into(),
+        stream_id: value["stream_id"].as_str().unwrap().into(),
+    }
 }
 
 fn secured_config() -> Config {
