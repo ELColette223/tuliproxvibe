@@ -19,6 +19,10 @@ use tuliprox_session::{ConnectionKind, ManagedProviderHandle};
 const PROBE_PATH: &str = "/config/mixer/probe";
 const CANDIDATE: &str = r#"{"source_index":0,"input":"fixture-input","stream_id":"123"}"#;
 
+fn candidate() -> shared::model::MixerLiveCandidateDto {
+    shared::model::MixerLiveCandidateDto { input: INPUT.into(), stream_id: STREAM.into() }
+}
+
 fn secured_config() -> Config {
     let web_ui = WebUiConfigDto {
         auth: Some(WebAuthConfigDto {
