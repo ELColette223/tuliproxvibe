@@ -16,11 +16,14 @@ not edit any saved Mixer, Source, Target, or output.
    failed read without changing any playlist.
 2. **Categories**: Optionally name a category and assign channels from the draft. If you go back and rename or remove
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
-3. **Test**: With `SourceWrite` and a current playlist scope revision, select **Test candidate** to measure one saved
-   Live candidate at a time. Results show measured bandwidth, required bitrate (or **Unknown**), and time to first byte
+3. **Test**: Web authentication must be enabled, and the signed-in user must have `SourceWrite` plus a current
+   playlist scope revision. Select **Test candidate** to measure one saved Live candidate at a time. Results show
+   measured bandwidth, required bitrate (or **Unknown**), and time to first byte
    (TTFF). **Cached HTTP sample** means the server reused bandwidth and TTFF, not that it reused the bitrate probe.
    Select **Retry** after a failure or to test the same candidate again. If the scope is stale, reload configuration.
-   Testing is optional: **Review draft** advances without saving or changing candidate priority.
+   Probes use the current web credential. A sign-out or credential change in another tab invalidates an in-flight
+   result and resets the draft if access to testing is lost. Testing is optional: **Review draft** advances without
+   saving or changing candidate priority.
 4. **Confirmation**: Review the Mixer name, channels, candidate priority, and categories. The summary is read-only
    and has no save or publish action. **Back** retains the draft. **Close**, **Cancel**, changing the Source, or leaving
    Mixer discards it.

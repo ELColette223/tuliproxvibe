@@ -15,6 +15,7 @@ use crate::{
         t_fmt,
     },
 };
+use gloo_events::EventListener;
 use shared::model::{permission::Permission, AppConfigDto, MixerDto, MixerLiveCandidateDto};
 use std::{cell::RefCell, rc::Rc};
 use web_sys::HtmlSelectElement;
@@ -23,24 +24,44 @@ use yew::{platform::spawn_local, prelude::*};
 #[component]
 pub(super) fn MixerCheckoutView() -> Html {
     let services = use_service_context();
+    let credential_changed = use_force_update();
+    use_effect_with((), move |()| {
+        let listener = web_sys::window().map(|window| {
+            EventListener::new(&window, "storage", move |_| credential_changed.force_update())
+        });
+        move || drop(listener)
+    });
     let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
     let revision = config.as_ref().and_then(|snapshot| services.config.playlist_scope_for(snapshot));
     let sources = use_memo(config.clone(), |config| {
         config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
     });
-    let web_auth_enabled = config.as_ref().is_some_and(|config| {
-        config.config.web_ui.as_ref().and_then(|web_ui| web_ui.auth.as_ref()).is_some_and(|auth| auth.enabled)
-    });
-    let can_probe = web_auth_enabled && services.auth.has_permission(Permission::SourceWrite);
+    // The config API redacts Web UI settings for users without ConfigRead. A real web
+    // credential, unlike the no-auth sentinel, identifies the authenticated router here.
+    let can_probe = services.auth.has_permission(Permission::SourceWrite)
+        && crate::services::get_token()
+            .is_some_and(|token| services.auth.token_is_current_authenticated_identity(&token));
     html! { <Checkout {sources} {config} {revision} {can_probe}/> }
 }
 
-#[derive(Properties, PartialEq)]
+#[derive(Properties)]
 struct CheckoutProps {
     sources: Rc<Vec<SourceChoice>>,
     config: Option<Rc<AppConfigDto>>,
     revision: Option<String>,
     can_probe: bool,
+}
+
+impl PartialEq for CheckoutProps {
+    fn eq(&self, other: &Self) -> bool {
+        // The revision lookup needs the latest Rc, even if a reload kept the same scope and DTO values.
+        let same_snapshot = match (&self.config, &other.config) {
+            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        };
+        same_snapshot && self.sources == other.sources && self.revision == other.revision && self.can_probe == other.can_probe
+    }
 }
 
 #[component]

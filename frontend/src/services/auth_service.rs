@@ -36,6 +36,7 @@ struct SessionState {
     generation: u64,
     authenticated: bool,
     identity: Option<String>,
+    credential_hash: Option<blake3::Hash>,
 }
 
 impl SessionState {
@@ -90,22 +91,10 @@ impl AuthService {
     pub fn token_exp_timestamp(&self) -> Option<i64> { *self.token_exp.borrow() }
 
     pub fn token_is_current_authenticated_identity(&self, token: &str) -> bool {
-        if token == TOKEN_NO_AUTH || !self.is_authenticated() {
-            return false;
-        }
-        let Some(claims) = decode_jwt_payload(token) else { return false };
-        claims.exp > chrono::Utc::now().timestamp()
-            && self.token_exp_timestamp() == Some(claims.exp)
-            && self.session.lock_ref().identity.as_ref().is_some_and(|identity| {
-                let expected = claims.subject_id.as_ref().map(|subject| {
-                    if subject.is_builtin_admin() {
-                        format!("{}:{}", subject, claims.username.to_ascii_lowercase())
-                    } else {
-                        subject.to_string()
-                    }
-                });
-                expected.as_ref() == Some(identity)
-            })
+        let session = self.session.lock_ref();
+        session.authenticated
+            && session.credential_hash == Some(blake3::hash(token.as_bytes()))
+            && self.token_exp_timestamp().is_some_and(|exp| exp > chrono::Utc::now().timestamp())
     }
 
     pub async fn auth_subscribe<F, U>(&self, callback: &mut F)
@@ -198,6 +187,7 @@ impl AuthService {
         *self.token_exp.borrow_mut() = None;
         let mut session = self.session.lock_mut();
         session.authenticated = true;
+        session.credential_hash = None;
 
         if token == TOKEN_NO_AUTH {
             roles.push(ROLE_ADMIN.to_string());
@@ -217,6 +207,7 @@ impl AuthService {
                     subject.to_string()
                 };
                 session.record_identity(identity);
+                session.credential_hash = Some(blake3::hash(token.as_bytes()));
             }
             *permissions = claims.permissions;
             *self.token_exp.borrow_mut() = Some(claims.exp);

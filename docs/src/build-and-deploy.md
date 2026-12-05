@@ -122,10 +122,13 @@ picker actions cannot replace the current catalog. There is no configuration wri
 * `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.
-* At Test, an explicit candidate action calls authenticated `POST /api/v1/config/mixer/probe` with the exact
-  `source_index`, `input`, and `stream_id`. `ConfigService::playlist_scope_for` pairs the `If-Match` header with the
-  config snapshot used by the view. `SourceWrite` and a revision are required. Attempt identity prevents concurrent
-  clicks and stale responses from replacing current results. Only a fixed translated failure message is rendered.
+* At Test, web authentication plus `SourceWrite` are required. An explicit candidate action calls
+  `POST /api/v1/config/mixer/probe` with the exact `source_index`, `input`, and `stream_id`, the playlist revision paired
+  with that config snapshot, and its current web credential. Auth-disabled setups cannot probe. Snapshot identity makes
+  equal-valued config reloads observable without resetting the draft when the scope is unchanged. The checkout checks
+  the exact credential accepted by this tab, not just the user's identity and token expiry. A storage change in another
+  tab that invalidates the credential discards the probe state; scope and credential checks reject late responses.
+  Only fixed translated failures are rendered.
 * **Review draft** reaches read-only Confirmation through `continue_without_probe()`. This validates the draft, but
   neither requires a result nor persists one. `back()` retains the DTO, and leaving Test discards its results.
   A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from Confirmation,
