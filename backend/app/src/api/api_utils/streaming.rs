@@ -258,7 +258,7 @@ pub(super) async fn create_stream_response_details(
         session_owner,
     )
     .await;
-    let mut mixer_retry_enabled = stream_options.allow_mixer_retry;
+    let mut mixer_retry_enabled = stream_options.mixer_retry_policy.is_enabled();
     let mut grace_period_options = app_state.get_grace_options();
     grace_period_options.period_millis = get_grace_period_millis(
         connection_permission,

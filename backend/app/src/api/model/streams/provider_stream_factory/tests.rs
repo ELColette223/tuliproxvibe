@@ -32,7 +32,7 @@ use tokio::{
 };
 use tuliprox_session::{
     response_headers::ProviderResponseHeaderError,
-    stream_options::{StreamOptions, StreamResponseMode},
+    stream_options::{MixerRetryPolicy, StreamOptions, StreamResponseMode},
 };
 
 struct RedirectRoundTrip {
@@ -189,7 +189,7 @@ fn test_options(
         buffer_max_bytes: 0,
         pipe_provider_stream: false,
         response_mode: StreamResponseMode::Stream,
-        allow_mixer_retry: false,
+        mixer_retry_policy: MixerRetryPolicy::Disabled,
     };
     ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
         addr: "127.0.0.1:8080".parse().unwrap(),

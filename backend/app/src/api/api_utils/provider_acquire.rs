@@ -749,7 +749,9 @@ pub(crate) async fn stream_response_with_provider_handle(
     }
 
     let mut stream_options = get_stream_options(&app_state.app_config, StreamResponseMode::Stream);
-    stream_options.allow_mixer_retry = mixer_retry_is_safe;
+    if mixer_retry_is_safe {
+        stream_options.mixer_retry_policy = tuliprox_session::stream_options::MixerRetryPolicy::Enabled;
+    }
 
     let mut placeholder_identity = activation.placeholder_identity;
     let mut bound_member: Option<tuliprox_session::MemberBinding> = None;
