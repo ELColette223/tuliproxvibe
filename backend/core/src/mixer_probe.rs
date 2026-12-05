@@ -1,4 +1,4 @@
-use crate::utils::ffmpeg::ProbeStreamStats;
+use crate::utils::ffmpeg::{FfmpegExecutor, ProbeFailureKind, ProbeParams, ProbeStreamStats, ProbeUrlOutcome};
 use futures::StreamExt;
 use serde_json::Value;
 use std::time::Duration;
@@ -218,6 +218,32 @@ impl MixerEnrichedProbeResult {
 }
 
 impl MixerProbeResult {
+    /// Runs a separate, bounded ffprobe read for the same resolved HTTP(S) source
+    /// candidate. The caller must supply the same resolved media URL, a source client
+    /// whose redirect policy preserves that candidate, and the admission context.
+    /// This does not write to the HTTP cache or change Target delivery.
+    ///
+    /// # Errors
+    /// Returns the executor's failure, or `Other` for an invalid URL or zero byte budget.
+    pub async fn probe_ffprobe(
+        &self,
+        client: &reqwest::Client,
+        params: &ProbeParams<'_>,
+        cancel: Option<&tokio_util::sync::CancellationToken>,
+    ) -> Result<MixerEnrichedProbeResult, ProbeFailureKind> {
+        if params.probe_size == 0
+            || !reqwest::Url::parse(params.url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+        {
+            return Err(ProbeFailureKind::Other);
+        }
+        match FfmpegExecutor::new().probe_remote_url_with_cancel(client, params, cancel).await {
+            ProbeUrlOutcome::Success(_, video, audio, stats) => {
+                Ok(self.enrich_with_ffprobe(Some(MixerFfprobeMetadata::from_probe_output(stats, video, audio))))
+            }
+            ProbeUrlOutcome::Failed(kind) => Err(kind),
+        }
+    }
+
     #[must_use]
     pub fn enrich_with_ffprobe(&self, ffprobe: Option<MixerFfprobeMetadata>) -> MixerEnrichedProbeResult {
         let mut http = self.clone();
@@ -510,6 +536,105 @@ mod tests {
 
         assert!(result.is_err());
         task.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ffprobe on PATH"]
+    async fn mixer_ffprobe_adapter_enriches_a_cached_sample_with_real_media() {
+        // One second of mono, 8 kHz, 16-bit PCM (128 kbps).
+        let mut wav =
+            b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0"
+                .to_vec();
+        wav.resize(16_044, 0);
+        let mut response = b"HTTP/1.1 200 OK\r\nContent-Length: 16044\r\nConnection: close\r\n\r\n".to_vec();
+        response.extend(wav);
+        let (address, requests, task) = start_recording_http_fixture(vec![response]).await;
+        let url: reqwest::Url = format!("http://{address}/sample.wav").parse().unwrap();
+        let probe = MixerHttpProbe::new(client_builder(), limits(4096, 0)).unwrap();
+        let client = client_builder().build().unwrap();
+        let mut cache = MixerProbeCache::default();
+        let key = super::MixerProbeKey { input: "provider-a", stream_id: "100", profile: "live" };
+        let original = probe.measure_cached(&mut cache, key, url.clone(), None, 1000, 5000).await.unwrap();
+        let cached = probe.measure_cached(&mut cache, key, url.clone(), None, 1001, 5000).await.unwrap();
+        assert_eq!(cached, original);
+        assert_eq!(requests.lock().await.len(), 1);
+
+        let params = crate::utils::ffmpeg::ProbeParams {
+            url: url.as_str(),
+            user_agent: None,
+            analyze_duration: 1_000_000,
+            probe_size: 16_044,
+            timeout_secs: 6,
+        };
+        let enriched = cached.probe_ffprobe(&client, &params, None).await.unwrap();
+        let metadata = enriched.ffprobe.expect("real ffprobe output");
+        assert_eq!(metadata.bitrate_bps, Some(128_000));
+        assert_eq!(metadata.audio.unwrap()["codec_name"], "pcm_s16le");
+        assert_eq!(enriched.http.measurement.required_bitrate_bps, Some(128_000));
+        let mut restored = enriched.http;
+        restored.measurement.required_bitrate_bps = None;
+        assert_eq!(restored, original);
+        assert_eq!(cache.get_fresh(key.input, key.stream_id, key.profile, 1001, 5000), Some(&original));
+        let requests = requests.lock().await;
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].contains("range: bytes=0-16043"));
+        task.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ffprobe on PATH"]
+    async fn mixer_ffprobe_adapter_preserves_origin_not_found() {
+        use crate::utils::ffmpeg::{ProbeFailureKind, ProbeParams};
+        let (address, requests, task) = start_http_fixture(vec![
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        ])
+        .await;
+        let url = format!("http://{address}/absent");
+        let params =
+            ProbeParams { url: &url, user_agent: None, analyze_duration: 1_000_000, probe_size: 4096, timeout_secs: 6 };
+        let client = client_builder().build().unwrap();
+        assert_eq!(http_sample().probe_ffprobe(&client, &params, None).await, Err(ProbeFailureKind::NotFound));
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        task.abort();
+    }
+
+    fn http_sample() -> MixerProbeResult {
+        MixerProbeResult {
+            measurement: MixerProbeMeasurement { throughput_bps: 256_000, required_bitrate_bps: None, ttff_ms: 17 },
+            bytes_sampled: 4096,
+            redirects_followed: 0,
+            measured_at_ms: 1000,
+        }
+    }
+
+    #[tokio::test]
+    async fn mixer_ffprobe_adapter_requires_http_and_a_byte_budget() {
+        use crate::utils::ffmpeg::{ProbeFailureKind, ProbeParams};
+        let client = client_builder().build().unwrap();
+        for (url, probe_size) in [("file:///sample.wav", 4096), ("http://127.0.0.1:9/sample.wav", 0)] {
+            let params =
+                ProbeParams { url, user_agent: None, analyze_duration: 1_000_000, probe_size, timeout_secs: 6 };
+            assert_eq!(http_sample().probe_ffprobe(&client, &params, None).await, Err(ProbeFailureKind::Other));
+        }
+    }
+
+    #[tokio::test]
+    async fn mixer_ffprobe_adapter_honors_pre_cancellation() {
+        use crate::utils::ffmpeg::{ProbeFailureKind, ProbeParams};
+        let client = client_builder().build().unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        let params = ProbeParams {
+            url: "http://127.0.0.1:9/sample.wav",
+            user_agent: None,
+            analyze_duration: 1_000_000,
+            probe_size: 4096,
+            timeout_secs: 6,
+        };
+        assert_eq!(
+            http_sample().probe_ffprobe(&client, &params, Some(&cancel)).await,
+            Err(ProbeFailureKind::Cancelled)
+        );
     }
 
     #[test]
