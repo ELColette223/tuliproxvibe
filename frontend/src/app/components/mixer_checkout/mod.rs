@@ -28,7 +28,10 @@ pub(super) fn MixerCheckoutView() -> Html {
     let sources = use_memo(config.clone(), |config| {
         config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
     });
-    let can_probe = services.auth.has_permission(Permission::SourceWrite);
+    let web_auth_enabled = config.as_ref().is_some_and(|config| {
+        config.config.web_ui.as_ref().and_then(|web_ui| web_ui.auth.as_ref()).is_some_and(|auth| auth.enabled)
+    });
+    let can_probe = web_auth_enabled && services.auth.has_permission(Permission::SourceWrite);
     html! { <Checkout {sources} {config} {revision} {can_probe}/> }
 }
 
@@ -134,10 +137,15 @@ fn Checkout(props: &CheckoutProps) -> Html {
         Callback::from(move |candidate: MixerLiveCandidateDto| {
             let Some(snapshot) = snapshot.as_ref() else { return };
             if !services.auth.has_permission(Permission::SourceWrite)
+                || !services.auth.is_authenticated()
                 || services.config.playlist_scope_for(snapshot) != revision
             {
                 return;
             }
+            let token = crate::services::get_token().filter(|token| {
+                services.auth.token_is_current_authenticated_identity(token)
+            });
+            let Some(token) = token else { return };
             let attempt = state.borrow_mut().begin_probe(&candidate, revision.as_deref());
             if let Some(attempt) = attempt {
                 changed.force_update();
@@ -146,26 +154,36 @@ fn Checkout(props: &CheckoutProps) -> Html {
                 let services = services.clone();
                 let snapshot = snapshot.clone();
                 let session = services.auth.session_generation();
+                let expected_token = token.clone();
                 spawn_local(async move {
+                    let token_is_current = || {
+                        crate::services::get_token().as_deref() == Some(expected_token.as_str())
+                            && services.auth.token_is_current_authenticated_identity(&expected_token)
+                    };
                     let current_scope = || {
-                        services.auth.session_generation() == session
-                            && services.config.playlist_scope_for(&snapshot).as_deref()
-                                == Some(attempt.revision.as_str())
+                        services.config.playlist_scope_for(&snapshot).as_deref()
+                            == Some(attempt.revision.as_str())
                     };
-                    let result = if current_scope() {
-                        services
-                            .config
-                            .probe_mixer_candidate(attempt.source_index, &attempt.candidate, attempt.revision.clone())
-                            .await
+                    if services.auth.session_generation() != session || !token_is_current() || !current_scope() {
+                        let _ = state.borrow_mut().complete_probe(&attempt, Err(crate::error::Error::RequestError));
+                        changed.force_update();
+                        return;
+                    }
+                    let result = services
+                        .config
+                        .probe_mixer_candidate(
+                            attempt.source_index,
+                            &attempt.candidate,
+                            attempt.revision.clone(),
+                            expected_token.clone(),
+                        )
+                        .await;
+                    if services.auth.session_generation() == session && token_is_current() && current_scope() {
+                        if state.borrow_mut().complete_probe(&attempt, result) {
+                            changed.force_update();
+                        }
                     } else {
-                        Err(crate::error::Error::PreconditionFailed(String::new()))
-                    };
-                    let result = if current_scope() {
-                        result
-                    } else {
-                        Err(crate::error::Error::PreconditionFailed(String::new()))
-                    };
-                    if state.borrow_mut().complete_probe(&attempt, result) {
+                        let _ = state.borrow_mut().complete_probe(&attempt, Err(crate::error::Error::RequestError));
                         changed.force_update();
                     }
                 });

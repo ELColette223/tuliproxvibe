@@ -233,6 +233,7 @@ async fn send_request<B>(
     content_type: Option<Encoding>,
     response_type: Option<Encoding>,
     request_headers: Option<&[(String, String)]>,
+    authorization_token: Option<&str>,
 ) -> Result<Response, Error>
 where
     B: Serialize + std::fmt::Debug,
@@ -249,7 +250,7 @@ where
         RequestMethod::Patch => (Request::patch(url), Some(c_type.encode(&body)?)),
         RequestMethod::Delete => (Request::delete(url), None),
     };
-    if let Some(token) = get_token() {
+    if let Some(token) = authorization_token.map(str::to_owned).or_else(get_token) {
         request = request.header("Authorization", format!("Bearer {token}").as_str());
     }
     if let Some(extra_headers) = request_headers {
@@ -279,13 +280,14 @@ async fn request<B, T>(
     response_type: Option<Encoding>,
     request_headers: Option<&[(String, String)]>,
     response_header_keys: Option<&[&str]>,
+    authorization_token: Option<&str>,
 ) -> Result<ResponseMeta<T>, Error>
 where
     T: DeserializeOwned + 'static + std::fmt::Debug,
     B: Serialize + std::fmt::Debug,
 {
     let r_type = response_type.unwrap_or(Encoding::Json);
-    let sent = send_request(method, url, body, content_type, response_type, request_headers).await;
+    let sent = send_request(method, url, body, content_type, response_type, request_headers, authorization_token).await;
 
     match sent {
         Ok(response) => {
@@ -350,7 +352,7 @@ async fn request_method_raw<B>(method: RequestMethod, url: &str, body: B) -> Res
 where
     B: Serialize + std::fmt::Debug,
 {
-    let response = send_request(method, url, body, Some(Encoding::Json), Some(Encoding::Json), None).await?;
+    let response = send_request(method, url, body, Some(Encoding::Json), Some(Encoding::Json), None, None).await?;
     let status = response.status();
     reject_unauthorized(status)?;
     let body = response.text().await.map_err(|_| Error::RequestError)?;
@@ -387,7 +389,7 @@ pub async fn request_delete<T>(
 where
     T: DeserializeOwned + 'static + std::fmt::Debug,
 {
-    request(RequestMethod::Delete, url, (), content_type, response_type, None, None).await.map(|response| response.body)
+    request(RequestMethod::Delete, url, (), content_type, response_type, None, None, None).await.map(|response| response.body)
 }
 
 /// Get request
@@ -399,7 +401,7 @@ pub async fn request_get<T>(
 where
     T: DeserializeOwned + 'static + std::fmt::Debug,
 {
-    request(RequestMethod::Get, url, (), content_type, response_type, None, None).await.map(|response| response.body)
+    request(RequestMethod::Get, url, (), content_type, response_type, None, None, None).await.map(|response| response.body)
 }
 
 /// A response the caller decodes itself: the status and the body text.
@@ -500,7 +502,7 @@ pub async fn request_get_meta<T>(
 where
     T: DeserializeOwned + 'static + std::fmt::Debug,
 {
-    request(RequestMethod::Get, url, (), content_type, response_type, None, Some(response_header_keys)).await
+    request(RequestMethod::Get, url, (), content_type, response_type, None, Some(response_header_keys), None).await
 }
 
 // pub async fn request_get_api<T>(url: &str) -> Result<T, Error>
@@ -521,7 +523,7 @@ where
     T: DeserializeOwned + 'static + std::fmt::Debug,
     B: Serialize + std::fmt::Debug,
 {
-    request(RequestMethod::Post, url, body, content_type, response_type, None, None).await.map(|response| response.body)
+    request(RequestMethod::Post, url, body, content_type, response_type, None, None, None).await.map(|response| response.body)
 }
 
 pub async fn request_post_meta<B, T>(
@@ -531,12 +533,22 @@ pub async fn request_post_meta<B, T>(
     response_type: Option<Encoding>,
     request_headers: Option<&[(String, String)]>,
     response_header_keys: &[&str],
+    authorization_token: Option<&str>,
 ) -> Result<ResponseMeta<T>, Error>
 where
     T: DeserializeOwned + 'static + std::fmt::Debug,
     B: Serialize + std::fmt::Debug,
 {
-    request(RequestMethod::Post, url, body, content_type, response_type, request_headers, Some(response_header_keys))
+    request(
+        RequestMethod::Post,
+        url,
+        body,
+        content_type,
+        response_type,
+        request_headers,
+        Some(response_header_keys),
+        authorization_token,
+    )
         .await
 }
 
@@ -618,7 +630,7 @@ where
     T: DeserializeOwned + 'static + std::fmt::Debug,
     B: Serialize + std::fmt::Debug,
 {
-    request(RequestMethod::Put, url, body, content_type, response_type, None, None).await.map(|response| response.body)
+    request(RequestMethod::Put, url, body, content_type, response_type, None, None, None).await.map(|response| response.body)
 }
 
 pub async fn request_put_meta<B, T>(
@@ -633,7 +645,16 @@ where
     T: DeserializeOwned + 'static + std::fmt::Debug,
     B: Serialize + std::fmt::Debug,
 {
-    request(RequestMethod::Put, url, body, content_type, response_type, request_headers, Some(response_header_keys))
+    request(
+        RequestMethod::Put,
+        url,
+        body,
+        content_type,
+        response_type,
+        request_headers,
+        Some(response_header_keys),
+        None,
+    )
         .await
 }
 
@@ -648,7 +669,7 @@ where
     T: DeserializeOwned + 'static + std::fmt::Debug,
     B: Serialize + std::fmt::Debug,
 {
-    request(RequestMethod::Patch, url, body, content_type, response_type, None, None)
+    request(RequestMethod::Patch, url, body, content_type, response_type, None, None, None)
         .await
         .map(|response| response.body)
 }
@@ -665,7 +686,16 @@ where
     T: DeserializeOwned + 'static + std::fmt::Debug,
     B: Serialize + std::fmt::Debug,
 {
-    request(RequestMethod::Patch, url, body, content_type, response_type, request_headers, Some(response_header_keys))
+    request(
+        RequestMethod::Patch,
+        url,
+        body,
+        content_type,
+        response_type,
+        request_headers,
+        Some(response_header_keys),
+        None,
+    )
         .await
 }
 
@@ -703,7 +733,16 @@ pub async fn request_delete_meta<T>(
 where
     T: DeserializeOwned + 'static + std::fmt::Debug,
 {
-    request(RequestMethod::Delete, url, (), None, None, Some(request_headers), Some(response_header_keys)).await
+    request(
+        RequestMethod::Delete,
+        url,
+        (),
+        None,
+        None,
+        Some(request_headers),
+        Some(response_header_keys),
+        None,
+    ).await
 }
 
 #[cfg(test)]

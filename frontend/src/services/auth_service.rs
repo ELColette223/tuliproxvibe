@@ -89,6 +89,25 @@ impl AuthService {
 
     pub fn token_exp_timestamp(&self) -> Option<i64> { *self.token_exp.borrow() }
 
+    pub fn token_is_current_authenticated_identity(&self, token: &str) -> bool {
+        if token == TOKEN_NO_AUTH || !self.is_authenticated() {
+            return false;
+        }
+        let Some(claims) = decode_jwt_payload(token) else { return false };
+        claims.exp > chrono::Utc::now().timestamp()
+            && self.token_exp_timestamp() == Some(claims.exp)
+            && self.session.lock_ref().identity.as_ref().is_some_and(|identity| {
+                let expected = claims.subject_id.as_ref().map(|subject| {
+                    if subject.is_builtin_admin() {
+                        format!("{}:{}", subject, claims.username.to_ascii_lowercase())
+                    } else {
+                        subject.to_string()
+                    }
+                });
+                expected.as_ref() == Some(identity)
+            })
+    }
+
     pub async fn auth_subscribe<F, U>(&self, callback: &mut F)
     where
         U: Future<Output = ()>,
@@ -215,6 +234,49 @@ impl Default for AuthService {
 mod tests {
     use super::resolve_auth_path;
     use crate::model::{ApiConfig, WebConfig};
+
+    #[test]
+    fn probe_credential_must_be_a_current_web_token_for_the_loaded_identity() {
+        use super::{AuthService, SessionState};
+        use base64::Engine as _;
+        use futures_signals::signal::Mutable;
+        use shared::model::{Claims, PermissionSet, RoleSet, UserId, TOKEN_NO_AUTH};
+        use std::cell::RefCell;
+
+        let service = AuthService {
+            auth_path: String::new(),
+            username: RefCell::new(String::new()),
+            roles: RefCell::new(Vec::new()),
+            permissions: RefCell::new(PermissionSet::new()),
+            token_exp: RefCell::new(None),
+            session: Mutable::new(SessionState::default()),
+        };
+        let make_token = |username: &str, subject: &str| {
+            let claims = Claims {
+                username: username.into(),
+                iss: "test".into(),
+                iat: chrono::Utc::now().timestamp(),
+                exp: chrono::Utc::now().timestamp() + 300,
+                roles: RoleSet::default(),
+                permissions: PermissionSet::new(),
+                pwd_version: 0,
+                subject_id: Some(UserId::web(subject)),
+                permission_schema_version: shared::model::CURRENT_PERMISSION_SCHEMA_VERSION,
+            };
+            format!(
+                "header.{}.signature",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap())
+            )
+        };
+        let alice = make_token("Alice", "alice");
+        let bob = make_token("Bob", "bob");
+        service.handle_token(&alice);
+        assert!(service.token_is_current_authenticated_identity(&alice));
+        assert!(!service.token_is_current_authenticated_identity(&bob));
+        assert!(!service.token_is_current_authenticated_identity(TOKEN_NO_AUTH));
+        service.reset_auth_state();
+        assert!(!service.token_is_current_authenticated_identity(&alice));
+    }
 
     #[test]
     fn resolve_auth_path_prefers_configured_auth_url() {

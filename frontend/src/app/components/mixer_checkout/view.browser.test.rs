@@ -8,7 +8,7 @@ use crate::{
     services::FlagsService,
 };
 use gloo_timers::future::TimeoutFuture;
-use shared::model::{AppConfigDto, ConfigInputDto, ConfigSourceDto};
+use shared::model::{permission::{Permission, PermissionSet}, AppConfigDto, ConfigInputDto, ConfigSourceDto, Claims, RoleSet, UserId, CURRENT_PERMISSION_SCHEMA_VERSION};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -40,14 +40,23 @@ export function startMixerMock(config, token) {
                 throw new Error('Missing Mixer authorization');
             }
             if (request.method === 'GET' && pathname.endsWith('/api/v1/config')) {
-                return json(JSON.parse(config), {'X-Tuliprox-Playlist-Scope-Revision': 'scope-r1'});
+                const body = JSON.parse(config);
+                const scope = body.__probeRevision || 'scope-r1';
+                delete body.__probeRevision;
+                return json(body, {
+                    'X-Tuliprox-Playlist-Scope-Revision': scope,
+                    'X-Tuliprox-Config-Main-Revision': 'main-r1',
+                    'X-Tuliprox-Config-Sources-Revision': 'sources-r1',
+                    'X-Tuliprox-Config-Api-Proxy-Revision': 'proxy-r1'
+                });
             }
             if (request.method === 'GET' && pathname.endsWith('/api/v1/config/apiproxy')) {
                 return new Response(null, {status: 204});
             }
             if (request.method === 'POST' && pathname.endsWith('/api/v1/config/mixer/probe')) {
                 const body = await request.json();
-                if (request.headers.get('If-Match') !== 'scope-r1' ||
+                if (request.headers.get('Authorization') !== 'Bearer ' + token ||
+                    request.headers.get('If-Match') !== 'scope-r1' ||
                     Object.keys(body).sort().join(',') !== 'input,source_index,stream_id' ||
                     body.source_index !== 0 || body.input !== 'input-a' || body.stream_id !== 'stable-007') {
                     throw new Error('Incorrect Mixer probe identity or precondition');
@@ -260,8 +269,37 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
 }
 
 #[wasm_bindgen_test(async)]
+fn source_write_token(username: &str, subject: &str) -> String {
+    use base64::Engine as _;
+    let claims = Claims {
+        username: username.into(),
+        iss: "mixer-browser-test".into(),
+        iat: chrono::Utc::now().timestamp(),
+        exp: chrono::Utc::now().timestamp() + 600,
+        roles: RoleSet::default(),
+        permissions: PermissionSet::from(Permission::SourceWrite),
+        pwd_version: 0,
+        subject_id: Some(UserId::web(subject)),
+        permission_schema_version: CURRENT_PERMISSION_SCHEMA_VERSION,
+    };
+    format!(
+        "header.{}.signature",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap())
+    )
+}
+
+#[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metrics() -> Result<(), JsValue> {
-    start_mock(&serde_json::to_string(&fixture_config()).unwrap(), shared::model::TOKEN_NO_AUTH);
+    let token = source_write_token("mixer-test", "mixer-test");
+    let mut config = fixture_config();
+    let mut auth = shared::model::WebAuthConfigDto::default();
+    auth.issuer = "mixer-test".into();
+    auth.secret = "mixer-test-secret".into();
+    auth.enabled = true;
+    config.config.web_ui.get_or_insert_with(Default::default).auth = Some(auth);
+    let mut config_value = serde_json::to_value(&config).unwrap();
+    config_value["__probeRevision"] = serde_json::Value::from("scope-r1");
+    start_mock(&config_value.to_string(), &token);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;

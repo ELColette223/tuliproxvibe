@@ -472,11 +472,12 @@ impl ConfigService {
         source_index: usize,
         candidate: &shared::model::MixerLiveCandidateDto,
         revision: String,
+        authorization_token: String,
     ) -> Result<MixerProbeMetrics, Error> {
         let endpoint = concat_path_leading_slash(&self.config_path, "mixer/probe");
         let payload = MixerProbeRequest { source_index, input: &candidate.input, stream_id: &candidate.stream_id };
         let headers = [(HEADER_IF_MATCH.to_string(), revision)];
-        request_post_meta(&endpoint, payload, None, None, Some(&headers), &[])
+        request_post_meta(&endpoint, payload, None, None, Some(&headers), &[], Some(authorization_token))
             .await?
             .body
             .ok_or(Error::DeserializeError)
