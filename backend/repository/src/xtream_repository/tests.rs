@@ -15,6 +15,7 @@ use super::{
 
 mod behavior;
 mod lifecycle;
+mod mixer_catalog_candidate;
 mod persistence;
 mod query;
 mod support;
