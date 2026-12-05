@@ -60,14 +60,17 @@ pub(super) async fn measured_ts_alternatives(
         if class == MixerQosClass::Insufficient || is_representative(candidate) {
             continue;
         }
-        let Ok(Some((input, row))) = read_mixer_live_candidate(
-            &state.app_config, sources, source_index, &candidate.input, &candidate.stream_id,
-        )
-        .await
+        let Ok(Some((input, row))) =
+            read_mixer_live_candidate(&state.app_config, sources, source_index, &candidate.input, &candidate.stream_id)
+                .await
         else {
             continue;
         };
-        if !standard_ts(&row) || !input.enabled || input.get_user_info().is_none() || state.maintenance.is_in_maintenance(&input.name) {
+        if !standard_ts(&row)
+            || !input.enabled
+            || input.get_user_info().is_none()
+            || state.maintenance.is_in_maintenance(&input.name)
+        {
             continue;
         }
         alternatives.push(XtreamPlaylistItem {
