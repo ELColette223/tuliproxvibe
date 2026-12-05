@@ -309,17 +309,25 @@ Typical use:
 
 Replace `my-xtream` with the configured input name. Update the input before previewing its stored catalog.
 
-### Mixer candidate preflight
+### Test a Mixer Live candidate
 
 `POST /api/v1/config/mixer/probe` requires bearer authentication and `source.write`. Send the current
 `X-Tuliprox-Playlist-Scope-Revision` value from the config response as `If-Match`. The JSON body accepts only the
 zero-based `source_index`, exact `input` name, and frozen `stream_id` string from the stored Live catalog. It does not
 accept an upstream URL.
 
+A successful response includes `cached`, `measured_at_ms` (Unix milliseconds), `throughput_bps`, `ttff_ms`
+(time to first payload in milliseconds), and `required_bitrate_bps` (nullable). A cache hit preserves the original HTTP
+measurement and timestamp for up to 60 seconds. It still reserves a provider slot and opens a separate read for
+ffprobe. Both reads use the admitted account, reject redirects, and are bounded. ffprobe sees only the sample piped
+into it, not a provider URL. The action does not write configuration or change Target publication or playback.
+The current checkout screen does not call this endpoint yet.
+
 A missing revision returns `428`, a mismatched revision returns `412`, unknown JSON fields return `422`, and an
-ineligible or missing catalog candidate returns `404`. In the validation-only slice, an eligible candidate returns
-`503`: no upstream request, ffprobe execution, Target change, or configuration write occurs. This action is not
-registered in the unauthenticated config router.
+ineligible or missing catalog candidate returns `404`. A full provider pool returns `429` without preempting playback;
+an upstream or ffprobe failure returns `502`. Maintenance, cancellation, or an unsupported provider route returns
+`503`. This action requires a direct HTTP(S) Xtream account with standard stream paths and no custom request headers
+or explicit or environment proxy. It is not registered in the unauthenticated config router.
 
 ## Example 11: Dry-run a filter expression against a target
 

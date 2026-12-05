@@ -1087,7 +1087,11 @@ pub fn v1_api_config_register_with_permissions(app_state: &Arc<AppState>) -> Rou
 
     let source_write = Router::new()
         .route("/config/sources", axum::routing::post(save_config_sources))
-        .route("/config/mixer/probe", axum::routing::post(mixer_probe::probe_mixer_candidate))
+        .route(
+            "/config/mixer/probe",
+            axum::routing::post(mixer_probe::probe_mixer_candidate)
+                .layer(axum::Extension(mixer_probe::sample_cache())),
+        )
         .layer(permission_layer!(app_state, Permission::SourceWrite));
 
     let config_write = Router::new()
