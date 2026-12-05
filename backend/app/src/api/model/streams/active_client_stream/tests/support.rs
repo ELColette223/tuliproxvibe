@@ -116,6 +116,7 @@ pub(in crate::api::model::streams::active_client_stream::tests) fn create_test_a
         shared_stream_manager,
         hls: crate::api::model::HlsState::new(Arc::new(crate::api::model::HlsProxyManager::new())),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
+        mixer_measurements: Default::default(),
         active_users,
         active_provider,
         connection_manager,
@@ -195,6 +196,7 @@ pub(in crate::api::model::streams::active_client_stream::tests) fn create_deferr
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
         grace_resolution_context: None,
         custom_reason: None,
+        retryable_mixer_open: false,
         response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
         session_registration: None,
     }
