@@ -21,11 +21,7 @@ struct Entry {
 pub(crate) struct MixerCandidateMeasurements(Mutex<LruCache<CandidateKey, Entry>>);
 
 impl Default for MixerCandidateMeasurements {
-    fn default() -> Self {
-        Self(Mutex::new(
-            LruCache::new(NonZeroUsize::new(256).unwrap_or(NonZeroUsize::MIN)),
-        ))
-    }
+    fn default() -> Self { Self(Mutex::new(LruCache::new(NonZeroUsize::new(256).unwrap_or(NonZeroUsize::MIN)))) }
 }
 
 impl MixerCandidateMeasurements {
