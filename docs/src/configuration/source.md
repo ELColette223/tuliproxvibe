@@ -1402,8 +1402,11 @@ A target that names a Mixer processes only playlists from inputs referenced by t
 order is retained. It replaces ordinary live groups with one `Mixer` live category: each configured MIX publishes one
 named channel from the first available candidate, while retaining that candidate's input and stream identity for normal
 Target-owned Xtream delivery. A target without `mixer` continues processing every input in its Source. Mixer does not
-create a new output type or a new public Xtream endpoint. QoS probing, runtime fallback, VOD/Series unification, and
-the checkout UI are added in later Mixer stages.
+create a new output type or a new public Xtream endpoint. Mixer media identity prioritizes a positive TMDB ID; when
+absent, VOD falls back to normalized title plus year and episodes fall back to normalized series title plus season and
+episode. Equivalent VOD and Series candidates collapse to the first source item after identity matching, so existing
+Target-owned Xtream publication and playback retain the selected candidate's stream identity. QoS probing, runtime
+fallback, and the checkout UI are added in later Mixer stages.
 
 ### 3.3 `targets`
 
