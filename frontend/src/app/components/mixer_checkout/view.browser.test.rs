@@ -112,6 +112,7 @@ struct HarnessProps {
 fn MixerHarness(props: &HarnessProps) -> Html {
     let services = use_state(|| ServiceContext::new(&WebConfig::default(), FlagsService::default()));
     let authenticated = props.authenticated;
+    let loads = use_state(|| 0_u8);
     let config =
         use_state(|| ConfigContext { config: (!authenticated).then(|| Rc::new(fixture_config())), api_proxy: None });
     {
@@ -127,6 +128,21 @@ fn MixerHarness(props: &HarnessProps) -> Html {
             }
         });
     }
+    let reload = {
+        let service = services.services().config.clone();
+        let config = config.clone();
+        let loads = loads.clone();
+        Callback::from(move |_| {
+            let service = service.clone();
+            let config = config.clone();
+            let loads = loads.clone();
+            yew::platform::spawn_local(async move {
+                let (loaded, api_proxy) = service.get_server_config().await;
+                config.set(ConfigContext { config: loaded, api_proxy });
+                loads.set(2);
+            });
+        })
+    };
     let translations = use_memo((), |()| {
         HashMap::from([(
             "en".into(),
@@ -141,7 +157,13 @@ fn MixerHarness(props: &HarnessProps) -> Html {
             <ContextProvider<ConfigContext> context={(*config).clone()}>
                 <I18nProvider translations={(*translations).clone()}>
                     <IconContextProvider icons={(*icons).clone()}>
-                        <DialogProvider><MixerCheckoutView/></DialogProvider>
+                        <DialogProvider>
+                            if authenticated {
+                                <button id="reload-mixer-config" type="button" data-mixer-config-loads={loads.to_string()}
+                                    onclick={reload}>{"Reload config"}</button>
+                            }
+                            <MixerCheckoutView/>
+                        </DialogProvider>
                     </IconContextProvider>
                 </I18nProvider>
             </ContextProvider<ConfigContext>>
@@ -249,8 +271,10 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
     settle().await;
     let outcome = async {
         open_test_step(&root).await?;
+        click(&root, "#reload-mixer-config").await?;
+        wait_for(&root, "[data-mixer-config-loads='2']").await?;
         let probes = || requests().matches("POST /api/v1/config/mixer/probe").count();
-        assert_eq!(probes(), 0, "entering Test must not contact the origin");
+        assert_eq!(probes(), 0, "entering Test or reloading config must not contact the origin");
         click(&root, "[data-mixer-action='probe']:enabled").await?;
         wait_for(&root, "[data-mixer-action='retry-probe']:enabled").await?;
         assert_eq!(probes(), 1);

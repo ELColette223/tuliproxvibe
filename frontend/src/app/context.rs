@@ -191,3 +191,19 @@ pub struct StatusContext {
     pub status: Option<Rc<StatusCheck>>,
     pub system_info: Option<Rc<SystemInfo>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_context_publishes_reloaded_snapshot_even_when_dto_values_are_unchanged() {
+        let original = Rc::new(AppConfigDto::default());
+        let refetched = Rc::new((*original).clone());
+        let before = ConfigContext { config: Some(original), api_proxy: None };
+        let reloaded = ConfigContext { config: Some(refetched), api_proxy: None };
+
+        assert!(before == before.clone(), "same snapshot should not notify subscribers");
+        assert!(before != reloaded, "a new snapshot carries its own configuration revision");
+    }
+}
