@@ -35,6 +35,8 @@ use shared::{
 };
 use std::{collections::HashMap, path::Path, sync::Arc};
 
+mod mixer_probe;
+
 fn file_revision_from_bytes(bytes: &[u8]) -> String { blake3::hash(bytes).to_hex().to_string() }
 
 /// Target-bouquet file updates derived from a sources configuration change.
@@ -1085,6 +1087,7 @@ pub fn v1_api_config_register_with_permissions(app_state: &Arc<AppState>) -> Rou
 
     let source_write = Router::new()
         .route("/config/sources", axum::routing::post(save_config_sources))
+        .route("/config/mixer/probe", axum::routing::post(mixer_probe::probe_mixer_candidate))
         .layer(permission_layer!(app_state, Permission::SourceWrite));
 
     let config_write = Router::new()

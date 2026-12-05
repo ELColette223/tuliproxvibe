@@ -309,6 +309,18 @@ Typical use:
 
 Replace `my-xtream` with the configured input name. Update the input before previewing its stored catalog.
 
+### Mixer candidate preflight
+
+`POST /api/v1/config/mixer/probe` requires bearer authentication and `source.write`. Send the current
+`X-Tuliprox-Playlist-Scope-Revision` value from the config response as `If-Match`. The JSON body accepts only the
+zero-based `source_index`, exact `input` name, and frozen `stream_id` string from the stored Live catalog. It does not
+accept an upstream URL.
+
+A missing revision returns `428`, a mismatched revision returns `412`, unknown JSON fields return `422`, and an
+ineligible or missing catalog candidate returns `404`. In the validation-only slice, an eligible candidate returns
+`503`: no upstream request, ffprobe execution, Target change, or configuration write occurs. This action is not
+registered in the unauthenticated config router.
+
 ## Example 11: Dry-run a filter expression against a target
 
 ```bash
