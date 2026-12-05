@@ -7,6 +7,38 @@ pub struct MixerProbeMeasurement {
     pub ttff_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MixerProbeResult {
+    pub measurement: MixerProbeMeasurement,
+    pub bytes_sampled: u64,
+    pub redirects_followed: u16,
+    pub measured_at_ms: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct MixerProbeCache {
+    results: std::collections::HashMap<(String, String, String), MixerProbeResult>,
+}
+
+impl MixerProbeCache {
+    pub fn insert(&mut self, input: &str, stream_id: &str, profile: &str, result: MixerProbeResult) {
+        self.results.insert((input.to_string(), stream_id.to_string(), profile.to_string()), result);
+    }
+
+    #[must_use]
+    pub fn get_fresh(
+        &self,
+        input: &str,
+        stream_id: &str,
+        profile: &str,
+        now_ms: u64,
+        ttl_ms: u64,
+    ) -> Option<&MixerProbeResult> {
+        let result = self.results.get(&(input.to_string(), stream_id.to_string(), profile.to_string()))?;
+        (now_ms.saturating_sub(result.measured_at_ms) <= ttl_ms).then_some(result)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MixerQosClass {
     Insufficient,
@@ -36,7 +68,11 @@ mod tests {
     fn probe_cache_uses_a_fresh_result_for_the_same_candidate_and_profile() {
         let mut cache = MixerProbeCache::default();
         let result = MixerProbeResult {
-            measurement: MixerProbeMeasurement { throughput_bps: 6_000_000, required_bitrate_bps: Some(3_000_000), ttff_ms: 50 },
+            measurement: MixerProbeMeasurement {
+                throughput_bps: 6_000_000,
+                required_bitrate_bps: Some(3_000_000),
+                ttff_ms: 50,
+            },
             bytes_sampled: 1_500_000,
             redirects_followed: 1,
             measured_at_ms: 1_000,
