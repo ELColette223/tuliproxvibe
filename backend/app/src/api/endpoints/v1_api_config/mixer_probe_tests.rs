@@ -233,6 +233,8 @@ async fn mixer_probe_failed_http_sample_releases_its_provider_slot() {
     assert!(matches!(fixture.requests.try_recv(), Ok(Some(_))));
     assert!(fixture.requests.try_recv().is_err());
     assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
+    let sources = fixture.state.app_config.sources.load_full();
+    assert!(fixture.state.mixer_measurements.read(&sources, 0, &[candidate()])[0].is_none());
 }
 
 #[tokio::test]
@@ -309,6 +311,11 @@ async fn mixer_probe_reuses_http_measurement_but_reads_again_with_ffprobe() {
         assert_eq!(*measured_at.get_or_insert(timestamp), timestamp);
         assert!(!String::from_utf8_lossy(&bytes).contains("fixture-pass"));
         assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
+        let sources = fixture.state.app_config.sources.load_full();
+        let measurement = fixture.state.mixer_measurements.read(&sources, 0, &[candidate()])[0]
+            .expect("successful probe measurement must be available to Target playback");
+        assert_eq!(measurement.required_bitrate_bps, Some(128_000));
+        assert!(measurement.throughput_bps > 0);
     }
     let mut ranges = Vec::new();
     while let Ok(Some(range)) = fixture.requests.try_recv() {

@@ -127,6 +127,15 @@ pub(super) async fn probe_mixer_candidate(
         _ => StatusCode::BAD_GATEWAY,
     })?;
     let sample = result.enriched.http;
+    if Arc::ptr_eq(&sources, &state.app_config.sources.load_full()) {
+        state.record_mixer_candidate_measurement(
+            &sources,
+            request.source_index,
+            &request.input,
+            &request.stream_id,
+            sample.measurement,
+        );
+    }
     Ok(Json(MixerProbeResponse {
         cached: result.http_sample_use == MixerHttpSampleUse::Cached,
         measured_at_ms: sample.measured_at_ms,
