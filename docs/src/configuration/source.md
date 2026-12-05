@@ -1374,8 +1374,8 @@ sources:
 
 `mixers` is a source-local configuration contract for the Mixer workflow. It is separate from the Source Editor's
 Targets: it records named live mixes, their ordered input/stream candidates, and custom categories without replacing
-or changing a target's output configuration. Runtime channel selection, QoS probes, VOD/Series unification, and the
-checkout UI are added in later Mixer stages.
+or changing a target's output configuration. The [Mixer checkout](../operator/mixer-checkout.md) previews a new local
+Mixer draft; it does not change these saved settings or run the internal probe.
 
 ```yaml
 sources:

@@ -16,6 +16,7 @@ const PLAYLIST_SETTINGS: &str = "playlist_settings";
 const PLAYLIST_EXPLORER: &str = "playlist_explorer";
 const PLAYLIST_EPG: &str = "playlist_epg";
 const FAILOVER_GROUPS: &str = "failover_groups";
+const MIXER_CHECKOUT: &str = "mixer_checkout";
 const RBAC: &str = "rbac";
 const SOURCE_EDITOR: &str = "source_editor";
 const STREAM_HISTORY: &str = "stream_history";
@@ -42,6 +43,7 @@ pub enum ViewType {
     PlaylistExplorer,
     PlaylistEpg,
     FailoverGroups,
+    MixerCheckout,
     Rbac,
     RecordingLibrary,
     RecordingRules,
@@ -68,6 +70,7 @@ impl ViewType {
             ViewType::PlaylistExplorer => PLAYLIST_EXPLORER,
             ViewType::PlaylistEpg => PLAYLIST_EPG,
             ViewType::FailoverGroups => FAILOVER_GROUPS,
+            ViewType::MixerCheckout => MIXER_CHECKOUT,
             ViewType::Rbac => RBAC,
             ViewType::RecordingLibrary => RECORDING_LIBRARY,
             ViewType::RecordingRules => RECORDING_RULES,
@@ -97,6 +100,7 @@ impl FromStr for ViewType {
             PLAYLIST_EXPLORER => Ok(ViewType::PlaylistExplorer),
             PLAYLIST_EPG => Ok(ViewType::PlaylistEpg),
             FAILOVER_GROUPS => Ok(ViewType::FailoverGroups),
+            MIXER_CHECKOUT => Ok(ViewType::MixerCheckout),
             RBAC => Ok(ViewType::Rbac),
             RECORDING_LIBRARY => Ok(ViewType::RecordingLibrary),
             RECORDING_RULES => Ok(ViewType::RecordingRules),

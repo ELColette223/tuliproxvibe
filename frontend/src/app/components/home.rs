@@ -6,6 +6,7 @@ use crate::{
             is_plugin_route,
             loading_indicator::BusyIndicator,
             map_sources_to_playlist_rows,
+            mixer_checkout::MixerCheckoutView,
             recording::{RecordingLibraryView, RecordingRulesView},
             theme::Theme,
             AppIcon, DashboardView, EpgView, ErrorBoundary, HealthBanner, IconButton, LanguagePicker, LogsView,
@@ -63,10 +64,10 @@ struct HomeViewAccess {
 }
 
 fn configured_home_fallback(landing_page: ViewType, combine_views_stats_streams: bool) -> ViewType {
-    if combine_views_stats_streams && landing_page == ViewType::Streams {
-        ViewType::Stats
-    } else {
-        landing_page
+    match landing_page {
+        ViewType::MixerCheckout => ViewType::Dashboard,
+        ViewType::Streams if combine_views_stats_streams => ViewType::Stats,
+        _ => landing_page,
     }
 }
 
@@ -103,6 +104,7 @@ fn is_allowed_home_view(view: ViewType, access: HomeViewAccess) -> bool {
         ViewType::PlaylistExplorer => access.can_read_playlist,
         ViewType::PlaylistEpg => access.can_read_epg,
         ViewType::FailoverGroups => access.can_read_playlist,
+        ViewType::MixerCheckout => access.can_read_sources && access.can_read_playlist,
         ViewType::Rbac => access.is_admin,
         ViewType::Plugins => access.can_read_system_status,
         ViewType::RecordingLibrary | ViewType::RecordingRules | ViewType::RecordingRuleForm => {
@@ -722,6 +724,13 @@ pub fn Home() -> Html {
                                          </ErrorBoundary>
                                        </Panel>
                                        })}
+                                       { html_if!(is_allowed_home_view(ViewType::MixerCheckout, home_access) && view_page == ViewType::MixerCheckout.intern(), {
+                                       <Panel class="tp__full-width" value={ViewType::MixerCheckout.intern()} active={view_page.clone()}>
+                                         <ErrorBoundary name={translate.t("MIXER_CHECKOUT.TITLE")}>
+                                           <MixerCheckoutView/>
+                                         </ErrorBoundary>
+                                       </Panel>
+                                       })}
                                        { html_if!(can_read_epg, {
                                        <Panel class="tp__full-width" value={ViewType::PlaylistEpg.intern()} active={view_page.clone()}>
                                          <ErrorBoundary name={translate.t("LABEL.PLAYLIST_EPG")}>
@@ -929,6 +938,35 @@ mod tests {
             resolve_home_view(Some(ViewType::RecordingRuleForm), ViewType::Dashboard, access),
             ViewType::Dashboard
         );
+    }
+
+    #[test]
+    fn mixer_checkout_is_not_restored_as_a_landing_page() {
+        let view = "mixer_checkout".parse().unwrap();
+        assert_eq!(super::configured_home_fallback(view, false), ViewType::Dashboard);
+        assert_eq!(super::configured_last_home_view(view, false), ViewType::Dashboard);
+    }
+
+    #[test]
+    fn mixer_checkout_hash_requires_both_reads_and_stays_out_of_setup() {
+        let requested = "mixer_checkout".parse().ok();
+        for (source, playlist, setup, expected) in [
+            (true, true, false, "mixer_checkout"),
+            (false, true, false, "dashboard"),
+            (true, false, false, "dashboard"),
+            (false, false, false, "dashboard"),
+            (true, true, true, "config"),
+        ] {
+            let access = super::HomeViewAccess {
+                can_read_sources: source,
+                can_read_playlist: playlist,
+                can_write_playlist: false,
+                setup_mode: setup,
+                ..full_access()
+            };
+            let resolved = resolve_visible_home_view(requested, Some(None), None, access).unwrap();
+            assert_eq!(resolved.as_str(), expected);
+        }
     }
 
     #[test]

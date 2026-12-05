@@ -33,6 +33,7 @@ mod loading_indicator;
 mod loading_screen;
 mod login;
 mod menu_item;
+mod mixer_checkout;
 mod no_access;
 mod no_content;
 mod no_submit_form;

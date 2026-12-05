@@ -36,6 +36,7 @@
 - [MCP Server](./operator/mcp.md)
 - [Shared HLS Origin Telemetry](./operator/hls-origin-telemetry.md)
 - [Playlist Target Analytics](./operator/playlist-analytics.md)
+- [Mixer Checkout](./operator/mixer-checkout.md)
 - [Examples, Recipes & Ecosystem Stacks](./examples-recipes.md)
 - [WebAssembly Plugins](./plugins/overview.md)
   - [Quickstart](./plugins/quickstart.md)
