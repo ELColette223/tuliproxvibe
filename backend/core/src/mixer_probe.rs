@@ -42,8 +42,11 @@ pub struct MixerHttpProbe {
 }
 
 impl MixerHttpProbe {
-    #[must_use]
-    pub fn new(client: reqwest::Client, limits: MixerHttpProbeLimits) -> Self { Self { client, limits } }
+    pub fn new(client: reqwest::ClientBuilder, limits: MixerHttpProbeLimits) -> Result<Self, MixerProbeError> {
+        let client =
+            client.redirect(reqwest::redirect::Policy::none()).build().map_err(|_| MixerProbeError::Request)?;
+        Ok(Self { client, limits })
+    }
 
     pub async fn measure_cached(
         &self,
@@ -93,7 +96,14 @@ impl MixerHttpProbe {
         let started_at = Instant::now();
         let mut redirects_followed = 0;
         let response = loop {
-            let response = self.client.get(url.clone()).send().await.map_err(|_| MixerProbeError::Request)?;
+            let response = self
+                .client
+                .get(url.clone())
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
+                .header(reqwest::header::RANGE, format!("bytes=0-{}", self.limits.max_sample_bytes.saturating_sub(1)))
+                .send()
+                .await
+                .map_err(|_| MixerProbeError::Request)?;
             if !response.status().is_redirection() {
                 break response;
             }
@@ -295,10 +305,7 @@ mod tests {
                     }
                     requests.lock().await.push(String::from_utf8_lossy(&request).into_owned());
                     let index = response_index.fetch_add(1, Ordering::SeqCst);
-                    let response = responses
-                        .get(index)
-                        .or_else(|| responses.last())
-                        .expect("fixture has response");
+                    let response = responses.get(index).or_else(|| responses.last()).expect("fixture has response");
                     socket.write_all(response).await.expect("fixture writes response");
                     let _ = socket.shutdown().await;
                 });
@@ -364,7 +371,7 @@ mod tests {
             b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nabcdefghijkl".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2)).expect("probe client");
 
         let result = probe
             .measure(format!("http://{address}/redirect").parse().expect("fixture URL"), Some(3_000_000), 42)
@@ -384,7 +391,7 @@ mod tests {
     #[tokio::test]
     async fn mixer_http_probe_measures_throughput_after_the_first_payload_byte() {
         let (address, task) = start_chunked_http_fixture().await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(2, 0));
+        let probe = MixerHttpProbe::new(client_builder(), limits(2, 0)).expect("probe client");
 
         let result = probe
             .measure(format!("http://{address}/payload").parse().expect("fixture URL"), None, 42)
@@ -404,7 +411,7 @@ mod tests {
                 vec![b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde".to_vec()],
             )
             .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0)).expect("probe client");
         let url: reqwest::Url = format!("http://{address}/payload").parse().expect("fixture URL");
         let mut cache = MixerProbeCache::default();
 
@@ -428,7 +435,7 @@ mod tests {
             b"HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0)).expect("probe client");
 
         let result = probe.measure(format!("http://{address}/redirect").parse().expect("fixture URL"), None, 42).await;
 
@@ -442,7 +449,7 @@ mod tests {
             b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2));
+        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2)).expect("probe client");
 
         let result =
             probe.measure(format!("http://{address}/unavailable").parse().expect("fixture URL"), None, 42).await;
