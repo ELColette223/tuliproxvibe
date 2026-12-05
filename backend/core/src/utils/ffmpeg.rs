@@ -745,6 +745,10 @@ fn parse_content_range_total_length(header_value: &str) -> Option<u64> {
     }
 }
 
+fn remote_probe_transport_diagnostic(stage: &str, error: reqwest::Error) -> String {
+    format!("ffprobe {stage} failed: {}", error.without_url())
+}
+
 async fn stream_probe_bytes_to_stdin<W>(
     stdin: &mut W,
     client: &Client,
@@ -767,7 +771,7 @@ where
     let mut response = match request.send().await {
         Ok(response) => response,
         Err(err) => {
-            warn!("ffprobe fetch failed for {}: {}", sanitize_sensitive_info(url), err);
+            warn!("{}", remote_probe_transport_diagnostic("fetch", err));
             return Err(ProbeFailureKind::Other);
         }
     };
@@ -786,7 +790,7 @@ where
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
             Err(err) => {
-                warn!("ffprobe fetch body failed for {}: {}", sanitize_sensitive_info(url), err);
+                warn!("{}", remote_probe_transport_diagnostic("fetch body", err));
                 return Err(ProbeFailureKind::Other);
             }
         };
@@ -1120,6 +1124,23 @@ mod tests {
         net::TcpListener,
         process::Command,
     };
+
+    #[tokio::test]
+    async fn remote_ffprobe_transport_diagnostic_omits_request_url() {
+        let (url, _, _, server) = start_test_http_server("invalid HTTP response", b"").await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = client
+            .get(format!("{url}/live/fixture-account/fixture-key/100?token=fixture-token"))
+            .send()
+            .await
+            .expect_err("malformed response must cause a transport error");
+        assert!(error.url().is_some());
+        let diagnostic = super::remote_probe_transport_diagnostic("fetch", error);
+        assert!(diagnostic.starts_with("ffprobe fetch failed:"));
+        assert!(!diagnostic.contains("fixture-key"));
+        assert!(!diagnostic.contains("fixture-token"));
+        server.abort();
+    }
 
     async fn start_test_http_server(
         status_line: &str,
