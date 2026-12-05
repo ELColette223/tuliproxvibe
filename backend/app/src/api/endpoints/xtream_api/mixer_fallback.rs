@@ -36,9 +36,11 @@ pub(super) async fn measured_ts_alternatives(
     }) else {
         return Vec::new();
     };
-    let Some(mixer) = sources.mixers.get(source_index).and_then(|mixers| {
-        mixers.iter().find(|mixer| mixer.enabled && mixer.name == *mixer_name)
-    }) else {
+    let Some(mixer) = sources
+        .mixers
+        .get(source_index)
+        .and_then(|mixers| mixers.iter().find(|mixer| mixer.enabled && mixer.name == *mixer_name))
+    else {
         return Vec::new();
     };
     let is_representative = |candidate: &MixerLiveCandidateDto| {
@@ -48,9 +50,7 @@ pub(super) async fn measured_ts_alternatives(
         definition.name == published.name.as_ref() && definition.candidates.iter().any(is_representative)
     });
     let Some(definition) = definitions.next() else { return Vec::new() };
-    if definitions.next().is_some() {
-        return Vec::new();
-    }
+    if definitions.next().is_some() { return Vec::new() }
     let samples = state.mixer_measurements.read(sources, source_index, &definition.candidates);
     let mut alternatives = Vec::new();
     for (index, class) in rank_mixer_candidates(&samples).ranked {
@@ -64,7 +64,11 @@ pub(super) async fn measured_ts_alternatives(
             &candidate.stream_id,
         )
         .await else { continue };
-        if !standard_ts(&row) || !input.enabled || input.get_user_info().is_none() || state.maintenance.is_in_maintenance(&input.name) {
+        if !standard_ts(&row)
+            || !input.enabled
+            || input.get_user_info().is_none()
+            || state.maintenance.is_in_maintenance(&input.name)
+        {
             continue;
         }
         alternatives.push(XtreamPlaylistItem {

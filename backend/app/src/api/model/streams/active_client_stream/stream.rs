@@ -314,7 +314,7 @@ impl Stream for ActiveClientStream {
                                                 }
                                                 Some(ProviderStreamOpen::UpstreamStatus { .. })
                                                 | Some(ProviderStreamOpen::MixerRetryableStatus { .. })
-                                                | None => DeferredProviderOpenOutcome::Failed
+                                                | None => DeferredProviderOpenOutcome::Failed,
                                             }
                                         });
                                         self.state.deferred_provider_open =

@@ -136,9 +136,7 @@ pub async fn create_provider_stream(
             {
                 let headers = match failure {
                     ProviderStreamRequestFailure::HlsStatus { headers, .. } => headers,
-                    ProviderStreamRequestFailure::Status { .. } | ProviderStreamRequestFailure::MixerRetryableStatus { .. } => {
-                        Vec::new()
-                    }
+                    ProviderStreamRequestFailure::Status { .. } | ProviderStreamRequestFailure::MixerRetryableStatus { .. } => Vec::new(),
                 };
                 return Some(ProviderStreamOpen::UpstreamStatus { status, headers });
             }
