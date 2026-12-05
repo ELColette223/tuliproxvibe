@@ -127,6 +127,7 @@ fn test_provider_stream_factory_options_builds_connect_failed_stream_info_from_h
         }),
         connect_failure_stage: Some(FailureStage::ProviderOpen),
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+        allow_mixer_retry: false,
         plugin_headers: None,
     });
 

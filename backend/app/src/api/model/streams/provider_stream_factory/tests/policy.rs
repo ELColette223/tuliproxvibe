@@ -21,6 +21,7 @@ fn session_headers_are_forwarded_to_provider_requests() {
         addr,
         item_type: PlaylistItemType::LiveHls,
         share_stream: false,
+        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url: &stream_url,
         req_headers: &req_headers,
