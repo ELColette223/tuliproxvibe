@@ -1417,6 +1417,13 @@ required bitrate for bandwidth-first QoS classification; raw audio and video met
 Failures and cancellation leave the HTTP result and its cache intact. The adapter does not cache ffprobe metadata or
 run automatically. Target delivery, runtime fallback, and the checkout UI are unchanged.
 
+The internal Mixer QoS ranker, `rank_mixer_candidates` in `backend/core/src/mixer_qos_ranking.rs`, accepts fresh probe
+measurements for one live mix in declared candidate order. Callers pass `None` for missing, expired, or failed results.
+It returns original candidate indexes with their QoS classes (Good, Acceptable, then Insufficient), preserving declared
+order within each class. Missing measurements and measurements without a positive required bitrate go in a separate
+unclassified list, also in declared order. Time to first payload does not affect ranking. The ranker is not wired into
+Target publication, playback selection, or runtime fallback and adds no configuration.
+
 ### 3.3 `targets`
 
 A `target` defines the final transformed playlist that clients consume.
