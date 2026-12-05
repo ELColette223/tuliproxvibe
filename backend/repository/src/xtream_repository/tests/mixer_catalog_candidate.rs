@@ -71,13 +71,14 @@ async fn mixer_catalog_candidate_resolves_the_exact_root_and_id_in_each_source()
     for (index, configured_input, stable_id, numeric_id) in
         [(0, &local, "419", 419), (1, &foreign, "419", 419), (1, &foreign, "00623", 623)]
     {
-        let (resolved, id) =
+        let (resolved, id, has_direct_source) =
             resolve_mixer_catalog_candidate(&config, &sources, index, &configured_input.name, stable_id)
                 .await
                 .unwrap()
                 .expect("exact candidate");
         assert!(Arc::ptr_eq(&resolved, configured_input));
         assert_eq!(id, numeric_id);
+        assert!(!has_direct_source);
     }
 }
 
