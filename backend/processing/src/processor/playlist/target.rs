@@ -74,6 +74,25 @@ fn clone_mixer_playlists<'a>(
         .collect()
 }
 
+/// Lazily resolve configured candidates in order, borrowing the first matching
+/// processed Live item for each exact input name and stream ID.
+pub(crate) fn resolve_mixer_live_candidates<'a>(
+    source: &'a [PlaylistGroup],
+    definition: &'a shared::model::MixerLiveChannelDto,
+) -> impl Iterator<Item = &'a PlaylistItem> + 'a {
+    definition.candidates.iter().filter_map(move |candidate| {
+        source
+            .iter()
+            .filter(|group| group.xtream_cluster == XtreamCluster::Live)
+            .flat_map(|group| group.channels.iter())
+            .find(|item| {
+                item.header.item_type == PlaylistItemType::Live
+                    && item.header.input_name == candidate.input
+                    && item.header.input_stream_id == candidate.stream_id
+            })
+    })
+}
+
 /// Project the configured live mixes into one target-owned live category.
 /// The selected item keeps its input identity and stream ID so normal Xtream
 /// publication and playback remain target-owned. Candidate order determines
@@ -85,18 +104,7 @@ pub(crate) fn mixer_live_catalog(
     let channels = definitions
         .iter()
         .filter_map(|definition| {
-            let mut item = definition.candidates.iter().find_map(|candidate| {
-                source
-                    .iter()
-                    .filter(|group| group.xtream_cluster == XtreamCluster::Live)
-                    .flat_map(|group| group.channels.iter())
-                    .find(|item| {
-                        item.header.item_type == PlaylistItemType::Live
-                            && item.header.input_name == candidate.input
-                            && item.header.input_stream_id == candidate.stream_id
-                    })
-                    .cloned()
-            })?;
+            let mut item = resolve_mixer_live_candidates(source, definition).next().cloned()?;
             item.header.name = definition.name.as_str().intern();
             Some(item)
         })
