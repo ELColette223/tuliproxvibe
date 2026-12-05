@@ -12,12 +12,14 @@ fn test_provider_stream_factory_options_keeps_initial_retry_for_live_adaptive_st
         buffer_max_bytes: 0,
         pipe_provider_stream: false,
         response_mode: StreamResponseMode::Stream,
+        allow_mixer_retry: false,
     };
 
     let hls_options = ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
         addr,
         item_type: PlaylistItemType::LiveHls,
         share_stream: false,
+        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url: &stream_url,
         req_headers: &req_headers,
@@ -30,6 +32,7 @@ fn test_provider_stream_factory_options_keeps_initial_retry_for_live_adaptive_st
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+        allow_mixer_retry: false,
         plugin_headers: None,
     });
 
@@ -37,6 +40,7 @@ fn test_provider_stream_factory_options_keeps_initial_retry_for_live_adaptive_st
         addr,
         item_type: PlaylistItemType::LiveDash,
         share_stream: false,
+        allow_mixer_retry: false,
         stream_options: &stream_options,
         stream_url: &stream_url,
         req_headers: &req_headers,
@@ -49,6 +53,7 @@ fn test_provider_stream_factory_options_keeps_initial_retry_for_live_adaptive_st
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+        allow_mixer_retry: false,
         plugin_headers: None,
     });
 

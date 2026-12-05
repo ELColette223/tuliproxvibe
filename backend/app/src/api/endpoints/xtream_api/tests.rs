@@ -1,3 +1,4 @@
+mod mixer_qos_fallback;
 mod vod_catchup;
 
 use super::{
