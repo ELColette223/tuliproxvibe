@@ -62,7 +62,130 @@ impl MixerProbeMeasurement {
 
 #[cfg(test)]
 mod tests {
-    use super::{MixerProbeCache, MixerProbeMeasurement, MixerProbeResult, MixerQosClass};
+    use super::{
+        MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache, MixerProbeMeasurement, MixerProbeResult, MixerQosClass,
+    };
+    use std::{
+        net::SocketAddr,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    async fn start_http_fixture(
+        responses: Vec<Vec<u8>>,
+    ) -> (SocketAddr, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("fixture listener binds");
+        let address = listener.local_addr().expect("fixture address");
+        let requests = Arc::new(AtomicUsize::new(0));
+        let fixture_requests = Arc::clone(&requests);
+        let responses = Arc::new(responses);
+
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let response_index = fixture_requests.fetch_add(1, Ordering::SeqCst);
+                let response = responses
+                    .get(response_index)
+                    .or_else(|| responses.last())
+                    .expect("fixture has response")
+                    .clone();
+                tokio::spawn(async move {
+                    let mut request = [0_u8; 2048];
+                    let _ = socket.read(&mut request).await;
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    let _ = socket.write_all(&response).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        (address, requests, task)
+    }
+
+    fn no_redirect_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("test client")
+    }
+
+    fn limits(max_sample_bytes: u64, max_redirects: u16) -> MixerHttpProbeLimits {
+        MixerHttpProbeLimits {
+            max_sample_bytes,
+            max_redirects,
+            timeout: Duration::from_secs(1),
+        }
+    }
+
+    #[tokio::test]
+    async fn mixer_http_probe_follows_a_relative_redirect_and_caps_sampled_bytes() {
+        let (address, requests, task) = start_http_fixture(vec![
+            b"HTTP/1.1 302 Found\r\nLocation: /payload\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nabcdefghijkl".to_vec(),
+        ])
+        .await;
+        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 2));
+
+        let result = probe
+            .measure(
+                format!("http://{address}/redirect").parse().expect("fixture URL"),
+                Some(3_000_000),
+                42,
+            )
+            .await
+            .expect("probe result");
+
+        assert_eq!(result.redirects_followed, 1);
+        assert_eq!(result.bytes_sampled, 5);
+        assert_eq!(result.measured_at_ms, 42);
+        assert_eq!(result.measurement.required_bitrate_bps, Some(3_000_000));
+        assert!(result.measurement.ttff_ms > 0);
+        assert!(result.measurement.throughput_bps > 0);
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn mixer_http_probe_rejects_redirects_past_its_limit() {
+        let (address, _requests, task) = start_http_fixture(vec![
+            b"HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        ])
+        .await;
+        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 0));
+
+        let result = probe
+            .measure(format!("http://{address}/redirect").parse().expect("fixture URL"), None, 42)
+            .await;
+
+        assert!(result.is_err());
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn mixer_http_probe_rejects_a_failed_final_response() {
+        let (address, _requests, task) = start_http_fixture(vec![
+            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        ])
+        .await;
+        let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 2));
+
+        let result = probe
+            .measure(format!("http://{address}/unavailable").parse().expect("fixture URL"), None, 42)
+            .await;
+
+        assert!(result.is_err());
+        task.abort();
+    }
 
     #[test]
     fn probe_cache_uses_a_fresh_result_for_the_same_candidate_and_profile() {
