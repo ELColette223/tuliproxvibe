@@ -30,7 +30,8 @@ fn token(config: &Config, name: &str, permission: Permission) -> String {
 }
 
 async fn probe_status(router: &Router, bearer: Option<&str>, revision: Option<&str>, body: &'static str) -> StatusCode {
-    let mut request = Request::builder().method("POST").uri(PROBE_PATH).header(header::CONTENT_TYPE, "application/json");
+    let mut request =
+        Request::builder().method("POST").uri(PROBE_PATH).header(header::CONTENT_TYPE, "application/json");
     if let Some(bearer) = bearer {
         request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
     }
