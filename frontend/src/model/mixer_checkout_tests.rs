@@ -64,11 +64,7 @@ fn saved_sources() -> SourcesConfigDto {
 
 fn draft_for_save() -> MixerCheckoutDraft {
     // The checkout represents the selected zero-based Source position as its draft identity.
-    MixerCheckoutDraft::new(
-        Arc::from("1"),
-        [Arc::from("input-a"), Arc::from("input-b")],
-        ready_draft().mixer().clone(),
-    )
+    MixerCheckoutDraft::new(Arc::from("1"), [Arc::from("input-a"), Arc::from("input-b")], ready_draft().mixer().clone())
 }
 
 #[test]
