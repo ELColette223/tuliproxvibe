@@ -462,12 +462,13 @@ mod tests {
         let url: reqwest::Url = format!("http://{address}/payload").parse().expect("fixture URL");
         let mut cache = MixerProbeCache::default();
 
+        let key = super::MixerProbeKey { input: "provider-a", stream_id: "100", profile: "live" };
         let first = probe
-            .measure_cached(&mut cache, "provider-a", "100", "live", url.clone(), Some(3_000_000), 1_000, 1_000)
+            .measure_cached(&mut cache, key, url.clone(), Some(3_000_000), 1_000, 1_000)
             .await
             .expect("first probe result");
         let second = probe
-            .measure_cached(&mut cache, "provider-a", "100", "live", url, Some(3_000_000), 1_500, 1_000)
+            .measure_cached(&mut cache, key, url, Some(3_000_000), 1_500, 1_000)
             .await
             .expect("cached probe result");
 
