@@ -12,8 +12,10 @@ pub mod response_macros;
 
 mod mixer_probe;
 pub use mixer_probe::{
-    MixerEnrichedProbeResult, MixerFfprobeMetadata, MixerHttpProbe, MixerHttpProbeLimits, MixerProbeCache,
-    MixerProbeError, MixerProbeKey, MixerProbeMeasurement, MixerProbeResult, MixerQosClass,
+    MixerCandidateTestContext, MixerCandidateTestError, MixerCandidateTestResult, MixerEnrichedProbeResult,
+    MixerFfprobeMetadata, MixerHttpProbe, MixerHttpProbeLimits, MixerHttpSampleUse, MixerProbeCache, MixerProbeError,
+    MixerProbeKey, MixerProbeMeasurement, MixerProbeResult, MixerQosClass, MixerSharedCandidateTestContext,
+    MixerSharedProbeCache, MixerTestCandidate,
 };
 
 pub mod mixer_qos_ranking;

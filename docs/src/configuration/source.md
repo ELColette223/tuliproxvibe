@@ -1424,6 +1424,22 @@ success, the result identifies whether the HTTP sample was newly measured or cac
 reusable after ffprobe failure. No public test endpoint, runtime fallback, or checkout UI is wired by this method,
 and Target delivery is unchanged.
 
+`MixerHttpProbe::test_candidate_shared` offers the same staged test with an instance-owned `MixerSharedProbeCache`
+(`backend/core/src/mixer_probe/shared_cache.rs`). The caller sets a nonzero entry capacity and fixed monotonic TTL.
+Ready and pending entries share the LRU bound. A ready sample expires at TTL from publication, and a hit does not extend
+its lifetime. A pending attempt expires at TTL from reservation; an expired, superseded, or evicted attempt cannot
+publish, even if its HTTP read succeeds. A zero TTL disables caching. Pending attempts do not make other tests wait or
+coalesce reads. The local `test_candidate` still uses its caller-supplied clock and TTL.
+
+Before either test, obtain provider admission and resolve the same source for both stages. For the shared path, derive
+`MixerProbeKey.profile` from the actual admitted account, resolved source/route, and effective HTTP measurement settings
+(including client and redirect policy); change it when those inputs change. Use an opaque scope identifier, not a raw URL
+or credential. The shared cache keys a private digest of input, stream ID, and profile and stores only raw HTTP metrics.
+`MixerSharedCandidateTestContext.now_ms` labels the measurement without controlling freshness. On success, `Fresh` means
+HTTP was measured by this call and `Cached` means its raw sample was reused; both still run ffprobe separately. A failed
+or cancelled HTTP read is not cached. A successful, still-current sample is published before ffprobe, so enrichment
+failure or cancellation does not erase it. This path adds no endpoint, configuration, or Target behavior.
+
 The internal Mixer QoS ranker, `rank_mixer_candidates` in `backend/core/src/mixer_qos_ranking.rs`, accepts fresh probe
 measurements for one live mix in declared candidate order. Callers pass `None` for missing, expired, or failed results.
 It returns original candidate indexes with their QoS classes (Good, Acceptable, then Insufficient), preserving declared
