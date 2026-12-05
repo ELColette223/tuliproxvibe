@@ -44,6 +44,7 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
     sources.mixers = vec![vec![ConfigMixer::from(&mixer)]];
     sources.target_mixers.insert(env.target.name.clone(), Arc::from(mixer.name.as_str()));
     app_config.sources.store(Arc::new(sources));
+    let measurement_sources = app_config.sources.load_full();
 
     let mut published = None;
     for candidate in &mixer.live[0].candidates {
@@ -100,7 +101,7 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
         [("primary", "701", 4_000_000, 50), ("fast-but-small", "702", 500_000, 1), ("sufficient", "703", 3_000_000, 90)]
     {
         state.record_mixer_candidate_measurement(
-            &app_config.sources.load_full(),
+            &measurement_sources,
             0,
             input,
             stream_id,

@@ -66,6 +66,7 @@ pub struct ProviderStreamFactoryOptions {
     stream_channel: Option<StreamChannel>,
     connect_failure_stage: Option<FailureStage>,
     content_representation: ProviderContentRepresentationMode,
+    allow_mixer_retry: bool,
     response_head_availability: ProviderResponseHeadAvailability,
     hls_content_coding_object_kind: Option<HlsOriginContentCodingObjectKind>,
     cancel_token: Option<CancellationToken>,

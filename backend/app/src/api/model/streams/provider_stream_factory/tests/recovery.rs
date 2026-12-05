@@ -30,6 +30,7 @@ fn test_provider_stream_factory_options_keeps_initial_retry_for_live_adaptive_st
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+        allow_mixer_retry: false,
         plugin_headers: None,
     });
 
@@ -49,6 +50,7 @@ fn test_provider_stream_factory_options_keeps_initial_retry_for_live_adaptive_st
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+        allow_mixer_retry: false,
         plugin_headers: None,
     });
 

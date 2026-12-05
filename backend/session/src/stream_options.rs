@@ -21,6 +21,8 @@ pub struct StreamOptions {
     pub pipe_provider_stream: bool,
     /// Finite HLS objects retain their upstream errors instead of serving a TS fallback.
     pub response_mode: StreamResponseMode,
+    /// Preserve an exact origin 503 for a pre-registration Mixer alternative retry.
+    pub allow_mixer_retry: bool,
 }
 
 /// Constructs a `StreamOptions` object based on the application's reverse proxy configuration.
@@ -56,5 +58,13 @@ pub fn get_stream_options(app_config: &AppConfig, response_mode: StreamResponseM
             },
         );
     let pipe_provider_stream = !stream_retry && !buffer_enabled;
-    StreamOptions { stream_retry, buffer_enabled, buffer_size, buffer_max_bytes, pipe_provider_stream, response_mode }
+    StreamOptions {
+        stream_retry,
+        buffer_enabled,
+        buffer_size,
+        buffer_max_bytes,
+        pipe_provider_stream,
+        response_mode,
+        allow_mixer_retry: false,
+    }
 }

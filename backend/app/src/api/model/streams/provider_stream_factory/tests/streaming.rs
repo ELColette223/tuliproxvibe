@@ -29,6 +29,7 @@ fn test_provider_stream_factory_options_propagate_buffer_max_bytes() {
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+        allow_mixer_retry: false,
         plugin_headers: None,
     });
     assert_eq!(options.get_buffer_max_bytes(), 4096);
@@ -65,6 +66,7 @@ fn test_shared_streams_do_not_use_provider_buffer_wrapper() {
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+        allow_mixer_retry: false,
         plugin_headers: None,
     });
 

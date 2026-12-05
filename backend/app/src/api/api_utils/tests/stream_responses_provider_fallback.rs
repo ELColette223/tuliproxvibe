@@ -20,6 +20,19 @@ use shared::{
 };
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
+#[test]
+fn ordinary_service_unavailable_is_not_a_mixer_retry_signal() {
+    use super::StreamPlaybackOutcome;
+    use axum::{http::StatusCode, response::IntoResponse};
+    use tuliprox_session::failover_group::FailureClass;
+
+    let ordinary = StreamPlaybackOutcome::failure(StatusCode::SERVICE_UNAVAILABLE.into_response(), FailureClass::Stream);
+    let retryable = StreamPlaybackOutcome::mixer_retryable_open();
+    assert!(!ordinary.is_retryable_mixer_open(), "an ordinary 503 response is not a Mixer retry signal");
+    assert!(retryable.is_retryable_mixer_open());
+    assert_eq!(retryable.response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
 #[tokio::test]
 async fn resolve_streaming_strategy_honors_forced_provider_fallback_policy() {
     let app_state = create_test_dual_provider_app_state();
