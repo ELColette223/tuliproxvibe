@@ -207,6 +207,7 @@ fn test_options(
         stream_channel: None,
         connect_failure_stage: None,
         content_representation: mode,
+        allow_mixer_retry: false,
         plugin_headers: None,
     })
 }
