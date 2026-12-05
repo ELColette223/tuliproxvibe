@@ -45,6 +45,25 @@ impl MixerHttpProbe {
     #[must_use]
     pub fn new(client: reqwest::Client, limits: MixerHttpProbeLimits) -> Self { Self { client, limits } }
 
+    pub async fn measure_cached(
+        &self,
+        cache: &mut MixerProbeCache,
+        input: &str,
+        stream_id: &str,
+        profile: &str,
+        url: reqwest::Url,
+        required_bitrate_bps: Option<u64>,
+        now_ms: u64,
+        ttl_ms: u64,
+    ) -> Result<MixerProbeResult, MixerProbeError> {
+        if let Some(result) = cache.get_fresh(input, stream_id, profile, now_ms, ttl_ms) {
+            return Ok(result.clone());
+        }
+        let result = self.measure(url, required_bitrate_bps, now_ms).await?;
+        cache.insert(input, stream_id, profile, result.clone());
+        Ok(result)
+    }
+
     pub async fn measure(
         &self,
         url: reqwest::Url,
@@ -313,12 +332,13 @@ mod tests {
 
     #[tokio::test]
     async fn mixer_http_probe_reuses_fresh_cached_measurement() {
-        let (address, requests, task) = start_http_fixture(vec![
-            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde".to_vec(),
-        ])
-        .await;
+        let (address, requests, task) =
+            start_http_fixture(
+                vec![b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde".to_vec()],
+            )
+            .await;
         let probe = MixerHttpProbe::new(no_redirect_client(), limits(5, 0));
-        let url = format!("http://{address}/payload").parse().expect("fixture URL");
+        let url: reqwest::Url = format!("http://{address}/payload").parse().expect("fixture URL");
         let mut cache = MixerProbeCache::default();
 
         let first = probe
