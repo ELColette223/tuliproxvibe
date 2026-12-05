@@ -50,6 +50,21 @@ The current code path behaves roughly like this:
 8. active stream visibility is published during connection update
 9. cleanup either removes, preserves, expires, or reactivates playback state
 
+## Mixer probe provider admission (internal)
+
+`MixerProbeAdmission::acquire(manager, input)` reserves one free slot in the supplied root input's lineup. It uses the
+existing provider manager without grace, preemption, or a playback lease. The actual allocated account must match an
+eligible root or alias in `input` by name and account fingerprint. `IneligibleInput` means the input is disabled or has
+no usable accounts. `Unavailable` means no free allocation could be used. `ProviderMismatch` means the actual
+allocation failed the snapshot check; admission does not retry another account.
+
+The handle exposes the allocated `ProviderConfig` and the allocation's cancellation token. Dropping it releases the slot
+synchronously; failed validation also releases any slot acquired. The provider config may contain credentials; do not log
+or serialize it. Admission makes no network requests and neither authorizes nor binds a probe URL. It is not wired to an
+endpoint and does not change background metadata probing or playback.
+
+Source: `backend/processing/src/processor/mixer_probe_admission.rs`.
+
 ## Activity diagram
 
 ```mermaid

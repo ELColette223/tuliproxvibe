@@ -5,6 +5,7 @@ mod deduplicate;
 mod epg;
 pub mod failover_group;
 pub(in crate::processor) mod match_key;
+mod mixer_probe_admission;
 mod probe_handle_guard;
 mod providers;
 mod resolve_options;
@@ -13,8 +14,8 @@ mod stream_probe;
 mod xtream_series;
 mod xtream_vod;
 pub use self::{
-    epg::*, playlist::*, probe_handle_guard::*, providers::*, resolve_options::*, stream_probe::*, xtream::*,
-    xtream_series::*, xtream_vod::*,
+    epg::*, mixer_probe_admission::*, playlist::*, probe_handle_guard::*, providers::*, resolve_options::*,
+    stream_probe::*, xtream::*, xtream_series::*, xtream_vod::*,
 };
 use tokio_util::sync::CancellationToken;
 use tuliprox_core::model::ProviderHandle;
