@@ -1,6 +1,8 @@
 mod state;
 
-use self::state::{source_choices, Catalog, CheckoutIssue, CheckoutState, Edit, Navigation, SourceChoice};
+use self::state::{
+    source_choices, Catalog, CheckoutIssue, CheckoutState, Edit, Navigation, ProbeFailure, ProbeStatus, SourceChoice,
+};
 use crate::{
     app::{
         components::{input::Input, Card, DropDownOption, DropDownSelection, LoadingIndicator, Select},
@@ -13,23 +15,28 @@ use crate::{
         t_fmt,
     },
 };
-use shared::model::{MixerDto, MixerLiveCandidateDto};
+use shared::model::{permission::Permission, AppConfigDto, MixerDto, MixerLiveCandidateDto};
 use std::{cell::RefCell, rc::Rc};
 use web_sys::HtmlSelectElement;
 use yew::{platform::spawn_local, prelude::*};
 
 #[component]
 pub(super) fn MixerCheckoutView() -> Html {
-    let config = use_context::<ConfigContext>();
-    let sources = use_memo(config.and_then(|ctx| ctx.config), |config| {
-        config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
-    });
-    html! { <Checkout {sources}/> }
+    let services = use_service_context();
+    let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
+    let revision = config.as_ref().and_then(|snapshot| services.config.playlist_scope_for(snapshot));
+    let sources =
+        use_memo(config.clone(), |config| config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources)));
+    let can_probe = services.auth.has_permission(Permission::SourceWrite);
+    html! { <Checkout {sources} {config} {revision} {can_probe}/> }
 }
 
 #[derive(Properties, PartialEq)]
 struct CheckoutProps {
     sources: Rc<Vec<SourceChoice>>,
+    config: Option<Rc<AppConfigDto>>,
+    revision: Option<String>,
+    can_probe: bool,
 }
 
 #[component]
@@ -37,13 +44,20 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let translate = use_translation();
     let services = use_service_context();
     let sources = props.sources.clone();
-    // A new Source list starts a fresh draft synchronously. Old async callbacks keep only the old state.
-    let state = use_memo(sources.clone(), |_| RefCell::new(CheckoutState::default()));
+    // Scope changes start a fresh draft. Pending callbacks retain only the old state.
+    let scope = (sources.clone(), props.revision.clone(), props.can_probe);
+    let state = use_memo(scope.clone(), |_| RefCell::new(CheckoutState::default()));
     let issue = use_state(|| None::<CheckoutIssue>);
     let changed = use_force_update();
     {
         let state = state.clone();
-        use_effect_with(sources.clone(), move |_| move || state.borrow_mut().clear_input());
+        use_effect_with(scope, move |_| {
+            move || {
+                let mut state = state.borrow_mut();
+                state.clear_input();
+                state.clear_probes();
+            }
+        });
     }
     let select_source = {
         let state = state.clone();
@@ -109,6 +123,53 @@ fn Checkout(props: &CheckoutProps) -> Html {
         })
     };
 
+    let run_probe = {
+        let state = state.clone();
+        let changed = changed.clone();
+        let services = services.clone();
+        let snapshot = props.config.clone();
+        let revision = props.revision.clone();
+        Callback::from(move |candidate: MixerLiveCandidateDto| {
+            let Some(snapshot) = snapshot.as_ref() else { return };
+            if !services.auth.has_permission(Permission::SourceWrite)
+                || services.config.playlist_scope_for(snapshot) != revision
+            {
+                return;
+            }
+            let attempt = state.borrow_mut().begin_probe(&candidate, revision.as_deref());
+            if let Some(attempt) = attempt {
+                changed.force_update();
+                let state = state.clone();
+                let changed = changed.clone();
+                let services = services.clone();
+                let snapshot = snapshot.clone();
+                let session = services.auth.session_generation();
+                spawn_local(async move {
+                    let current_scope = || {
+                        services.auth.session_generation() == session
+                            && services.config.playlist_scope_for(&snapshot).as_deref() == Some(attempt.revision.as_str())
+                    };
+                    let result = if current_scope() {
+                        services
+                            .config
+                            .probe_mixer_candidate(attempt.source_index, &attempt.candidate, attempt.revision.clone())
+                            .await
+                    } else {
+                        Err(crate::error::Error::PreconditionFailed(String::new()))
+                    };
+                    let result = if current_scope() {
+                        result
+                    } else {
+                        Err(crate::error::Error::PreconditionFailed(String::new()))
+                    };
+                    if state.borrow_mut().complete_probe(&attempt, result) {
+                        changed.force_update();
+                    }
+                });
+            }
+        })
+    };
+
     let state = state.borrow();
     let draft = state.draft();
     let step = draft.map_or(MixerCheckoutStep::Channels, MixerCheckoutDraft::step);
@@ -157,7 +218,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
                             }
                         }),
                         MixerCheckoutStep::Categories => categories(&translate, draft.mixer(), &edit),
-                        MixerCheckoutStep::Test => html! { <p role="status">{translate.t("MIXER_CHECKOUT.TEST_UNAVAILABLE")}</p> },
+                        MixerCheckoutStep::Test => probe_candidates(&translate, draft.mixer(), &state, props, &run_probe),
                         MixerCheckoutStep::Confirmation => confirmation(&translate, draft.mixer()),
                     } }
                 </div>
@@ -174,7 +235,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
                     { match step {
                         MixerCheckoutStep::Channels | MixerCheckoutStep::Categories =>
                             button("next", translate.t("MIXER_CHECKOUT.NEXT"), true, false, navigate.reform(|_| Navigation::Next)),
-                        MixerCheckoutStep::Test => button("continue-without-test", translate.t("MIXER_CHECKOUT.CONTINUE_WITHOUT_TEST"),
+                        MixerCheckoutStep::Test => button("continue-without-test", translate.t("MIXER_CHECKOUT.REVIEW_DRAFT"),
                             true, false, navigate.reform(|_| Navigation::ContinueWithoutTest)),
                         MixerCheckoutStep::Confirmation => button("finish", translate.t("LABEL.CLOSE"), true, false, on_exit),
                     } }
@@ -354,6 +415,92 @@ fn categories(translate: &YewI18n, mixer: &MixerDto, edit: &Callback<Edit>) -> H
             }) }
             { button("add-category", translate.t("MIXER_CHECKOUT.ADD_CATEGORY"), false, false, edit.reform(|_| Edit::AddCategory)) }
         </>
+    }
+}
+
+fn probe_candidates(
+    translate: &YewI18n,
+    mixer: &MixerDto,
+    state: &CheckoutState,
+    props: &CheckoutProps,
+    run: &Callback<MixerLiveCandidateDto>,
+) -> Html {
+    if !props.can_probe {
+        return html! { <p role="status">{translate.t("MIXER_CHECKOUT.TEST_UNAVAILABLE")}</p> };
+    }
+    if props.revision.is_none() {
+        return html! { <p role="status">{translate.t("MIXER_CHECKOUT.PROBE_SCOPE")}</p> };
+    }
+    html! {
+        <>
+            <p>{translate.t("MIXER_CHECKOUT.PROBE_HINT")}</p>
+            { for mixer.live.iter().map(|channel| html! {
+                <Card>
+                    <h4>{&channel.name}</h4>
+                    <ol>
+                        { for channel.candidates.iter().map(|candidate| {
+                            let status = state.probe_status(candidate);
+                            let (action, key) = match status {
+                                ProbeStatus::Failed(_) | ProbeStatus::Ready(_) => ("retry-probe", "LABEL.RETRY"),
+                                _ => ("probe", "MIXER_CHECKOUT.PROBE_RUN"),
+                            };
+                            let candidate = candidate.clone();
+                            let label = candidate_text(&candidate);
+                            let onclick = run.reform(move |_| candidate.clone());
+                            html! {
+                                <li>
+                                    <p>{label}</p>
+                                    { probe_result(translate, status) }
+                                    { button(action, translate.t(key), false, state.probe_running(), onclick) }
+                                </li>
+                            }
+                        }) }
+                    </ol>
+                </Card>
+            }) }
+        </>
+    }
+}
+
+fn probe_result(translate: &YewI18n, status: ProbeStatus) -> Html {
+    match status {
+        ProbeStatus::Idle => Html::default(),
+        ProbeStatus::Running => html! { <p role="status">{translate.t("LABEL.LOADING")}</p> },
+        ProbeStatus::Failed(failure) => {
+            let key = match failure {
+                ProbeFailure::StaleScope => "MIXER_CHECKOUT.PROBE_SCOPE",
+                ProbeFailure::Forbidden => "MIXER_CHECKOUT.TEST_UNAVAILABLE",
+                ProbeFailure::Failed => "MIXER_CHECKOUT.PROBE_FAILED",
+            };
+            html! { <p class="tp__input-error" role="alert">{translate.t(key)}</p> }
+        }
+        ProbeStatus::Ready(metrics) => {
+            let cache = if metrics.cached { "MIXER_CHECKOUT.PROBE_CACHED" } else { "MIXER_CHECKOUT.PROBE_FRESH" };
+            let bitrate = metrics.required_bitrate_bps.map_or_else(
+                || translate.t("MIXER_CHECKOUT.PROBE_BITRATE_UNKNOWN"),
+                |value| format!("{value} bps"),
+            );
+            let measured_at = i64::try_from(metrics.measured_at_ms)
+                .ok()
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|time| time.to_rfc3339());
+            html! {
+                <div data-mixer-probe-metrics="true" role="status">
+                    <p>{translate.t(cache)}
+                        if let Some(time) = measured_at {
+                            {" — "}<time datetime={time.clone()}>{time}</time>
+                        }
+                    </p>
+                    <dl>
+                        <dt>{translate.t("MIXER_CHECKOUT.PROBE_BANDWIDTH")}</dt>
+                        <dd>{format!("{} bps", metrics.throughput_bps)}</dd>
+                        <dt>{translate.t("MIXER_CHECKOUT.PROBE_BITRATE")}</dt><dd>{bitrate}</dd>
+                        <dt>{translate.t("MIXER_CHECKOUT.PROBE_TTFF")}</dt>
+                        <dd>{format!("{} ms", metrics.ttff_ms)}</dd>
+                    </dl>
+                </div>
+            }
+        }
     }
 }
 
