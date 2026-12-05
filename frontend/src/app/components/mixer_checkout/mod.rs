@@ -597,6 +597,28 @@ fn issue_message(translate: &YewI18n, issue: &CheckoutIssue) -> String {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixer_checkout_receives_new_probe_snapshot_even_when_scope_revision_is_unchanged() {
+        let config = Rc::new(AppConfigDto::default());
+        let sources = Rc::new(vec![]);
+        let props_for = |config| CheckoutProps {
+            sources: sources.clone(),
+            config: Some(config),
+            revision: Some("scope-r1".into()),
+            can_probe: true,
+        };
+        let props = props_for(config.clone());
+        let same_snapshot = props_for(config.clone());
+        let new_snapshot = props_for(Rc::new((*config).clone()));
+        assert!(props == same_snapshot);
+        assert!(props != new_snapshot, "the mounted checkout must replace its old probe callback after reload");
+    }
+}
+
 #[cfg(all(test, target_arch = "wasm32"))]
 #[path = "view.browser.test.rs"]
 mod browser_tests;

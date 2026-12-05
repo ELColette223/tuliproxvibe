@@ -23,11 +23,13 @@ let originalFetch;
 let originalLanguage;
 let originalToken;
 let requests;
+let probeGate;
 export function startMixerMock(config, token) {
     originalFetch = window.fetch;
     originalLanguage = localStorage.getItem('tp_language');
     originalToken = localStorage.getItem('tuliprox.token');
     requests = [];
+    probeGate = null;
     let probes = 0;
     const json = (body, headers = {}) => new Response(JSON.stringify(body), {
         headers: {'Content-Type': 'application/json', ...headers}
@@ -64,7 +66,8 @@ export function startMixerMock(config, token) {
                     body.source_index !== 0 || body.input !== 'input-a' || body.stream_id !== 'stable-007') {
                     throw new Error('Incorrect Mixer probe identity or precondition');
                 }
-                if (++probes === 1) return new Response(null, {status: 502});
+                if (probeGate) await probeGate.promise;
+                else if (++probes === 1) return new Response(null, {status: 502});
                 return json({cached: true, measured_at_ms: 1700000000000, throughput_bps: 8000000,
                     ttff_ms: 45, required_bitrate_bps: 128000});
             }
@@ -81,7 +84,23 @@ export function startMixerMock(config, token) {
     };
 }
 export function mixerRequests() { return requests.join(','); }
+export function deferMixerProbe() {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    probeGate = {promise, resolve};
+}
+export function resolveMixerProbe() {
+    if (probeGate) probeGate.resolve();
+}
+export function changeMixerCredential(token) {
+    const key = 'tuliprox.token';
+    const oldValue = localStorage.getItem(key);
+    const newValue = JSON.stringify(token);
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', {key, oldValue, newValue, storageArea: localStorage}));
+}
 export function stopMixerMock() {
+    resolveMixerProbe();
     window.fetch = originalFetch;
     if (originalLanguage === null) localStorage.removeItem('tp_language');
     else localStorage.setItem('tp_language', originalLanguage);
@@ -94,6 +113,12 @@ extern "C" {
     fn start_mock(config: &str, token: &str);
     #[wasm_bindgen(js_name = mixerRequests)]
     fn requests() -> String;
+    #[wasm_bindgen(js_name = deferMixerProbe)]
+    fn defer_probe();
+    #[wasm_bindgen(js_name = resolveMixerProbe)]
+    fn resolve_probe();
+    #[wasm_bindgen(js_name = changeMixerCredential)]
+    fn change_credential(token: &str);
     #[wasm_bindgen(js_name = stopMixerMock)]
     fn stop_mock();
 }
@@ -250,7 +275,7 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
     settle().await;
 
     open_test_step(&root).await?;
-    assert!(root.text_content().unwrap_or_default().contains("Testing is unavailable"));
+    assert!(root.query_selector("[data-mixer-action='probe'], [data-mixer-action='retry-probe']")?.is_none());
     assert!(root.query_selector("[data-mixer-action='next']")?.is_none());
     click(&root, "[data-mixer-action='continue-without-test']").await?;
     let text = root.text_content().unwrap_or_default();
@@ -271,7 +296,6 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
     Ok(())
 }
 
-#[wasm_bindgen_test(async)]
 fn source_write_token(username: &str, subject: &str) -> String {
     use base64::Engine as _;
     let claims = Claims {
@@ -291,18 +315,22 @@ fn source_write_token(username: &str, subject: &str) -> String {
     )
 }
 
+fn probe_config(web_auth_enabled: bool) -> String {
+    let mut config = fixture_config();
+    let auth = shared::model::WebAuthConfigDto {
+        enabled: web_auth_enabled,
+        issuer: "mixer-test".into(),
+        secret: "fixture-only".into(),
+        ..Default::default()
+    };
+    config.config.web_ui.get_or_insert_with(Default::default).auth = Some(auth);
+    serde_json::to_string(&config).unwrap()
+}
+
 #[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metrics() -> Result<(), JsValue> {
     let token = source_write_token("mixer-test", "mixer-test");
-    let mut config = fixture_config();
-    let mut auth = shared::model::WebAuthConfigDto::default();
-    auth.issuer = "mixer-test".into();
-    auth.secret = "mixer-test-secret".into();
-    auth.enabled = true;
-    config.config.web_ui.get_or_insert_with(Default::default).auth = Some(auth);
-    let mut config_value = serde_json::to_value(&config).unwrap();
-    config_value["__probeRevision"] = serde_json::Value::from("scope-r1");
-    start_mock(&config_value.to_string(), &token);
+    start_mock(&probe_config(true), &token);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
@@ -326,6 +354,62 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
         }
         assert_eq!(probes(), 2);
         assert!(root.query_selector("[data-mixer-action='save']")?.is_none());
+        Ok(())
+    }
+    .await;
+    handle.destroy();
+    root.remove();
+    outcome
+}
+
+#[wasm_bindgen_test(async)]
+async fn mixer_checkout_browser_leaves_test_unavailable_without_web_auth() -> Result<(), JsValue> {
+    start_mock(&probe_config(false), shared::model::TOKEN_NO_AUTH);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle =
+        yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
+    let outcome = async {
+        open_test_step(&root).await?;
+        assert!(root.query_selector("[data-mixer-action='probe'], [data-mixer-action='retry-probe']")?.is_none());
+        assert!(!requests().contains("POST /api/v1/config/mixer/probe"));
+        click(&root, "[data-mixer-action='continue-without-test']").await?;
+        assert!(root.text_content().unwrap_or_default().contains("Confirmation"));
+        Ok(())
+    }
+    .await;
+    handle.destroy();
+    root.remove();
+    outcome
+}
+
+#[wasm_bindgen_test(async)]
+async fn mixer_checkout_browser_discards_pending_probe_when_another_tab_switches_account() -> Result<(), JsValue> {
+    let token = source_write_token("mixer-test", "mixer-test");
+    let replacement = source_write_token("other-user", "other-user");
+    start_mock(&probe_config(true), &token);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle =
+        yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
+    let outcome = async {
+        open_test_step(&root).await?;
+        defer_probe();
+        click(&root, "[data-mixer-action='probe']:enabled").await?;
+        wait_for(&root, "[data-mixer-action='probe']:disabled").await?;
+        assert_eq!(requests().matches("POST /api/v1/config/mixer/probe").count(), 1);
+        change_credential(&replacement);
+        // Invalidate the visible attempt while the old HTTP response is still pending.
+        let invalidated = wait_for(&root, "#mixer-source").await;
+        resolve_probe();
+        settle().await;
+        invalidated?;
+        assert!(root.query_selector("[data-mixer-probe-metrics], [data-mixer-action='retry-probe']")?.is_none());
+        assert_eq!(requests().matches("POST /api/v1/config/mixer/probe").count(), 1);
         Ok(())
     }
     .await;

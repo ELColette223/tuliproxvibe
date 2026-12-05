@@ -251,15 +251,16 @@ mod tests {
             token_exp: RefCell::new(None),
             session: Mutable::new(SessionState::default()),
         };
-        let make_token = |username: &str, subject: &str| {
+        let now = chrono::Utc::now().timestamp();
+        let make_token = |username: &str, subject: &str, pwd_version| {
             let claims = Claims {
                 username: username.into(),
                 iss: "test".into(),
-                iat: chrono::Utc::now().timestamp(),
-                exp: chrono::Utc::now().timestamp() + 300,
+                iat: now,
+                exp: now + 300,
                 roles: RoleSet::default(),
                 permissions: PermissionSet::new(),
-                pwd_version: 0,
+                pwd_version,
                 subject_id: Some(UserId::web(subject)),
                 permission_schema_version: shared::model::CURRENT_PERMISSION_SCHEMA_VERSION,
             };
@@ -268,14 +269,24 @@ mod tests {
                 base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap())
             )
         };
-        let alice = make_token("Alice", "alice");
-        let bob = make_token("Bob", "bob");
+        let alice = make_token("Alice", "alice", 0);
+        let replacement = make_token("Alice", "alice", 1);
+        let bob = make_token("Bob", "bob", 0);
+        service.handle_token(TOKEN_NO_AUTH);
+        assert!(service.is_authenticated(), "the no-auth UI still uses a local admin session");
+        assert!(!service.token_is_current_authenticated_identity(TOKEN_NO_AUTH));
         service.handle_token(&alice);
         assert!(service.token_is_current_authenticated_identity(&alice));
         assert!(!service.token_is_current_authenticated_identity(&bob));
-        assert!(!service.token_is_current_authenticated_identity(TOKEN_NO_AUTH));
-        service.reset_auth_state();
+        assert!(
+            !service.token_is_current_authenticated_identity(&replacement),
+            "same subject and expiry do not identify the credential loaded by this tab"
+        );
+        service.handle_token(&replacement);
+        assert!(service.token_is_current_authenticated_identity(&replacement));
         assert!(!service.token_is_current_authenticated_identity(&alice));
+        service.reset_auth_state();
+        assert!(!service.token_is_current_authenticated_identity(&replacement));
     }
 
     #[test]
