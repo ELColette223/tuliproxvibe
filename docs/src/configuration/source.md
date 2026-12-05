@@ -1415,7 +1415,14 @@ result on demand. The caller supplies the same resolved HTTP(S) source, its HTTP
 existing executor makes a separate bounded read and feeds it to ffprobe over stdin. A positive media bitrate becomes the
 required bitrate for bandwidth-first QoS classification; raw audio and video metadata are retained when present.
 Failures and cancellation leave the HTTP result and its cache intact. The adapter does not cache ffprobe metadata or
-run automatically. Target delivery, runtime fallback, and the checkout UI are unchanged.
+run automatically.
+
+`MixerHttpProbe::test_candidate` composes the HTTP and ffprobe stages for one server-resolved candidate. They start
+from the same URL. The internal caller owns provider admission, the cache lifetime, and a source client whose redirects
+preserve candidate identity. A fresh cache hit skips HTTP measurement but still takes a separate ffprobe sample. On
+success, the result identifies whether the HTTP sample was newly measured or cached. A successful HTTP sample remains
+reusable after ffprobe failure. No public test endpoint, runtime fallback, or checkout UI is wired by this method,
+and Target delivery is unchanged.
 
 ### 3.3 `targets`
 
