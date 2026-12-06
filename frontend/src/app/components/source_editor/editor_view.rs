@@ -2778,11 +2778,10 @@ mod tests {
         );
 
         let saved = editor_state_to_sources_config(&state).unwrap();
-        let mut expected = mixer_sources();
-        expected.sources[0].targets.clear();
         assert_eq!(
-            saved.sources, expected.sources,
-            "the surviving Target keeps its own Source and never acquires the deleted Target's Mixer binding"
+            saved.sources,
+            mixer_sources().sources,
+            "deleting/reindexing Mixer Source targets must not drop or rebind any Target"
         );
     }
 
