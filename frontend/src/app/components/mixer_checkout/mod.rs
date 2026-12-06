@@ -28,10 +28,9 @@ pub(super) fn MixerCheckoutView() -> Html {
     let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
     let revision = config.as_ref().and_then(|snapshot| services.config.sources_revision_for(snapshot));
     let can_save = services.auth.has_permission(Permission::SourceWrite);
-    let sources = use_memo(
-        config.as_ref().map(Rc::as_ptr).map(|snapshot| snapshot as usize),
-        |_| config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources)),
-    );
+    let sources = use_memo(config.as_ref().map(Rc::as_ptr).map(|snapshot| snapshot as usize), |config| {
+        config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
+    });
     html! { <Checkout {sources} {config} {revision} {can_save}/> }
 }
 
