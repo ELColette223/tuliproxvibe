@@ -21,7 +21,7 @@ let originalLanguage;
 let originalToken;
 let requests;
 let saveRequests;
-export function startMixerMock(config) {
+export function startMixerMock(config, saveStatus) {
     originalFetch = window.fetch;
     originalLanguage = localStorage.getItem('tp_language');
     originalToken = localStorage.getItem('tuliprox.token');
@@ -48,7 +48,7 @@ export function startMixerMock(config) {
             }
             if (request.method === 'POST' && pathname.endsWith('/api/v1/config/sources')) {
                 saveRequests.push({revision: request.headers.get('If-Match'), body: await request.json()});
-                return json({error: 'Fixture stale Source revision'}, {}, 412);
+                return saveStatus === 200 ? new Response(null, {status: 200}) : json({error: 'Fixture stale Source revision'}, {}, 412);
             }
         }
         const expected = /\/api\/v1\/playlist\/live$/;
@@ -74,7 +74,7 @@ export function stopMixerMock() {
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name = startMixerMock)]
-    fn start_mock(config: &str);
+    fn start_mock(config: &str, save_status: u16);
     #[wasm_bindgen(js_name = mixerRequests)]
     fn requests() -> String;
     #[wasm_bindgen(js_name = mixerSaveRequests)]
@@ -124,6 +124,23 @@ fn MixerHarness(props: &HarnessProps) -> Html {
             }
         });
     }
+    // Simulate Home's second GET on WebSocket connection, after the first config has rendered.
+    let refreshed = use_state(|| false);
+    let refresh = {
+        let services = services.services();
+        let config = config.clone();
+        let refreshed = refreshed.clone();
+        Callback::from(move |_| {
+            let services = services.clone();
+            let config = config.clone();
+            let refreshed = refreshed.clone();
+            yew::platform::spawn_local(async move {
+                let (loaded, api_proxy) = services.config.get_server_config().await;
+                config.set(ConfigContext { config: loaded, api_proxy });
+                refreshed.set(true);
+            });
+        })
+    };
     let translations = use_memo((), |()| {
         HashMap::from([(
             "en".into(),
@@ -135,6 +152,7 @@ fn MixerHarness(props: &HarnessProps) -> Html {
     });
     html! {
         <ContextProvider<UseStateHandle<ServiceContext>> context={services}>
+            <button id="refresh-fixture" onclick={refresh} disabled={*refreshed}>{"Refresh fixture"}</button>
             <ContextProvider<ConfigContext> context={(*config).clone()}>
                 <I18nProvider translations={(*translations).clone()}>
                     <IconContextProvider icons={(*icons).clone()}>
@@ -204,7 +222,7 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
 
 #[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_or_saving() -> Result<(), JsValue> {
-    start_mock("");
+    start_mock("", 412);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
@@ -235,9 +253,39 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
 }
 
 #[wasm_bindgen_test(async)]
+async fn first_save_after_equal_config_refresh_posts_the_reviewed_sources_revision_once() -> Result<(), JsValue> {
+    start_mock(&serde_json::to_string(&fixture_config()).unwrap(), 200);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle =
+        yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { load_snapshot: true }).render();
+    let outcome = async {
+        wait_for(&root, "#mixer-source option[value='0']").await?;
+        click(&root, "#refresh-fixture").await?;
+        wait_for(&root, "#refresh-fixture:disabled").await?;
+        assert_eq!(requests().split(',').filter(|path| *path == "GET /api/v1/config").count(), 2);
+        open_test_step(&root).await?;
+        click(&root, "[data-mixer-action='continue-without-test']").await?;
+        assert_eq!(save_requests(), "[]");
+        click(&root, "[data-mixer-action='save']:enabled").await?;
+        wait_for(&root, "[role='alert'], #mixer-source").await?;
+        let attempts: Vec<serde_json::Value> = serde_json::from_str(&save_requests()).unwrap();
+        assert_eq!(attempts.len(), 1, "first Save must emit exactly one Sources POST");
+        assert_eq!(attempts[0]["revision"], "sources-r1", "If-Match must come from the config GET");
+        Ok(())
+    }
+    .await;
+    handle.destroy();
+    root.remove();
+    outcome
+}
+
+#[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_saves_only_on_click_and_retains_draft_after_stale_revision() -> Result<(), JsValue> {
     let config = fixture_config();
-    start_mock(&serde_json::to_string(&config).unwrap());
+    start_mock(&serde_json::to_string(&config).unwrap(), 412);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;

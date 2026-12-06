@@ -68,6 +68,20 @@ fn draft_for_save() -> MixerCheckoutDraft {
 }
 
 #[test]
+fn checkout_context_notifies_reviewers_of_a_new_snapshot_even_if_sources_are_equal() {
+    use crate::app::ConfigContext;
+    use shared::model::AppConfigDto;
+    use std::rc::Rc;
+
+    let received = AppConfigDto { sources: saved_sources(), ..AppConfigDto::default() };
+    let initial = ConfigContext { config: Some(Rc::new(received.clone())), api_proxy: None };
+    let refreshed = ConfigContext { config: Some(Rc::new(received)), api_proxy: None };
+    // The provider's equality gate must deliver the Rc that owns the GET revision. A consumer
+    // retaining `initial` cannot obtain a revision from ConfigService after the next GET.
+    assert!(initial != refreshed, "equal DTOs hid the new revision-bearing config snapshot from checkout");
+}
+
+#[test]
 fn save_command_is_available_only_in_confirmation() {
     let mut draft = draft_for_save();
     let sources = saved_sources();
