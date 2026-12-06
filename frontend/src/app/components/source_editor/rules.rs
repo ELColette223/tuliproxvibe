@@ -87,6 +87,21 @@ mod tests {
     }
 
     #[test]
+    fn xtream_input_can_feed_a_canvas_mixer_without_rewiring_its_target() {
+        let spec = crate::app::components::BlockSpec::from_drag_data("Mixer").expect("Mixer must be a canvas tile");
+        let input = block(1, BlockType::InputXtream);
+        let target = block(2, BlockType::Target);
+        let mixer = block(3, spec.block_type);
+        let blocks = [input.clone(), target.clone(), mixer.clone()];
+        let mut edges = vec![Connection { from: input.id, to: target.id }];
+        assert!(can_connect(&input, &mixer, &edges, &blocks));
+        edges.push(Connection { from: input.id, to: mixer.id });
+        assert!(!can_connect(&input, &mixer, &edges, &blocks), "duplicate Mixer wire");
+        assert!(!can_connect(&mixer, &target, &edges, &blocks), "Mixer must not take over the Target");
+        assert_eq!(edges[0], Connection { from: input.id, to: target.id });
+    }
+
+    #[test]
     fn provider_inputs_connect_to_targets_but_not_to_each_other() {
         let xtream = block(1, BlockType::InputXtream);
         let media = block(2, BlockType::InputMediaServer);
