@@ -2879,6 +2879,25 @@ mod tests {
     }
 
     #[test]
+    fn source_editor_mixer_never_enters_the_target_canvas() {
+        let base = mixer_sources();
+        let graph = load_editor_graph(Rc::new(AppConfigDto { sources: base.clone(), ..Default::default() }));
+        for name in ["bound", "plain", "separate"] {
+            let target = target_block_id(&graph, name);
+            for edge in &graph.connections {
+                if edge.to == target {
+                    assert!(graph.get_block(edge.from).unwrap().block_type.is_input(), "non-input wired to {name}");
+                }
+                if edge.from == target {
+                    assert!(graph.get_block(edge.to).unwrap().block_type.is_output(), "non-output wired to {name}");
+                }
+            }
+        }
+        assert!(!graph.blocks.iter().any(|block| block.block_type.is_mixer()), "Mixer panel must not occupy a canvas slot");
+        assert_eq!(editor_state_to_sources_config(&graph).unwrap().sources, base.sources);
+    }
+
+    #[test]
     fn source_editor_rejects_split_mixer_source() {
         let mut state = loaded_mixer_graph();
         let plain = target_block_id(&state, "plain");
