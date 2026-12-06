@@ -234,7 +234,6 @@ pub struct SourceEditorContext {
     pub(crate) edit_mode: UseStateHandle<EditMode>,
     pub allow_write: bool,
     pub dirty: bool,
-    pub source_index: Option<usize>,
     pub open_source_mixer: Callback<(usize, Option<usize>)>,
     pub selected_source_mixer: UseStateHandle<Option<(usize, Option<usize>)>>,
     pub close_source_mixer: Callback<()>,

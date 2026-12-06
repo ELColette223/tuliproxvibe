@@ -1,6 +1,5 @@
-use crate::app::components::SourceEditor;
 use crate::{
-    app::context::ConfigContext,
+    app::{components::SourceEditor, context::ConfigContext},
     hooks::{IconDefinition, ServiceContext},
     i18n::I18nProvider,
     model::WebConfig,
@@ -152,14 +151,18 @@ impl Drop for MockGuard {
 
 fn fixture_config() -> AppConfigDto {
     let mut config = AppConfigDto::default();
-    config.sources.inputs = ["input-a", "input-b"].map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() }).to_vec();
+    config.sources.inputs =
+        ["input-a", "input-b"].map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() }).to_vec();
     config.sources.sources.push(ConfigSourceDto {
         inputs: vec![Arc::from("input-a")],
         mixers: vec![shared::model::MixerDto {
             name: "Existing Mix".into(),
             live: vec![shared::model::MixerLiveChannelDto {
                 name: "Existing News".into(),
-                candidates: vec![shared::model::MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("old-id") }],
+                candidates: vec![shared::model::MixerLiveCandidateDto {
+                    input: Arc::from("input-a"),
+                    stream_id: Arc::from("old-id"),
+                }],
             }],
             ..Default::default()
         }],
@@ -290,7 +293,8 @@ async fn input(root: &Element, selector: &str, value: &str) -> Result<(), JsValu
 
 async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     click(root, ".tp__source-editor [data-open-source-mixer='0:new']:enabled").await?;
-    wait_for(root, ".tp__source-editor .tp__source-editor__mixer-checkout #mixer-input option[value='input-a']").await?;
+    wait_for(root, ".tp__source-editor .tp__source-editor__mixer-checkout #mixer-input option[value='input-a']")
+        .await?;
     assert!(root.query_selector("#mixer-source, #mixer-input option[value='input-b']")?.is_none());
     assert!(root.text_content().unwrap_or_default().contains("Existing Mix"));
     input(root, "#mixer-name", "Local Mix").await?;

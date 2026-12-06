@@ -1,6 +1,6 @@
 use crate::app::components::{
-    mixer_checkout::MixerCheckoutView, BlockInstance, ConfigInputView, ConfigOutputView,
-    ConfigTargetView, EditMode, SourceEditorContext,
+    mixer_checkout::MixerCheckoutView, BlockInstance, ConfigInputView, ConfigOutputView, ConfigTargetView, EditMode,
+    SourceEditorContext,
 };
 use yew::{classes, component, html, use_context, use_effect_with, use_state, Callback, Html};
 

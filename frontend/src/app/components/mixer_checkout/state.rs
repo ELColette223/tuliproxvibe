@@ -122,9 +122,7 @@ pub(super) enum CheckoutIssue {
 }
 
 impl From<MixerCheckoutError> for CheckoutIssue {
-    fn from(error: MixerCheckoutError) -> Self {
-        Self::Draft(error)
-    }
+    fn from(error: MixerCheckoutError) -> Self { Self::Draft(error) }
 }
 
 #[derive(Default)]
@@ -140,9 +138,7 @@ pub(super) struct CheckoutState {
 }
 
 impl CheckoutState {
-    pub fn draft(&self) -> Option<&MixerCheckoutDraft> {
-        self.draft.as_ref()
-    }
+    pub fn draft(&self) -> Option<&MixerCheckoutDraft> { self.draft.as_ref() }
 
     pub fn start(source_index: usize, mixer_index: Option<usize>, is_existing: bool, sources: &[SourceChoice]) -> Self {
         let mut state = Self::default();
@@ -187,9 +183,7 @@ impl CheckoutState {
         self.input_catalogs.clear();
     }
 
-    pub fn input_catalog(&self, input: &str) -> Option<&InputCatalog> {
-        self.input_catalogs.get(input)
-    }
+    pub fn input_catalog(&self, input: &str) -> Option<&InputCatalog> { self.input_catalogs.get(input) }
 
     pub fn active_catalog(&self) -> Option<&InputCatalog> {
         self.active_input.as_deref().and_then(|input| self.input_catalogs.get(input))
@@ -200,7 +194,11 @@ impl CheckoutState {
             return None;
         }
         let input = sources.get(self.source?)?.inputs.iter().find(|name| name.as_ref() == input)?.clone();
-        if self.input_catalogs.get(&input).is_some_and(|catalog| matches!(catalog.catalog, Catalog::Loading | Catalog::Ready(_))) {
+        if self
+            .input_catalogs
+            .get(&input)
+            .is_some_and(|catalog| matches!(catalog.catalog, Catalog::Loading | Catalog::Ready(_)))
+        {
             self.active_input = Some(input);
             return None;
         }
@@ -248,21 +246,17 @@ impl CheckoutState {
     }
 
     pub fn pick_candidate(&mut self, candidate: &MixerLiveCandidateDto) {
-        self.active_input = Some(candidate.input.clone());
         let Some(catalog) = self.input_catalogs.get_mut(&candidate.input) else { return };
-        catalog.picked = match &catalog.catalog {
-            Catalog::Ready(rows) if rows.iter().any(|row| &row.pair == candidate) => Some(candidate.clone()),
-            _ => None,
-        };
+        let Catalog::Ready(rows) = &catalog.catalog else { return };
+        if rows.iter().any(|row| &row.pair == candidate) {
+            self.active_input = Some(candidate.input.clone());
+            catalog.picked = Some(candidate.clone());
+        }
     }
 
-    pub fn picked_pair(&self) -> Option<&MixerLiveCandidateDto> {
-        self.active_catalog()?.picked.as_ref()
-    }
+    pub fn picked_pair(&self) -> Option<&MixerLiveCandidateDto> { self.active_catalog()?.picked.as_ref() }
 
-    pub fn probe_running(&self) -> bool {
-        self.active_probe.is_some()
-    }
+    pub fn probe_running(&self) -> bool { self.active_probe.is_some() }
 
     pub fn probe_status(&self, candidate: &MixerLiveCandidateDto) -> ProbeStatus {
         if self.active_probe.as_ref().is_some_and(|attempt| &attempt.candidate == candidate) {

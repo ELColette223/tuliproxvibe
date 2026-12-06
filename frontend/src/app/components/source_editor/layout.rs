@@ -466,17 +466,34 @@ pub fn layout(blocks: &mut [Block], connections: &[Connection]) {
 
         start_y += component_height + Y_GAP;
     }
-    let mixer_positions: HashMap<_, _> = blocks.iter().filter(|block| block.block_type.is_mixer()).map(|block| {
-        let source = match &block.instance { BlockInstance::Mixer(source) => Some(*source), _ => None };
-        let connected: Vec<_> = connections.iter().filter(|connection| connection.from == block.id || connection.to == block.id).filter_map(|connection| {
-            let other = if connection.from == block.id { connection.to } else { connection.from };
-            blocks.iter().find(|candidate| candidate.id == other).map(|candidate| candidate.position)
-        }).collect();
-        let position = connected.first().map(|(x, _)| {
-            (if source.is_some() { *x + BLOCK_WIDTH + X_GAP } else { *x - BLOCK_WIDTH - X_GAP }, connected.iter().map(|position| position.1).sum::<f32>() / connected.len() as f32)
-        }).unwrap_or(block.position);
-        (block.id, position)
-    }).collect();
+    let mixer_positions: HashMap<_, _> = blocks
+        .iter()
+        .filter(|block| block.block_type.is_mixer())
+        .map(|block| {
+            let source = match &block.instance {
+                BlockInstance::Mixer(source) => Some(*source),
+                _ => None,
+            };
+            let connected: Vec<_> = connections
+                .iter()
+                .filter(|connection| connection.from == block.id || connection.to == block.id)
+                .filter_map(|connection| {
+                    let other = if connection.from == block.id { connection.to } else { connection.from };
+                    blocks.iter().find(|candidate| candidate.id == other).map(|candidate| candidate.position)
+                })
+                .collect();
+            let position = connected
+                .first()
+                .map(|(x, _)| {
+                    (
+                        if source.is_some() { *x + BLOCK_WIDTH + X_GAP } else { *x - BLOCK_WIDTH - X_GAP },
+                        connected.iter().map(|position| position.1).sum::<f32>() / connected.len() as f32,
+                    )
+                })
+                .unwrap_or(block.position);
+            (block.id, position)
+        })
+        .collect();
     for block in blocks.iter_mut().filter(|block| block.block_type.is_mixer()) {
         if let Some(position) = mixer_positions.get(&block.id) {
             block.position = *position;

@@ -291,7 +291,9 @@ impl EditorState {
             return false;
         }
         let Some(existing) = self.get_block(id) else { return false };
-        if existing.block_type.is_mixer() { return false; }
+        if existing.block_type.is_mixer() {
+            return false;
+        }
         self.blocks.remove(usize::from(id) - 1);
         self.connections.retain(|connection| connection.from != id && connection.to != id);
         for block in &mut self.blocks[usize::from(id) - 1..] {
@@ -569,14 +571,19 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
         {
             let mixer_id = current_id;
             current_id += 1;
-            let mixer_position = input_ids.first().and_then(|input_id| {
-                gen_blocks.iter().find(|block| block.id == *input_id).map(|block| (block.position.0 - BLOCK_WIDTH - CLONE_OFFSET, block.position.1))
-            }).unwrap_or((0.0, 0.0));
-            gen_blocks.push(Block { position: mixer_position, ..create_block(
-                mixer_id,
-                BlockType::Mixer,
-                BlockInstance::Mixer(source_index),
-            ) });
+            let mixer_position = input_ids
+                .first()
+                .and_then(|input_id| {
+                    gen_blocks
+                        .iter()
+                        .find(|block| block.id == *input_id)
+                        .map(|block| (block.position.0 - BLOCK_WIDTH - CLONE_OFFSET, block.position.1))
+                })
+                .unwrap_or((0.0, 0.0));
+            gen_blocks.push(Block {
+                position: mixer_position,
+                ..create_block(mixer_id, BlockType::Mixer, BlockInstance::Mixer(source_index))
+            });
             input_ids.iter().for_each(|input_id| gen_connections.push(Connection { from: *input_id, to: mixer_id }));
             target_ids.iter().for_each(|target_id| gen_connections.push(Connection { from: mixer_id, to: *target_id }));
             if !base.sources.sources[source_index].mixers.is_empty() {
@@ -824,7 +831,10 @@ fn rebuild_protected_sources(
         *input_name_counts.entry(input.name.trim()).or_insert(0) += 1;
     }
     for group in &state.protected_sources {
-        let original = base.sources.get(group.source_index).ok_or_else(|| "Mixer Source identity changed; reload before saving.".to_owned())?;
+        let original = base
+            .sources
+            .get(group.source_index)
+            .ok_or_else(|| "Mixer Source identity changed; reload before saving.".to_owned())?;
         let fail = |reason: &str| format!("Cannot save Source {} with Mixers: {reason}", group.source_index + 1);
         // Saved references use the original names and order. A matching name on a different
         // block is not a substitute for the loaded input, and normalized names cannot shadow it.
@@ -848,10 +858,18 @@ fn rebuild_protected_sources(
             .filter(|connection| connection.to == mixer.id)
             .map(|connection| connection.from)
             .collect();
-        let current_input_ids = group.input_ids.iter().map(|input_id| {
-            state.blocks.iter().find(|block| block.loaded_id == Some(*input_id)).map(|block| block.id)
-                .ok_or_else(|| fail("restore its original input blocks and names."))
-        }).collect::<Result<HashSet<_>, _>>()?;
+        let current_input_ids = group
+            .input_ids
+            .iter()
+            .map(|input_id| {
+                state
+                    .blocks
+                    .iter()
+                    .find(|block| block.loaded_id == Some(*input_id))
+                    .map(|block| block.id)
+                    .ok_or_else(|| fail("restore its original input blocks and names."))
+            })
+            .collect::<Result<HashSet<_>, _>>()?;
         if !mixer_inputs.is_superset(&current_input_ids) {
             return Err(fail("restore the Mixer connections to all surviving original inputs."));
         }
@@ -871,9 +889,18 @@ fn rebuild_protected_sources(
         if mixer_targets != surviving_targets {
             return Err(fail("restore the Mixer connection to each surviving original Target."));
         }
-        let surviving_targets = group.target_ids.iter().zip(&original.targets).filter_map(|(target_id, previous_target)| {
-            state.blocks.iter().find(|block| block.loaded_id == Some(*target_id)).map(|block| (block, previous_target))
-        }).collect::<Vec<_>>();
+        let surviving_targets = group
+            .target_ids
+            .iter()
+            .zip(&original.targets)
+            .filter_map(|(target_id, previous_target)| {
+                state
+                    .blocks
+                    .iter()
+                    .find(|block| block.loaded_id == Some(*target_id))
+                    .map(|block| (block, previous_target))
+            })
+            .collect::<Vec<_>>();
         if surviving_targets.is_empty() {
             protected.targetless.push((group.after_loaded_id, original.clone()));
             continue;
@@ -918,7 +945,8 @@ fn rebuild_protected_sources(
 fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesConfigDto, String> {
     let mut sources_config = editor_state.loaded_config.as_ref().map(|cfg| cfg.sources.clone()).unwrap_or_default();
     if sources_config.sources.iter().enumerate().any(|(source_index, source)| {
-        !source.mixers.is_empty() && !editor_state.protected_sources.iter().any(|group| group.source_index == source_index)
+        !source.mixers.is_empty()
+            && !editor_state.protected_sources.iter().any(|group| group.source_index == source_index)
     }) {
         return Err("Cannot save Sources with Mixers after their Source-local Mixer overlay has been removed.".into());
     }
@@ -947,7 +975,10 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
             && !matches!(&block.instance, BlockInstance::Mixer(source_index)
                 if sources_config.sources.get(*source_index).is_some_and(|source| source.mixers.is_empty()))
     }) {
-        return Err("Mixer can only be configured on its original Source and cannot be duplicated or moved to another Source.".into());
+        return Err(
+            "Mixer can only be configured on its original Source and cannot be duplicated or moved to another Source."
+                .into(),
+        );
     }
     for block in editor_state.blocks.iter().filter(|block| block.block_type.is_target()) {
         // Loaded Targets retain their relative order even when deleted/reindexed. New Targets
@@ -959,7 +990,11 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
             gen_sources.push(source);
             continue;
         }
-        if editor_state.protected_sources.iter().any(|group| block.loaded_id.is_some_and(|id| group.target_ids.contains(&id))) {
+        if editor_state
+            .protected_sources
+            .iter()
+            .any(|group| block.loaded_id.is_some_and(|id| group.target_ids.contains(&id)))
+        {
             continue; // A protected Mixer Source was already rebuilt with all of its surviving Targets.
         }
         if block.loaded_id.is_some_and(|id| protected_targets.contains(&id)) {
@@ -1868,7 +1903,10 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                             .borrow()
                             .blocks
                             .iter()
-                            .filter(|b| !b.block_type.is_mixer() && b.intersects_rect((x, y), (x + w, y + h), canvas_offset, zoom_factor))
+                            .filter(|b| {
+                                !b.block_type.is_mixer()
+                                    && b.intersects_rect((x, y), (x + w, y + h), canvas_offset, zoom_factor)
+                            })
                             .map(|b| b.id)
                             .collect()
                     };
@@ -2246,9 +2284,13 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         Callback::from(move |(source_index, mixer_index): (usize, Option<usize>)| {
             selection.set(Some((source_index, mixer_index)));
             let state = editor_state.borrow();
-            let Some(block) = state.blocks.iter().find(|block| {
-                matches!(block.instance, BlockInstance::Mixer(index) if index == source_index)
-            }) else { return };
+            let Some(block) = state
+                .blocks
+                .iter()
+                .find(|block| matches!(block.instance, BlockInstance::Mixer(index) if index == source_index))
+            else {
+                return;
+            };
             edit_mode.set(EditMode::Active(block.clone(), state.form_token(block.id)));
             drop(state);
             let _ = mixer_index;
@@ -2258,12 +2300,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         config: config_ctx.config.as_ref().map(|config| config.as_ref().clone()).unwrap_or_default().into(),
         on_form_change: form_changed,
         dirty: *is_dirty,
-        source_index: match &*edit_mode {
-            EditMode::Active(block, _) if block.block_type.is_mixer() => match block.instance { BlockInstance::Mixer(index) => Some(index), _ => None },
-            EditMode::Active(block, _) if block.block_type.is_target() => editor_state_ref.borrow().protected_sources.iter().find(|group| group.target_ids.contains(&block.id)).map(|group| group.source_index),
-            EditMode::Active(block, _) if block.block_type.is_input() => editor_state_ref.borrow().protected_sources.iter().find(|group| group.input_ids.contains(&block.id)).map(|group| group.source_index),
-            _ => None,
-        },
         open_target_bouquet,
         open_source_mixer,
         selected_source_mixer: selected_source_mixer.clone(),
@@ -2619,8 +2655,11 @@ mod tests {
 
     fn source_graph_without_mixer_overlay() -> EditorState {
         let mut state = loaded_mixer_graph();
-        let removed_ids: HashSet<_> = state.blocks.iter().filter(|block| block.block_type.is_mixer()).map(|block| block.id).collect();
-        state.connections.retain(|connection| !removed_ids.contains(&connection.from) && !removed_ids.contains(&connection.to));
+        let removed_ids: HashSet<_> =
+            state.blocks.iter().filter(|block| block.block_type.is_mixer()).map(|block| block.id).collect();
+        state
+            .connections
+            .retain(|connection| !removed_ids.contains(&connection.from) && !removed_ids.contains(&connection.to));
         state.blocks.retain(|block| !block.block_type.is_mixer());
         for (index, block) in state.blocks.iter_mut().enumerate() {
             block.id = (index + 1) as BlockId;
@@ -2806,8 +2845,10 @@ mod tests {
         let graph = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
 
         assert!(graph.blocks.iter().any(|block| matches!(block.instance, BlockInstance::Mixer(0))));
-        assert!(graph.blocks.iter().any(|block| matches!(block.instance, BlockInstance::Mixer(1))),
-            "a Source with no saved Mixer still needs an in-Source Add Mixer entry point");
+        assert!(
+            graph.blocks.iter().any(|block| matches!(block.instance, BlockInstance::Mixer(1))),
+            "a Source with no saved Mixer still needs an in-Source Add Mixer entry point"
+        );
     }
 
     #[test]
@@ -2816,11 +2857,25 @@ mod tests {
         let mixer = state.blocks.iter().find(|block| matches!(block.instance, BlockInstance::Mixer(0))).unwrap();
         let input_ids = state.protected_sources[0].input_ids.iter().copied().collect::<HashSet<_>>();
         let target_ids = state.protected_sources[0].target_ids.iter().copied().collect::<HashSet<_>>();
-        let connected_inputs = state.connections.iter().filter(|connection| connection.to == mixer.id).map(|connection| connection.from).collect::<HashSet<_>>();
-        let connected_targets = state.connections.iter().filter(|connection| connection.from == mixer.id).map(|connection| connection.to).collect::<HashSet<_>>();
+        let connected_inputs = state
+            .connections
+            .iter()
+            .filter(|connection| connection.to == mixer.id)
+            .map(|connection| connection.from)
+            .collect::<HashSet<_>>();
+        let connected_targets = state
+            .connections
+            .iter()
+            .filter(|connection| connection.from == mixer.id)
+            .map(|connection| connection.to)
+            .collect::<HashSet<_>>();
         assert_eq!(connected_inputs, input_ids);
         assert_eq!(connected_targets, target_ids);
-        assert!(state.connections.iter().any(|connection| connection.from == input_block_id(&state, "first") && connection.to == target_block_id(&state, "bound")), "Mixer is an overlay: direct Target wiring remains");
+        assert!(
+            state.connections.iter().any(|connection| connection.from == input_block_id(&state, "first")
+                && connection.to == target_block_id(&state, "bound")),
+            "Mixer is an overlay: direct Target wiring remains"
+        );
     }
 
     #[test]

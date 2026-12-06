@@ -1,11 +1,12 @@
 use super::{
-    DropDownOption, DropDownSelection, LoadingIndicator, Select, button,
+    button,
     state::{Catalog, CheckoutState, SourceChoice},
+    DropDownOption, DropDownSelection, LoadingIndicator, Select,
 };
 use crate::i18n::YewI18n;
 use shared::model::MixerLiveCandidateDto;
 use std::rc::Rc;
-use yew::{Callback, Html, classes, html};
+use yew::{classes, html, Callback, Html};
 
 const MAX_RENDERED_ROWS: usize = 1_000;
 

@@ -1,6 +1,16 @@
 {
   "MIXER_CHECKOUT": {
     "TITLE": "Mikser",
+    "SOURCES": "Kaynağa göre mikserler",
+    "SOURCE_LABEL": "Kaynak",
+    "SOURCE_INPUTS": "Bağlı girişler",
+    "SAVED_MIXERS": "Kaydedilmiş mikserler",
+    "NO_SAVED_MIXERS": "Yok",
+    "NO_TARGETS": "Yok",
+    "SOURCE_UNAVAILABLE": "Kaydedilen bu kaynak artık kullanılamıyor. İşlemi kapatıp yeniden yükleyin.",
+    "ADD_MIXER": "Mikser ekle",
+    "EDIT_MIXER": "Mikseri düzenle",
+    "EDIT_LOCAL_ONLY": "Bu kaynağa özel mikseri düzenleyin. Kaynak düzenleyicisini kapatmak kaydedilmemiş değişiklikleri siler.",
     "LOCAL_ONLY": "Yeni bir yerel Mikser taslağını inceleyin. Kaynağı değiştirir veya bu sayfadan ayrılırsanız taslak atılır.",
     "CATEGORIES": "Kategoriler",
     "TEST": "Test",

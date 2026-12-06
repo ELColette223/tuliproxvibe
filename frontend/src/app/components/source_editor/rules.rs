@@ -40,7 +40,10 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
         || (from_block.block_type.is_mixer()
             && to_block.block_type.is_target()
             && mixer_is_bound_to_source(from_block, to_block));
-    if !((from_block.block_type.is_input() && to_block.block_type.is_target()) || (from_is_target && to_is_output) || is_source_mixer_link) {
+    if !((from_block.block_type.is_input() && to_block.block_type.is_target())
+        || (from_is_target && to_is_output)
+        || is_source_mixer_link)
+    {
         return false;
     }
 

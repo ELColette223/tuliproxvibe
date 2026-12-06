@@ -1,6 +1,16 @@
 {
   "MIXER_CHECKOUT": {
     "TITLE": "Mezclador",
+    "SOURCES": "Mezcladores por fuente",
+    "SOURCE_LABEL": "Fuente",
+    "SOURCE_INPUTS": "Entradas conectadas",
+    "SAVED_MIXERS": "Mezcladores guardados",
+    "NO_SAVED_MIXERS": "Ninguno",
+    "NO_TARGETS": "Ninguno",
+    "SOURCE_UNAVAILABLE": "Esta fuente guardada ya no está disponible. Cierra el checkout y vuelve a cargar.",
+    "ADD_MIXER": "Añadir mezclador",
+    "EDIT_MIXER": "Editar mezclador",
+    "EDIT_LOCAL_ONLY": "Edita este mezclador local de la fuente. Al cerrar el editor de fuentes se descartan los cambios sin guardar.",
     "LOCAL_ONLY": "Revisa un nuevo borrador local del mezclador. Al cambiar la fuente o salir de la página se descarta el borrador.",
     "CATEGORIES": "Categorías",
     "TEST": "Prueba",

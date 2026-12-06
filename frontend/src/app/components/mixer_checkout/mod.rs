@@ -103,9 +103,18 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let sources = props.sources.clone();
     // Source choices or either revision changing starts a fresh draft; equal config refetches
     // keep the draft open while all callbacks use the latest snapshot.
-    let scope = (sources.clone(), props.playlist_scope.clone(), props.sources_revision.clone(), props.can_probe,
-        props.source_index, props.mixer_index, props.is_existing);
-    let state = use_memo(scope.clone(), |_| RefCell::new(CheckoutState::start(props.source_index, props.mixer_index, props.is_existing, &sources)));
+    let scope = (
+        sources.clone(),
+        props.playlist_scope.clone(),
+        props.sources_revision.clone(),
+        props.can_probe,
+        props.source_index,
+        props.mixer_index,
+        props.is_existing,
+    );
+    let state = use_memo(scope.clone(), |_| {
+        RefCell::new(CheckoutState::start(props.source_index, props.mixer_index, props.is_existing, &sources))
+    });
     let issue = use_state(|| None::<CheckoutIssue>);
     let save_issue = use_state(|| None::<&'static str>);
     let saving = use_mut_ref(|| Cell::new(false));
@@ -132,11 +141,18 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let save_issue = save_issue.clone();
         let saving = saving.clone();
         let source_editor = source_editor.clone();
-        if source_editor.is_some() { reviewed_revision.replace(revision.clone()); }
+        if source_editor.is_some() {
+            reviewed_revision.replace(revision.clone());
+        }
         Callback::from(move |value: String| {
-            if saving.borrow().get() { return; }
+            if saving.borrow().get() {
+                return;
+            }
             let selected = value.parse::<usize>().ok();
-            if source_editor.is_some() && selected.is_some_and(|index| index != state.borrow().source.unwrap_or(index)) { return; }
+            if source_editor.is_some() && selected.is_some_and(|index| index != state.borrow().source.unwrap_or(index))
+            {
+                return;
+            }
             state.borrow_mut().select_source(selected, &sources);
             reviewed_revision.replace(selected.and(revision.clone()));
             save_issue.set(None);

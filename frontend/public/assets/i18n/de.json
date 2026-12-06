@@ -1,6 +1,16 @@
 {
   "MIXER_CHECKOUT": {
     "TITLE": "Mixer",
+    "SOURCES": "Mixer nach Quelle",
+    "SOURCE_LABEL": "Quelle",
+    "SOURCE_INPUTS": "Verbundene Eingänge",
+    "SAVED_MIXERS": "Gespeicherte Mixer",
+    "NO_SAVED_MIXERS": "Keine",
+    "NO_TARGETS": "Keine",
+    "SOURCE_UNAVAILABLE": "Diese gespeicherte Quelle ist nicht mehr verfügbar. Schließen Sie den Checkout und laden Sie die Seite neu.",
+    "ADD_MIXER": "Mixer hinzufügen",
+    "EDIT_MIXER": "Mixer bearbeiten",
+    "EDIT_LOCAL_ONLY": "Diesen quelllokalen Mixer bearbeiten. Beim Schließen des Quelleneditors werden nicht gespeicherte Änderungen verworfen.",
     "LOCAL_ONLY": "Prüfe einen neuen lokalen Mixer-Entwurf. Beim Wechseln der Quelle oder beim Verlassen der Seite wird er verworfen.",
     "CATEGORIES": "Kategorien",
     "TEST": "Test",

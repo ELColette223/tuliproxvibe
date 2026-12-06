@@ -149,6 +149,7 @@ fn mixer_checkout_rejects_old_input_and_source_responses_even_when_reselecting_t
     state.edit(Edit::AddCandidate(0, first.generation)).unwrap();
     assert_eq!(state.draft().unwrap().mixer().live[0].candidates, [] as [MixerLiveCandidateDto; 0]);
     state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("stale") });
+    assert_eq!(state.picked_pair().unwrap().stream_id.as_ref(), "current");
     state.edit(Edit::AddCandidate(0, current.generation)).unwrap();
     assert_eq!(state.draft().unwrap().mixer().live[0].candidates[0].stream_id.as_ref(), "current");
     state.select_source(None, &sources);
