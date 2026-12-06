@@ -2694,10 +2694,10 @@ mod tests {
     fn source_editor_mixer_never_enters_the_target_canvas() {
         let base = mixer_sources();
         let graph = load_editor_graph(Rc::new(AppConfigDto { sources: base.clone(), ..Default::default() }));
-        for (name, expected_outputs) in [("bound", 2), ("plain", 1), ("separate", 1)] {
+        for (name, expected_inputs, expected_outputs) in [("bound", 2, 2), ("plain", 2, 1), ("separate", 2, 1)] {
             let target = target_block_id(&graph, name);
             let incoming = graph.connections.iter().filter(|edge| edge.to == target).collect::<Vec<_>>();
-            assert_eq!(incoming.len(), 1, "{name} retains its direct Source input connection");
+            assert_eq!(incoming.len(), expected_inputs, "{name} retains all direct Source input connections");
             for edge in incoming {
                 assert!(graph.get_block(edge.from).unwrap().block_type.is_input(), "non-input wired to {name}");
             }
@@ -2763,7 +2763,7 @@ mod tests {
     fn source_editor_rejects_recycled_target_id_after_last_mixer_target_is_deleted() {
         let mut state = loaded_mixer_graph();
         let bound = target_block_id(&state, "bound");
-        let mut ids = vec![bound, target_block_id(&state, "plain")];
+        let mut ids = vec![bound, target_block_id(&state, "plain"), target_block_id(&state, "separate")];
         let outputs: Vec<_> =
             state.connections.iter().filter(|conn| ids.contains(&conn.from)).map(|conn| conn.to).collect();
         ids.extend(outputs);
