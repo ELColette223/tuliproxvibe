@@ -2411,9 +2411,9 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                 }
             </div>
             </div>
-            <SourceEditorForm />
-          <SourceMixerPanel />
           </div>
+          <SourceEditorForm />
+          <SourceMixerPanel />
           if let Some(target_name) = target_bouquet.as_ref() {
               <div class="tp__source-editor__stack-layer">
                   <TargetBouquetView target_name={target_name.clone()} on_back={close_target_bouquet} />
@@ -2760,10 +2760,10 @@ mod tests {
     }
 
     #[test]
-    fn source_editor_rejects_recycled_target_id_after_last_mixer_target_is_deleted() {
+    fn source_editor_does_not_rebind_recycled_target_id_after_mixer_targets_are_deleted() {
         let mut state = loaded_mixer_graph();
         let bound = target_block_id(&state, "bound");
-        let mut ids = vec![bound, target_block_id(&state, "plain"), target_block_id(&state, "separate")];
+        let mut ids = vec![bound, target_block_id(&state, "plain")];
         let outputs: Vec<_> =
             state.connections.iter().filter(|conn| ids.contains(&conn.from)).map(|conn| conn.to).collect();
         ids.extend(outputs);
@@ -2771,8 +2771,19 @@ mod tests {
         for id in ids {
             assert!(state.remove_block(id));
         }
-        assert_eq!(target_block_id(&state, "separate"), bound, "the plain block now occupies the old ID");
-        assert!(editor_state_to_sources_config(&state).is_err());
+        assert_eq!(
+            target_block_id(&state, "separate"),
+            bound,
+            "the surviving Target reuses the deleted canvas address"
+        );
+
+        let saved = editor_state_to_sources_config(&state).unwrap();
+        let mut expected = mixer_sources();
+        expected.sources[0].targets.clear();
+        assert_eq!(
+            saved.sources, expected.sources,
+            "the surviving Target keeps its own Source and never acquires the deleted Target's Mixer binding"
+        );
     }
 
     #[test]
