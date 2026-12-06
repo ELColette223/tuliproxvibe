@@ -9,8 +9,7 @@ use crate::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shared::model::{
-    permission::Permission,
-    AppConfigDto, Claims, ConfigInputDto, ConfigSourceDto, RoleSet, UserId,
+    permission::Permission, AppConfigDto, Claims, ConfigInputDto, ConfigSourceDto, RoleSet, UserId,
     CURRENT_PERMISSION_SCHEMA_VERSION,
 };
 use std::{collections::HashMap, rc::Rc, sync::Arc};
