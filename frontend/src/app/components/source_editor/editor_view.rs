@@ -4,7 +4,10 @@ use crate::{
             block_plugin_id,
             bouquet_editor::TargetBouquetView,
             can_connect, map_sources_to_playlist_rows, plugin_block_label, plugin_issue_text, plugin_ref_issue,
-            source_editor::layout::{layout, plugin_tile_origin},
+            source_editor::{
+                layout::{layout, plugin_tile_origin},
+                SourceMixerPanel,
+            },
             use_plugin_ui, Block, BlockFormToken, BlockId, BlockInstance, BlockSpec, BlockType, BlockView, Connection,
             EditMode, InputRow, PluginTileView, PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar,
             TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT, BLOCK_WIDTH,
