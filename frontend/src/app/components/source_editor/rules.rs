@@ -73,12 +73,14 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
 mod tests {
     use super::*;
     use crate::app::components::BlockInstance;
-    use shared::model::{ConfigInputDto, ConfigTargetDto};
+    use shared::model::{ConfigInputDto, ConfigTargetDto, TargetOutputDto, XtreamTargetOutputDto};
     use std::rc::Rc;
 
     fn block(id: u16, block_type: BlockType) -> Block {
         let instance = if block_type.is_target() {
             BlockInstance::Target(Rc::new(ConfigTargetDto::default()))
+        } else if block_type.is_output() {
+            BlockInstance::Output(Rc::new(TargetOutputDto::Xtream(XtreamTargetOutputDto::default())))
         } else {
             BlockInstance::Input(Rc::new(ConfigInputDto::default()))
         };
@@ -87,18 +89,27 @@ mod tests {
     }
 
     #[test]
-    fn xtream_input_can_feed_a_canvas_mixer_without_rewiring_its_target() {
-        let spec = crate::app::components::BlockSpec::from_drag_data("Mixer").expect("Mixer must be a canvas tile");
-        let input = block(1, BlockType::InputXtream);
-        let target = block(2, BlockType::Target);
-        let mixer = block(3, spec.block_type);
-        let blocks = [input.clone(), target.clone(), mixer.clone()];
-        let mut edges = vec![Connection { from: input.id, to: target.id }];
-        assert!(can_connect(&input, &mixer, &edges, &blocks));
-        edges.push(Connection { from: input.id, to: mixer.id });
-        assert!(!can_connect(&input, &mixer, &edges, &blocks), "duplicate Mixer wire");
-        assert!(!can_connect(&mixer, &target, &edges, &blocks), "Mixer must not take over the Target");
-        assert_eq!(edges[0], Connection { from: input.id, to: target.id });
+    fn mixer_accepts_inputs_from_multiple_sources_and_feeds_only_outputs() {
+        let mixer_spec = crate::app::components::BlockSpec::from_drag_data("Mixer");
+        assert!(mixer_spec.is_some(), "Mixer must be a canvas tile");
+        let first = block(1, BlockType::InputXtream);
+        let second = block(2, BlockType::InputXtream);
+        let target = block(3, BlockType::Target);
+        let mixer = block(4, mixer_spec.unwrap().block_type);
+        let output = block(5, BlockType::OutputXtream);
+        let blocks = [first.clone(), second.clone(), target.clone(), mixer.clone(), output.clone()];
+        let publication = Connection { from: first.id, to: target.id };
+        let mut edges = vec![publication.clone()];
+
+        assert!(can_connect(&first, &mixer, &edges, &blocks));
+        assert!(can_connect(&second, &mixer, &edges, &blocks), "one Mixer accepts Inputs from multiple Sources");
+        edges.push(Connection { from: first.id, to: mixer.id });
+        assert!(!can_connect(&first, &mixer, &edges, &blocks), "duplicate Mixer wire");
+        assert!(can_connect(&mixer, &output, &edges, &blocks));
+        assert!(!can_connect(&mixer, &target, &edges, &blocks), "Target is separate from Mixer");
+        assert!(!can_connect(&target, &mixer, &edges, &blocks), "Target ingress is explicitly out of scope");
+        assert!(!can_connect(&output, &mixer, &edges, &blocks), "Outputs cannot feed the Mixer");
+        assert_eq!(edges[0], publication, "publication remains Input → Target");
     }
 
     #[test]
