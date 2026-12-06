@@ -125,6 +125,44 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
     assert_eq!(denied.status(), app_config.get_auth_error_status());
     assert_eq!(env.origin_hits("primary") + env.origin_hits("fast-but-small") + env.origin_hits("sufficient"), 0);
 
+    let active_sources = app_config.sources.load_full();
+    assert!(Arc::ptr_eq(&measurement_sources, &active_sources), "measurements and playback must share the Sources snapshot");
+    let cached = state.mixer_measurements.read(&active_sources, 0, &mixer.live[0].candidates);
+    assert_eq!(cached.len(), 3);
+    assert_eq!(cached.iter().filter(|measurement| measurement.is_some()).count(), 3);
+    let sufficient_row = tuliprox_repository::read_mixer_live_candidate(
+        app_config,
+        &active_sources,
+        0,
+        "sufficient",
+        "703",
+    )
+    .await
+    .expect("candidate catalog read")
+    .expect("sufficient candidate row");
+    assert_eq!(sufficient_row.0.name.as_ref(), "sufficient");
+
+    let active_sources = app_config.sources.load_full();
+    assert!(Arc::ptr_eq(&measurement_sources, &active_sources), "injected measurements use the active Sources snapshot");
+    let cached = state.mixer_measurements.read(&active_sources, 0, &mixer.live[0].candidates);
+    assert_eq!(cached.len(), 3);
+    assert_eq!(cached.iter().filter(|sample| sample.is_some()).count(), 3);
+    let sufficient = tuliprox_repository::read_mixer_live_candidate(app_config, &active_sources, 0, "sufficient", "703")
+        .await
+        .expect("read Mixer catalog")
+        .expect("eligible sufficient row");
+    assert_eq!(sufficient.0.name.as_ref(), "sufficient");
+
+    let active_sources = app_config.sources.load_full();
+    assert!(Arc::ptr_eq(&measurement_sources, &active_sources), "injected measurements use the active Sources snapshot");
+    let cached = state.mixer_measurements.read(&active_sources, 0, &mixer.live[0].candidates);
+    assert_eq!(cached.iter().filter(|sample| sample.is_some()).count(), 3);
+    let sufficient = tuliprox_repository::read_mixer_live_candidate(app_config, &active_sources, 0, "sufficient", "703")
+        .await
+        .expect("read Mixer catalog")
+        .expect("eligible sufficient row");
+    assert_eq!(sufficient.0.name.as_ref(), "sufficient");
+
     let response = tokio::time::timeout(Duration::from_secs(10), env.get_xtream_live(vid.get())).await.unwrap();
     assert_eq!(env.origin_hits("primary"), 1, "retry is triggered by the published representative's 503");
     assert_eq!(env.origin_hits("fast-but-small"), 0, "a low TTFF does not make insufficient bandwidth usable");
