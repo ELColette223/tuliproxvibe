@@ -11,5 +11,5 @@
   [Session implementation notes](src/configuration/connection-handling-session-implementation-notes.md#completion-guarded-provider-allocations).
 - [DVR and recording library](src/operator/dvr.md): recording rules, storage, and playback.
 - [Plugin platform](src/plugins/quickstart.md): configuration, extension hooks, and output setup.
-- [Mixer checkout](src/operator/mixer-checkout.md): build a draft from saved Live channels, optionally test candidates, and review or explicitly save the Mixer without changing Targets.
+- [Mixer checkout](src/operator/mixer-checkout.md): build, test, review, and explicitly save a Live Mixer without changing Targets.
 - [Frontend Mixer checkout draft](src/build-and-deploy.md#mixer-checkout-draft): view, playlist read, model, and tests.
