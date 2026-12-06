@@ -8,16 +8,20 @@ use crate::{
         components::{input::Input, Card, DropDownOption, DropDownSelection, LoadingIndicator, Select},
         context::ConfigContext,
     },
+    error::Error,
     hooks::use_service_context,
     i18n::{use_translation, YewI18n},
     model::{
-        mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutStep},
+        mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutSaveError, MixerCheckoutStep},
         t_fmt,
     },
 };
 use gloo_events::EventListener;
 use shared::model::{permission::Permission, AppConfigDto, MixerDto, MixerLiveCandidateDto};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 use web_sys::HtmlSelectElement;
 use yew::{platform::spawn_local, prelude::*};
 
@@ -31,29 +35,34 @@ pub(super) fn MixerCheckoutView() -> Html {
         move || drop(listener)
     });
     let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
-    let revision = config.as_ref().and_then(|snapshot| services.config.playlist_scope_for(snapshot));
-    let sources = use_memo(config.clone(), |config| {
-        config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
+    let playlist_scope = config.as_ref().and_then(|snapshot| services.config.playlist_scope_for(snapshot));
+    let sources_revision = config.as_ref().and_then(|snapshot| services.config.sources_revision_for(snapshot));
+    let sources_snapshot = config.clone();
+    let sources = use_memo(config.as_ref().map(Rc::as_ptr).map(|snapshot| snapshot as usize), move |_| {
+        sources_snapshot.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
     });
+    let can_save = services.auth.has_permission(Permission::SourceWrite);
     // The config API redacts Web UI settings for users without ConfigRead. A real web
     // credential, unlike the no-auth sentinel, identifies the authenticated router here.
-    let can_probe = services.auth.has_permission(Permission::SourceWrite)
+    let can_probe = can_save
+        && services.auth.is_authenticated()
         && crate::services::get_token()
             .is_some_and(|token| services.auth.token_is_current_authenticated_identity(&token));
-    html! { <Checkout {sources} {config} {revision} {can_probe}/> }
+    html! { <Checkout {sources} {config} {playlist_scope} {sources_revision} {can_probe} {can_save}/> }
 }
 
 #[derive(Properties)]
 struct CheckoutProps {
     sources: Rc<Vec<SourceChoice>>,
     config: Option<Rc<AppConfigDto>>,
-    revision: Option<String>,
+    playlist_scope: Option<String>,
+    sources_revision: Option<String>,
     can_probe: bool,
+    can_save: bool,
 }
 
 impl PartialEq for CheckoutProps {
     fn eq(&self, other: &Self) -> bool {
-        // The revision lookup needs the latest Rc, even if a reload kept the same scope and DTO values.
         let same_snapshot = match (&self.config, &other.config) {
             (Some(left), Some(right)) => Rc::ptr_eq(left, right),
             (None, None) => true,
@@ -61,8 +70,10 @@ impl PartialEq for CheckoutProps {
         };
         same_snapshot
             && self.sources == other.sources
-            && self.revision == other.revision
+            && self.playlist_scope == other.playlist_scope
+            && self.sources_revision == other.sources_revision
             && self.can_probe == other.can_probe
+            && self.can_save == other.can_save
     }
 }
 
@@ -71,14 +82,18 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let translate = use_translation();
     let services = use_service_context();
     let sources = props.sources.clone();
-    // Scope changes start a fresh draft. Pending callbacks retain only the old state.
-    let scope = (sources.clone(), props.revision.clone(), props.can_probe);
+    // Source choices or either revision changing starts a fresh draft; equal config refetches
+    // keep the draft open while all callbacks use the latest snapshot.
+    let scope = (sources.clone(), props.playlist_scope.clone(), props.sources_revision.clone(), props.can_probe);
     let state = use_memo(scope.clone(), |_| RefCell::new(CheckoutState::default()));
     let issue = use_state(|| None::<CheckoutIssue>);
+    let save_issue = use_state(|| None::<&'static str>);
+    let saving = use_mut_ref(|| Cell::new(false));
+    let reviewed_revision = use_memo(scope.clone(), |_| RefCell::new(None::<String>));
     let changed = use_force_update();
     {
         let state = state.clone();
-        use_effect_with(scope, move |_| {
+        use_effect_with(scope.clone(), move |_| {
             move || {
                 let mut state = state.borrow_mut();
                 state.clear_input();
@@ -91,8 +106,18 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let issue = issue.clone();
         let changed = changed.clone();
         let sources = sources.clone();
+        let reviewed_revision = reviewed_revision.clone();
+        let revision = props.sources_revision.clone();
+        let save_issue = save_issue.clone();
+        let saving = saving.clone();
         Callback::from(move |value: String| {
-            state.borrow_mut().select_source(value.parse().ok(), &sources);
+            if saving.borrow().get() {
+                return;
+            }
+            let selected = value.parse::<usize>().ok();
+            state.borrow_mut().select_source(selected, &sources);
+            reviewed_revision.replace(selected.and(revision.clone()));
+            save_issue.set(None);
             issue.set(None);
             changed.force_update();
         })
@@ -137,9 +162,14 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let state = state.clone();
         let issue = issue.clone();
         let changed = changed.clone();
+        let saving = saving.clone();
+        let save_issue = save_issue.clone();
         Callback::from(move |navigation| {
-            issue.set(state.borrow_mut().navigate(navigation).err());
-            changed.force_update();
+            if !saving.borrow().get() {
+                issue.set(state.borrow_mut().navigate(navigation).err());
+                save_issue.set(None);
+                changed.force_update();
+            }
         })
     };
     let pick_candidate = {
@@ -156,7 +186,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let changed = changed.clone();
         let services = services.clone();
         let snapshot = props.config.clone();
-        let revision = props.revision.clone();
+        let revision = props.playlist_scope.clone();
         Callback::from(move |candidate: MixerLiveCandidateDto| {
             let Some(snapshot) = snapshot.as_ref() else { return };
             if !services.auth.has_permission(Permission::SourceWrite)
@@ -211,6 +241,72 @@ fn Checkout(props: &CheckoutProps) -> Html {
         })
     };
 
+    let save = {
+        let snapshot = props.config.clone();
+        let state = state.clone();
+        let saving = saving.clone();
+        let save_issue = save_issue.clone();
+        let reviewed_revision = reviewed_revision.clone();
+        let changed = changed.clone();
+        let services = services.clone();
+        let translate = translate.clone();
+        let select_source = select_source.clone();
+        Callback::from(move |_| {
+            if saving.borrow().get() || !services.auth.has_permission(Permission::SourceWrite) {
+                return;
+            }
+            let Some(snapshot) = snapshot.as_ref() else { return };
+            let current_revision = services.config.sources_revision_for(snapshot);
+            let prepared = {
+                let state = state.borrow();
+                let (Some(draft), Some(source)) = (state.draft(), state.source) else { return };
+                draft.prepare_save(
+                    &snapshot.sources,
+                    source,
+                    reviewed_revision.borrow().as_deref(),
+                    current_revision.as_deref(),
+                )
+            };
+            let prepared = match prepared {
+                Ok(prepared) => prepared,
+                Err(MixerCheckoutSaveError::MissingRevision | MixerCheckoutSaveError::StaleRevision) => {
+                    save_issue.set(Some("MIXER_CHECKOUT.SAVE_STALE"));
+                    return;
+                }
+                Err(_) => {
+                    save_issue.set(Some("MESSAGES.SAVE.SOURCES_CONFIG.FAIL"));
+                    return;
+                }
+            };
+            saving.borrow().set(true);
+            save_issue.set(None);
+            changed.force_update();
+            let services = services.clone();
+            let saving = saving.clone();
+            let changed = changed.clone();
+            let save_issue = save_issue.clone();
+            let translate = translate.clone();
+            let select_source = select_source.clone();
+            spawn_local(async move {
+                let result = services.config.save_sources(prepared.sources, Some(prepared.revision)).await;
+                saving.borrow().set(false);
+                match result {
+                    Ok(_) => {
+                        select_source.emit(String::new());
+                        services.toastr.success(translate.t("MESSAGES.SAVE.SOURCES_CONFIG.SUCCESS"));
+                        services.config.get_server_config().await;
+                    }
+                    Err(Error::PreconditionFailed(_) | Error::PreconditionRequired(_)) => {
+                        save_issue.set(Some("MIXER_CHECKOUT.SAVE_STALE"));
+                    }
+                    Err(_) => save_issue.set(Some("MESSAGES.SAVE.SOURCES_CONFIG.FAIL")),
+                }
+                changed.force_update();
+            });
+        })
+    };
+
+    let is_saving = saving.borrow().get();
     let state = state.borrow();
     let draft = state.draft();
     let step = draft.map_or(MixerCheckoutStep::Channels, MixerCheckoutDraft::step);
@@ -266,19 +362,32 @@ fn Checkout(props: &CheckoutProps) -> Html {
                 if let Some(error) = issue.as_ref() {
                     <p class="tp__input-error" role="alert">{issue_message(&translate, error)}</p>
                 }
+                if let Some(key) = *save_issue {
+                    <p class="tp__input-error" role="alert">{translate.t(key)}</p>
+                }
+                if is_saving {
+                    <p role="status">{translate.t("LABEL.LOADING")}</p>
+                }
                 <div class="tp__form-page__toolbar">
                     if step != MixerCheckoutStep::Confirmation {
                         { button("cancel", translate.t("LABEL.CANCEL"), false, false, on_exit.clone()) }
                     }
                     if step != MixerCheckoutStep::Channels {
-                        { button("back", translate.t("LABEL.BACK"), false, false, navigate.reform(|_| Navigation::Back)) }
+                        { button("back", translate.t("LABEL.BACK"), false, is_saving, navigate.reform(|_| Navigation::Back)) }
                     }
                     { match step {
                         MixerCheckoutStep::Channels | MixerCheckoutStep::Categories =>
                             button("next", translate.t("MIXER_CHECKOUT.NEXT"), true, false, navigate.reform(|_| Navigation::Next)),
                         MixerCheckoutStep::Test => button("continue-without-test", translate.t("MIXER_CHECKOUT.REVIEW_DRAFT"),
                             true, false, navigate.reform(|_| Navigation::ContinueWithoutTest)),
-                        MixerCheckoutStep::Confirmation => button("finish", translate.t("LABEL.CLOSE"), true, false, on_exit),
+                        MixerCheckoutStep::Confirmation => html! {
+                            <>
+                                { button("finish", translate.t("LABEL.CLOSE"), !props.can_save, is_saving, on_exit) }
+                                if props.can_save {
+                                    { button("save", translate.t("LABEL.SAVE"), true, is_saving, save) }
+                                }
+                            </>
+                        },
                     } }
                 </div>
             }
@@ -469,7 +578,7 @@ fn probe_candidates(
     if !props.can_probe {
         return html! { <p role="status">{translate.t("MIXER_CHECKOUT.TEST_UNAVAILABLE")}</p> };
     }
-    if props.revision.is_none() {
+    if props.playlist_scope.is_none() {
         return html! { <p role="status">{translate.t("MIXER_CHECKOUT.PROBE_SCOPE")}</p> };
     }
     html! {
@@ -631,8 +740,10 @@ mod tests {
         let props_for = |config| CheckoutProps {
             sources: sources.clone(),
             config: Some(config),
-            revision: Some("scope-r1".into()),
+            playlist_scope: Some("scope-r1".into()),
+            sources_revision: Some("sources-r1".into()),
             can_probe: true,
+            can_save: true,
         };
         let props = props_for(config.clone());
         let same_snapshot = props_for(config.clone());

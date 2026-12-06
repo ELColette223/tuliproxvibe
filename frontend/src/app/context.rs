@@ -188,12 +188,15 @@ pub struct ConfigContext {
 
 impl PartialEq for ConfigContext {
     fn eq(&self, other: &Self) -> bool {
-        let same_config_snapshot = match (&self.config, &other.config) {
-            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
-            (None, None) => true,
-            _ => false,
-        };
-        same_config_snapshot && self.api_proxy == other.api_proxy
+        fn same_snapshot<T>(left: &Option<Rc<T>>, right: &Option<Rc<T>>) -> bool {
+            match (left, right) {
+                (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+
+        same_snapshot(&self.config, &other.config) && same_snapshot(&self.api_proxy, &other.api_proxy)
     }
 }
 

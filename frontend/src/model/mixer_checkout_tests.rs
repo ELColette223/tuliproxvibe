@@ -1,5 +1,8 @@
-use super::mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutStep};
-use shared::model::{MixerCategoryDto, MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, UiPlaylistItem};
+use super::mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutSaveError, MixerCheckoutStep};
+use shared::model::{
+    ConfigInputDto, ConfigSourceDto, ConfigTargetDto, MixerCategoryDto, MixerDto, MixerLiveCandidateDto,
+    MixerLiveChannelDto, SourcesConfigDto, UiPlaylistItem,
+};
 use std::sync::Arc;
 
 fn candidate(input: &str, stream_id: &str) -> UiPlaylistItem {
@@ -30,6 +33,111 @@ fn ready_draft() -> MixerCheckoutDraft {
     let item = candidate("input-a", "abc");
     draft.add_candidate(0, &item.input_name, &item.input_stream_id).unwrap();
     draft
+}
+
+fn saved_sources() -> SourcesConfigDto {
+    let mut existing = ready_draft().mixer().clone();
+    existing.name = "Existing Mix".to_owned();
+    SourcesConfigDto {
+        inputs: ["input-a", "input-b", "input-c"]
+            .map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() })
+            .to_vec(),
+        sources: vec![
+            ConfigSourceDto {
+                inputs: vec![Arc::from("input-c")],
+                mixers: vec![],
+                targets: vec![ConfigTargetDto { name: "Other Target".to_owned(), ..Default::default() }],
+            },
+            ConfigSourceDto {
+                inputs: vec![Arc::from("input-a"), Arc::from("input-b")],
+                mixers: vec![existing],
+                targets: vec![ConfigTargetDto {
+                    name: "Published Target".to_owned(),
+                    mixer: Some("Existing Mix".to_owned()),
+                    ..Default::default()
+                }],
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+fn draft_for_save() -> MixerCheckoutDraft {
+    // The checkout represents the selected zero-based Source position as its draft identity.
+    MixerCheckoutDraft::new(Arc::from("1"), [Arc::from("input-a"), Arc::from("input-b")], ready_draft().mixer().clone())
+}
+
+#[test]
+fn checkout_context_notifies_reviewers_of_a_new_snapshot_even_if_sources_are_equal() {
+    use crate::app::ConfigContext;
+    use shared::model::AppConfigDto;
+    use std::rc::Rc;
+
+    let received = AppConfigDto { sources: saved_sources(), ..AppConfigDto::default() };
+    let initial = ConfigContext { config: Some(Rc::new(received.clone())), api_proxy: None };
+    let refreshed = ConfigContext { config: Some(Rc::new(received)), api_proxy: None };
+    // The provider's equality gate must deliver the Rc that owns the GET revision. A consumer
+    // retaining `initial` cannot obtain a revision from ConfigService after the next GET.
+    assert!(!(initial == refreshed), "equal DTOs hid the new revision-bearing config snapshot from checkout");
+}
+
+#[test]
+fn save_command_is_available_only_in_confirmation() {
+    let mut draft = draft_for_save();
+    let sources = saved_sources();
+    for step in [MixerCheckoutStep::Channels, MixerCheckoutStep::Categories, MixerCheckoutStep::Test] {
+        assert_eq!(draft.step(), step);
+        assert!(matches!(
+            draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")),
+            Err(MixerCheckoutSaveError::NotAtConfirmation)
+        ));
+        if step != MixerCheckoutStep::Test {
+            draft.advance().unwrap();
+        }
+    }
+    draft.continue_without_probe().unwrap();
+    assert!(draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")).is_ok());
+    assert_eq!(draft.back(), Some(MixerCheckoutStep::Test));
+    assert!(matches!(
+        draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")),
+        Err(MixerCheckoutSaveError::NotAtConfirmation)
+    ));
+}
+
+#[test]
+fn save_command_refuses_missing_or_replaced_source_revision() {
+    let mut draft = draft_for_save();
+    draft.advance().unwrap();
+    draft.advance().unwrap();
+    draft.continue_without_probe().unwrap();
+    let sources = saved_sources();
+    assert!(matches!(
+        draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r2")),
+        Err(MixerCheckoutSaveError::StaleRevision)
+    ));
+    for (reviewed, current) in [(None, Some("sources-r1")), (Some("sources-r1"), None)] {
+        assert!(matches!(
+            draft.prepare_save(&sources, 1, reviewed, current),
+            Err(MixerCheckoutSaveError::MissingRevision)
+        ));
+    }
+    assert_eq!(draft.step(), MixerCheckoutStep::Confirmation);
+    assert_eq!(draft.mixer().name, "Sports Mix");
+}
+
+#[test]
+fn save_command_appends_only_the_mixer_without_changing_any_target() {
+    let mut draft = draft_for_save();
+    draft.advance().unwrap();
+    draft.advance().unwrap();
+    draft.continue_without_probe().unwrap();
+    let sources = saved_sources();
+    let save = draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")).unwrap();
+    let mut expected = sources.clone();
+    expected.sources[1].mixers.push(draft.mixer().clone());
+    assert_eq!(save.revision, "sources-r1");
+    assert!(save.sources == expected, "only the reviewed Mixer may be appended; preserve all Sources and Targets");
+    assert_eq!(sources.sources[1].mixers.len(), 1, "preparing the save cannot modify the loaded snapshot");
 }
 
 #[test]

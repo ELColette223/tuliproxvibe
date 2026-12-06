@@ -1,6 +1,6 @@
-//! In-memory Mixer checkout state. This module does not run probes or persist the draft.
+//! In-memory Mixer checkout state and save preparation. This module does not perform I/O.
 
-use shared::model::{MixerDto, MixerLiveCandidateDto};
+use shared::model::{MixerDto, MixerLiveCandidateDto, SourcesConfigDto};
 use std::{collections::HashSet, sync::Arc};
 use thiserror::Error;
 
@@ -37,6 +37,27 @@ pub enum MixerCheckoutError {
     ExplicitContinueRequired,
     #[error("Confirmation is read-only; go back to edit the draft")]
     ReadOnlyConfirmation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MixerCheckoutSaveError {
+    #[error("Review the draft before saving")]
+    NotAtConfirmation,
+    #[error("The Source file revision is missing")]
+    MissingRevision,
+    #[error("The Source file changed since editing began")]
+    StaleRevision,
+    #[error("The draft does not match the selected Source")]
+    InvalidSource,
+    #[error("The Mixer needs a name that is not already used on this Source")]
+    InvalidMixerName,
+    #[error(transparent)]
+    InvalidDraft(#[from] MixerCheckoutError),
+}
+
+pub struct MixerCheckoutSave {
+    pub revision: String,
+    pub sources: SourcesConfigDto,
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +142,43 @@ impl MixerCheckoutDraft {
         self.validate_categories()?;
         self.step = MixerCheckoutStep::Confirmation;
         Ok(self.step)
+    }
+
+    /// Prepare an explicit Confirmation write without mutating the loaded snapshot or Targets.
+    pub fn prepare_save(
+        &self,
+        sources: &SourcesConfigDto,
+        selected_source: usize,
+        draft_revision: Option<&str>,
+        current_revision: Option<&str>,
+    ) -> Result<MixerCheckoutSave, MixerCheckoutSaveError> {
+        if self.step != MixerCheckoutStep::Confirmation {
+            return Err(MixerCheckoutSaveError::NotAtConfirmation);
+        }
+        let revision =
+            draft_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
+        let current =
+            current_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
+        if revision != current {
+            return Err(MixerCheckoutSaveError::StaleRevision);
+        }
+        let source = sources.sources.get(selected_source).ok_or(MixerCheckoutSaveError::InvalidSource)?;
+        if self.source_id.parse::<usize>().ok() != Some(selected_source)
+            || self.mixer.live.iter().flat_map(|channel| &channel.candidates).any(|candidate| {
+                !source.inputs.contains(&candidate.input)
+                    || !sources.inputs.iter().any(|input| input.name == candidate.input)
+            })
+        {
+            return Err(MixerCheckoutSaveError::InvalidSource);
+        }
+        if self.mixer.name.trim().is_empty() || source.mixers.iter().any(|mixer| mixer.name == self.mixer.name) {
+            return Err(MixerCheckoutSaveError::InvalidMixerName);
+        }
+        self.validate_channels()?;
+        self.validate_categories()?;
+        let mut sources = sources.clone();
+        sources.sources[selected_source].mixers.push(self.mixer.clone());
+        Ok(MixerCheckoutSave { revision: revision.to_owned(), sources })
     }
 
     /// Move back one step without discarding any selections; return `None` at Channels.

@@ -9,7 +9,7 @@ use crate::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shared::model::{
-    permission::{Permission, PermissionSet},
+    permission::Permission,
     AppConfigDto, Claims, ConfigInputDto, ConfigSourceDto, RoleSet, UserId, CURRENT_PERMISSION_SCHEMA_VERSION,
 };
 use std::{collections::HashMap, rc::Rc, sync::Arc};
@@ -24,15 +24,22 @@ let originalLanguage;
 let originalToken;
 let requests;
 let probeGate;
-export function startMixerMock(config, token) {
+let saveRequests;
+let configReads;
+let equalConfigRefreshes;
+export function startMixerMock(config, token, saveStatus) {
     originalFetch = window.fetch;
     originalLanguage = localStorage.getItem('tp_language');
     originalToken = localStorage.getItem('tuliprox.token');
     requests = [];
     probeGate = null;
+    saveRequests = [];
+    configReads = 0;
+    equalConfigRefreshes = 0;
+    let previousConfig;
     let probes = 0;
-    const json = (body, headers = {}) => new Response(JSON.stringify(body), {
-        headers: {'Content-Type': 'application/json', ...headers}
+    const json = (body, headers = {}, status = 200) => new Response(JSON.stringify(body), {
+        status, headers: {'Content-Type': 'application/json', ...headers}
     });
     window.fetch = async request => {
         const {pathname, search} = new URL(request.url);
@@ -46,29 +53,35 @@ export function startMixerMock(config, token) {
             }
             if (request.method === 'GET' && pathname.endsWith('/api/v1/config')) {
                 const body = JSON.parse(config);
-                const scope = body.__probeRevision || 'scope-r1';
-                delete body.__probeRevision;
+                configReads++;
+                const snapshot = JSON.stringify(body);
+                if (previousConfig === snapshot) equalConfigRefreshes++;
+                previousConfig = snapshot;
                 return json(body, {
-                    'X-Tuliprox-Playlist-Scope-Revision': scope,
-                    'X-Tuliprox-Config-Main-Revision': 'main-r1',
-                    'X-Tuliprox-Config-Sources-Revision': 'sources-r1',
-                    'X-Tuliprox-Config-Api-Proxy-Revision': 'proxy-r1'
+                    'X-Tuliprox-Playlist-Scope-Revision': 'playlist-r2',
+                    'X-Tuliprox-Main-Revision': 'main-r1',
+                    'X-Tuliprox-Sources-Revision': 'sources-r1',
+                    'X-Tuliprox-ApiProxy-Revision': 'proxy-r1'
                 });
             }
             if (request.method === 'GET' && pathname.endsWith('/api/v1/config/apiproxy')) {
                 return new Response(null, {status: 204});
             }
+            if (request.method === 'POST' && pathname.endsWith('/api/v1/config/sources')) {
+                saveRequests.push({revision: request.headers.get('If-Match'), body: await request.json()});
+                return saveStatus === 200 ? new Response(null, {status: 200}) : json({error: 'Fixture stale Source revision'}, {}, 412);
+            }
             if (request.method === 'POST' && pathname.endsWith('/api/v1/config/mixer/probe')) {
                 const body = await request.json();
                 if (request.headers.get('Authorization') !== 'Bearer ' + token ||
-                    request.headers.get('If-Match') !== 'scope-r1' ||
+                    request.headers.get('If-Match') !== 'playlist-r2' ||
                     Object.keys(body).sort().join(',') !== 'input,source_index,stream_id' ||
                     body.source_index !== 0 || body.input !== 'input-a' || body.stream_id !== 'stable-007') {
                     throw new Error('Incorrect Mixer probe identity or precondition');
                 }
                 if (probeGate) await probeGate.promise;
-                else if (++probes === 1) return new Response(null, {status: 502});
-                return json({cached: true, measured_at_ms: 1700000000000, throughput_bps: 8000000,
+                const cached = ++probes > 1;
+                return json({cached, measured_at_ms: 1700000000000, throughput_bps: 8000000,
                     ttff_ms: 45, required_bitrate_bps: 128000});
             }
         }
@@ -84,6 +97,9 @@ export function startMixerMock(config, token) {
     };
 }
 export function mixerRequests() { return requests.join(','); }
+export function mixerSaveRequests() { return JSON.stringify(saveRequests); }
+export function mixerConfigReads() { return configReads; }
+export function mixerEqualConfigRefreshes() { return equalConfigRefreshes; }
 export function deferMixerProbe() {
     let resolve;
     const promise = new Promise(done => { resolve = done; });
@@ -110,9 +126,15 @@ export function stopMixerMock() {
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name = startMixerMock)]
-    fn start_mock(config: &str, token: &str);
+    fn start_mock(config: &str, token: &str, save_status: u16);
     #[wasm_bindgen(js_name = mixerRequests)]
     fn requests() -> String;
+    #[wasm_bindgen(js_name = mixerSaveRequests)]
+    fn save_requests() -> String;
+    #[wasm_bindgen(js_name = mixerConfigReads)]
+    fn config_reads() -> u32;
+    #[wasm_bindgen(js_name = mixerEqualConfigRefreshes)]
+    fn equal_config_refreshes() -> u32;
     #[wasm_bindgen(js_name = deferMixerProbe)]
     fn defer_probe();
     #[wasm_bindgen(js_name = resolveMixerProbe)]
@@ -134,7 +156,12 @@ fn fixture_config() -> AppConfigDto {
     config.sources.sources.push(ConfigSourceDto {
         inputs: vec![Arc::from("input-a")],
         mixers: vec![],
-        targets: vec![shared::model::ConfigTargetDto { name: "target-a".into(), ..Default::default() }],
+        targets: vec![shared::model::ConfigTargetDto { name: "Keep this Target".into(), ..Default::default() }],
+    });
+    config.sources.sources.push(ConfigSourceDto {
+        inputs: vec![Arc::from("input-b")],
+        mixers: vec![],
+        targets: vec![shared::model::ConfigTargetDto { name: "Preserve this other Target".into(), ..Default::default() }],
     });
     config
 }
@@ -266,7 +293,7 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
 
 #[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_or_saving() -> Result<(), JsValue> {
-    start_mock("", "");
+    start_mock("", "", 412);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
@@ -276,10 +303,11 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
 
     open_test_step(&root).await?;
     assert!(root.query_selector("[data-mixer-action='probe'], [data-mixer-action='retry-probe']")?.is_none());
+    assert!(root.text_content().unwrap_or_default().contains("Testing is unavailable"));
     assert!(root.query_selector("[data-mixer-action='next']")?.is_none());
     click(&root, "[data-mixer-action='continue-without-test']").await?;
     let text = root.text_content().unwrap_or_default();
-    for expected in ["Confirmation", "not saved or applied", "Local Mix", "News", "input-a", "stable-007"] {
+    for expected in ["Confirmation", "saved or applied", "Local Mix", "News", "input-a", "stable-007"] {
         assert!(text.contains(expected), "missing {expected} in {text}");
     }
     for forbidden in ["fixture.invalid", "provider-id"] {
@@ -304,7 +332,7 @@ fn source_write_token(username: &str, subject: &str) -> String {
         iat: chrono::Utc::now().timestamp(),
         exp: chrono::Utc::now().timestamp() + 600,
         roles: RoleSet::default(),
-        permissions: PermissionSet::from(Permission::SourceWrite),
+        permissions: Permission::SourceRead | Permission::SourceWrite,
         pwd_version: 0,
         subject_id: Some(UserId::web(subject)),
         permission_schema_version: CURRENT_PERMISSION_SCHEMA_VERSION,
@@ -330,7 +358,7 @@ fn probe_config(web_auth_enabled: bool) -> String {
 #[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metrics() -> Result<(), JsValue> {
     let token = source_write_token("mixer-test", "mixer-test");
-    start_mock(&probe_config(true), &token);
+    start_mock(&probe_config(true), &token, 200);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
@@ -343,17 +371,40 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
         click(&root, "#reload-mixer-config").await?;
         wait_for(&root, "[data-mixer-config-loads='2']").await?;
         let probes = || requests().matches("POST /api/v1/config/mixer/probe").count();
+        assert_eq!(requests().matches("POST /api/v1/config/sources").count(), 0);
         assert_eq!(probes(), 0, "entering Test or reloading config must not contact the origin");
         click(&root, "[data-mixer-action='probe']:enabled").await?;
-        wait_for(&root, "[data-mixer-action='retry-probe']:enabled").await?;
+        let fresh_metrics = wait_for(&root, "[data-mixer-probe-metrics]").await?.text_content().unwrap_or_default();
+        for expected in ["New HTTP sample", "8000000 bps", "45 ms", "128000 bps"] {
+            assert!(fresh_metrics.contains(expected), "missing {expected} in {fresh_metrics}");
+        }
         assert_eq!(probes(), 1);
         click(&root, "[data-mixer-action='retry-probe']:enabled").await?;
-        let metrics = wait_for(&root, "[data-mixer-probe-metrics]").await?.text_content().unwrap_or_default();
-        for expected in ["Cached HTTP sample", "8000000 bps", "45 ms", "128000 bps"] {
-            assert!(metrics.contains(expected), "missing {expected} in {metrics}");
+        let cached_metrics = wait_for(&root, "[data-mixer-probe-metrics]").await?.text_content().unwrap_or_default();
+        assert!(cached_metrics.contains("Cached HTTP sample"), "missing cached marker in {cached_metrics}");
+        for expected in ["8000000 bps", "45 ms", "128000 bps"] {
+            assert!(cached_metrics.contains(expected), "missing {expected} in {cached_metrics}");
         }
         assert_eq!(probes(), 2);
-        assert!(root.query_selector("[data-mixer-action='save']")?.is_none());
+        click(&root, "[data-mixer-action='continue-without-test']").await?;
+        assert_eq!(save_requests(), "[]", "probe and review must not save automatically");
+        click(&root, "[data-mixer-action='save']:enabled").await?;
+        for _ in 0..100 {
+            if save_requests() != "[]" {
+                break;
+            }
+            TimeoutFuture::new(20).await;
+        }
+        let attempts: Vec<serde_json::Value> = serde_json::from_str(&save_requests()).unwrap();
+        assert_eq!(attempts.len(), 1, "explicit Save must emit exactly one Sources POST");
+        assert_eq!(attempts[0]["revision"], "sources-r1");
+        let mut expected = serde_json::to_value(fixture_config().sources).unwrap();
+        expected["sources"][0]["mixers"] = serde_json::json!([{
+            "name": "Local Mix",
+            "live": [{"name": "News", "candidates": [{"input": "input-a", "stream_id": "stable-007"}]}]
+        }]);
+        assert_eq!(attempts[0]["body"], expected, "save changes only the selected Source's Mixers");
+        assert!(root.query_selector("[data-mixer-action='save']")?.is_some());
         Ok(())
     }
     .await;
@@ -364,7 +415,7 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
 
 #[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_leaves_test_unavailable_without_web_auth() -> Result<(), JsValue> {
-    start_mock(&probe_config(false), shared::model::TOKEN_NO_AUTH);
+    start_mock(&probe_config(false), shared::model::TOKEN_NO_AUTH, 412);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
@@ -389,7 +440,7 @@ async fn mixer_checkout_browser_leaves_test_unavailable_without_web_auth() -> Re
 async fn mixer_checkout_browser_discards_pending_probe_when_another_tab_switches_account() -> Result<(), JsValue> {
     let token = source_write_token("mixer-test", "mixer-test");
     let replacement = source_write_token("other-user", "other-user");
-    start_mock(&probe_config(true), &token);
+    start_mock(&probe_config(true), &token, 200);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
@@ -410,6 +461,82 @@ async fn mixer_checkout_browser_discards_pending_probe_when_another_tab_switches
         invalidated?;
         assert!(root.query_selector("[data-mixer-probe-metrics], [data-mixer-action='retry-probe']")?.is_none());
         assert_eq!(requests().matches("POST /api/v1/config/mixer/probe").count(), 1);
+        Ok(())
+    }
+    .await;
+    handle.destroy();
+    root.remove();
+    outcome
+}
+
+#[wasm_bindgen_test(async)]
+async fn first_save_after_equal_config_refresh_posts_the_reviewed_sources_revision_once() -> Result<(), JsValue> {
+    start_mock(&probe_config(true), &source_write_token("mixer-test", "mixer-test"), 200);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle =
+        yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
+    let outcome = async {
+        wait_for(&root, "#mixer-source option[value='0']").await?;
+        click(&root, "#reload-mixer-config").await?;
+        wait_for(&root, "[data-mixer-config-loads='2']").await?;
+        assert_eq!(config_reads(), 2);
+        assert_eq!(equal_config_refreshes(), 1, "the second GET returns an equal DTO under a new Rc snapshot");
+        open_test_step(&root).await?;
+        click(&root, "[data-mixer-action='continue-without-test']").await?;
+        assert_eq!(save_requests(), "[]");
+        click(&root, "[data-mixer-action='save']:enabled").await?;
+        for _ in 0..100 {
+            if save_requests() != "[]" {
+                break;
+            }
+            TimeoutFuture::new(20).await;
+        }
+        let attempts: Vec<serde_json::Value> = serde_json::from_str(&save_requests()).unwrap();
+        assert_eq!(attempts.len(), 1, "first Save must emit exactly one Sources POST");
+        assert_eq!(config_reads(), 2);
+        assert_eq!(attempts[0]["revision"], "sources-r1", "If-Match must come from the config GET");
+        Ok(())
+    }
+    .await;
+    handle.destroy();
+    root.remove();
+    outcome
+}
+
+#[wasm_bindgen_test(async)]
+async fn mixer_checkout_browser_saves_only_on_click_and_retains_draft_after_stale_revision() -> Result<(), JsValue> {
+    let config = fixture_config();
+    start_mock(&probe_config(true), &source_write_token("mixer-test", "mixer-test"), 412);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle =
+        yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
+    let outcome = async {
+        open_test_step(&root).await?;
+        click(&root, "[data-mixer-action='cancel']").await?;
+        assert_eq!(save_requests(), "[]", "Cancel must not submit a write");
+        open_test_step(&root).await?;
+        click(&root, "[data-mixer-action='continue-without-test']").await?;
+        assert_eq!(save_requests(), "[]", "review must not submit a write");
+        click(&root, "[data-mixer-action='save']:enabled").await?;
+        let error = wait_for(&root, "[role='alert']").await?.text_content().unwrap_or_default();
+        assert!(error.contains("Reload"), "stale write should explain the next action: {error}");
+        let attempts: Vec<serde_json::Value> = serde_json::from_str(&save_requests()).unwrap();
+        assert_eq!(attempts.len(), 1, "do not automatically retry a 412");
+        assert_eq!(attempts[0]["revision"], "sources-r1");
+        let mut expected = serde_json::to_value(config.sources).unwrap();
+        expected["sources"][0]["mixers"] = serde_json::json!([{
+            "name": "Local Mix",
+            "live": [{"name": "News", "candidates": [{"input": "input-a", "stream_id": "stable-007"}]}]
+        }]);
+        assert_eq!(attempts[0]["body"], expected, "only the selected Source's Mixer list may change");
+        let text = root.text_content().unwrap_or_default();
+        assert!(text.contains("Confirmation") && text.contains("Local Mix"));
         Ok(())
     }
     .await;

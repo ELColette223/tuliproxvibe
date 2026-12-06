@@ -109,11 +109,11 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 ### Mixer checkout draft
 
-[Mixer checkout](operator/mixer-checkout.md) is a separate, review-only Home panel. `MixerCheckoutView` wraps the
+[Mixer checkout](operator/mixer-checkout.md) is a separate Home panel for creating and saving a new Mixer. `MixerCheckoutView` wraps the
 in-memory `MixerCheckoutDraft` model and derives Sources and registered inputs from `ConfigContext`. For a selected
 input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without
 Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view generation so stale responses and
-picker actions cannot replace the current catalog. There is no configuration write.
+picker actions cannot replace the current catalog. Reviewing a draft does not write configuration.
 
 * Start with the selected Source's identity and allowed input names plus a `MixerDto`. The draft starts at Channels.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
@@ -122,17 +122,24 @@ picker actions cannot replace the current catalog. There is no configuration wri
 * `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.
-* At Test, web authentication plus `SourceWrite` are required. An explicit candidate action calls
-  `POST /api/v1/config/mixer/probe` with the exact `source_index`, `input`, and `stream_id`, the playlist revision paired
-  with that config snapshot, and its current web credential. Auth-disabled setups cannot probe. Snapshot identity makes
-  equal-valued config reloads observable without resetting the draft when the scope is unchanged. The checkout checks
-  the exact credential accepted by this tab, not just the user's identity and token expiry. A storage change in another
-  tab that invalidates the credential discards the probe state; scope and credential checks reject late responses.
-  Only fixed translated failures are rendered.
-* **Review draft** reaches read-only Confirmation through `continue_without_probe()`. This validates the draft, but
-  neither requires a result nor persists one. `back()` retains the DTO, and leaving Test discards its results.
-  A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from Confirmation,
-  go back first.
+* **Test candidate** is optional and requires web authentication and `SourceWrite`. Only an explicit candidate action
+  calls `POST /api/v1/config/mixer/probe` with `source_index`, `input`, and `stream_id`. Its `If-Match` is the **playlist
+  scope revision** (`X-Tuliprox-Playlist-Scope-Revision`); a stale scope returns HTTP 412. The request uses the exact
+  web credential accepted by this tab. A storage change that invalidates the credential discards the probe state;
+  scope and credential checks reject late responses. The view shows translated failures, not raw server errors.
+* **Review draft** advances to Confirmation through `continue_without_probe()`. It checks the draft without running
+  a probe, requiring a successful result, or writing configuration. Leaving Test discards its results. `back()` retains
+  the DTO. A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from
+  Confirmation, go back first.
+* **Save** is a separate Confirmation action gated by `SourceWrite`. The view pins the **Source-file revision**
+  (`X-Tuliprox-Sources-Revision`) on Source selection. `MixerCheckoutDraft::prepare_save` clones Sources and appends
+  the new Mixer only to the selected Source. A missing or locally mismatched revision blocks the request. Otherwise,
+  `ConfigService::save_sources` sends the pinned file revision via `If-Match`. The server checks it under the Source
+  write lock: a mismatch returns **HTTP 409 Conflict**, not the probe's 412; a missing `If-Match` returns HTTP 428.
+  A rejected save leaves the draft in place and does not retry. Saving neither modifies Targets nor triggers a playlist update.
+* `ConfigService::playlist_scope_for` and `sources_revision_for` look up different revisions for the exact delivered
+  `Rc<AppConfigDto>`. `ConfigContext` must propagate a refreshed snapshot even if its values compare equal, so the
+  view can check each revision against the right snapshot.
 
 The view and its native and WASM browser tests live in `frontend/src/app/components/mixer_checkout/`. The model and
 its unit tests are in `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`.
