@@ -164,10 +164,10 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
         }
     }
     let published = published.expect("published Target representative");
-    let selected =
+    let alternatives =
         super::super::mixer_fallback::measured_ts_alternatives(state, &active_sources, &env.target, &published).await;
-    assert_eq!(selected.len(), 1, "the live selector returns only the measured sufficient alternative");
-    assert_eq!(selected[0].input_name.as_ref(), "sufficient");
+    assert_eq!(alternatives.len(), 1, "the live selector returns only the measured sufficient alternative");
+    assert_eq!(alternatives[0].input_name.as_ref(), "sufficient");
 
     let response = tokio::time::timeout(Duration::from_secs(10), env.get_xtream_live(vid.get())).await.unwrap();
     assert_eq!(env.origin_hits("primary"), 1, "retry is triggered by the published representative's 503");
