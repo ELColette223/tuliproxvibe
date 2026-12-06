@@ -707,7 +707,6 @@ fn duplicate_selected_blocks(editor_state: &mut EditorState) -> bool {
                 BlockInstance::Target(Rc::new(cloned))
             }
             BlockInstance::Output(dto) => BlockInstance::Output(Rc::new(dto.as_ref().clone())),
-            _ => unreachable!("only input, target, and output blocks may be duplicated"),
         };
 
         // Clones retain the DTO's fields, but are never members of the original Source.
