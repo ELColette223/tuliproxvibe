@@ -144,9 +144,16 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
     let mut target_items = iter_raw_xtream_target_playlist(app_config, &env.target, XtreamCluster::Live)
         .await
         .expect("published Target Live catalog");
-    let published = target_items
-        .find_map(|item| item.ok().filter(|item| item.virtual_id == vid))
-        .expect("published Target representative");
+    let mut published = None;
+    while let Some(item) = target_items.next().await {
+        if let Ok(item) = item {
+            if item.virtual_id == vid {
+                published = Some(item);
+                break;
+            }
+        }
+    }
+    let published = published.expect("published Target representative");
     let selected =
         super::super::mixer_fallback::measured_ts_alternatives(state, &active_sources, &env.target, &published).await;
     assert_eq!(selected.len(), 1, "the live selector returns only the measured sufficient alternative");
