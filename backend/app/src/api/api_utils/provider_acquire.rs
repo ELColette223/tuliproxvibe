@@ -507,7 +507,7 @@ pub(crate) async fn stream_response_with_provider_handle(
         && connection_permission != UserConnectionPermission::Exhausted
         && request_class != Some(PlaybackRequestClass::FollowUp)
         && item_type == PlaylistItemType::Live
-        && extract_extension_from_url(&initial_stream_url).as_deref() == Some(".ts");
+        && extract_extension_from_url(&initial_stream_url) == Some(".ts");
     let playback_extension = extract_extension_from_url(&initial_stream_url);
     let socket_bound = is_socket_bound_playback_session(item_type, playback_extension);
     let playback_id = super::effective_playback_id_for_user(&app_state.app_config.config.load(), user, req_headers);
@@ -1245,18 +1245,6 @@ pub(crate) async fn stream_response_with_provider_handle(
             }
         }
         let open_failure = open_failure_class(&stream_details);
-        if mixer_retry_is_safe && stream_details.retryable_mixer_open {
-            app_state
-                .active_users
-                .release_unbound_session_reservation(
-                    &user.username,
-                    session_token,
-                    activation.placeholder_transition_version,
-                    activation.placeholder_transition_version.is_some(),
-                )
-                .await;
-            return StreamPlaybackOutcome::mixer_retryable_open();
-        }
         if let Some(identity) = placeholder_identity {
             let limits_enabled = config.user_access_control && (user.max_connections > 0 || user.soft_connections > 0);
             stream_details.session_registration = Some(tuliprox_session::PlaybackSessionRegistration {
@@ -1473,6 +1461,10 @@ pub(crate) async fn stream_response_with_provider_handle(
             activation.placeholder_transition_version.is_some(),
         )
         .await;
+    // A typed upstream 503 has no body. Hand it back to the candidate loop only after cleanup.
+    if mixer_retry_is_safe && stream_details.retryable_mixer_open {
+        return StreamPlaybackOutcome::mixer_retryable_open();
+    }
     if stream_details.custom_reason == Some(ProviderStreamCustomReason::ProviderExhausted) {
         record_connect_failed_attempt(ConnectFailedAttempt {
             app_state,
