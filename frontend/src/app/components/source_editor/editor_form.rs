@@ -36,7 +36,7 @@ pub fn SourceEditorForm() -> Html {
                                 <div class="tp__source-editor__mixer-block">
                                     <h2>{format!("Source {} Mixer", source_index + 1)}</h2>
                                     if let Some(source) = source {
-                                        <p><strong>{"Inputs: "}</strong>{source.inputs.iter().map(|name| name.as_ref()).collect::<Vec<_>>().join(", ")}</p>
+                                        <p><strong>{"Inputs: "}</strong>{source.inputs.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", ")}</p>
                                         <p><strong>{"Targets: "}</strong>{if source.targets.is_empty() { "None".to_owned() } else { source.targets.iter().map(|target| target.name.as_str()).collect::<Vec<_>>().join(", ") }}</p>
                                         <ul>
                                             {for source.mixers.iter().enumerate().map(|(index, mixer)| {

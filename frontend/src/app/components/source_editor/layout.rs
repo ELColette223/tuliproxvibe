@@ -100,10 +100,9 @@ fn build_input_target_maps(blocks: &[Block], connections: &[Connection]) -> Inpu
         let Some(from) = usize::from(con.from).checked_sub(1).and_then(|i| blocks.get(i)) else { continue };
         let Some(to) = usize::from(con.to).checked_sub(1).and_then(|i| blocks.get(i)) else { continue };
 
-        if from.block_type.is_mixer() && (to.block_type.is_input() || to.block_type.is_target()) {
-            push_unique(&mut adjacency, con.from, con.to);
-            push_unique(&mut adjacency, con.to, con.from);
-        } else if from.block_type.is_input() && to.block_type.is_mixer() {
+        if (from.block_type.is_mixer() && (to.block_type.is_input() || to.block_type.is_target()))
+            || (from.block_type.is_input() && to.block_type.is_mixer())
+        {
             push_unique(&mut adjacency, con.from, con.to);
             push_unique(&mut adjacency, con.to, con.from);
         } else if from.block_type.is_input() && to.block_type.is_target() {

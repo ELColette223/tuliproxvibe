@@ -379,8 +379,8 @@ fn Checkout(props: &CheckoutProps) -> Html {
             if step == MixerCheckoutStep::Channels {
                 if sources.is_empty() {
                     <p role="status">{translate.t("MIXER_CHECKOUT.NO_SOURCES")}</p>
-                } else {
-                    { if !props.is_existing { source_summary(&translate, props.source_index, sources.get(props.source_index)) } else { Html::default() } }
+                } else if !props.is_existing {
+                    { source_summary(&translate, props.source_index, sources.get(props.source_index)) }
                 }
             } else if let Some((index, source)) = current_source {
                 { source_summary(&translate, index, Some(source)) }

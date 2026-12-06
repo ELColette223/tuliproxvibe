@@ -2306,7 +2306,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         close_source_mixer: {
             let edit_mode = edit_mode.clone();
             let selected = selected_source_mixer.clone();
-            Callback::from(move |_| {
+            Callback::from(move |()| {
                 selected.set(None);
                 edit_mode.set(EditMode::Inactive);
             })
