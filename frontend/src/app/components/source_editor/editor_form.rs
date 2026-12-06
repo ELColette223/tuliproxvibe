@@ -1,4 +1,6 @@
-use crate::app::components::{BlockInstance, ConfigInputView, ConfigOutputView, ConfigTargetView, EditMode, SourceEditorContext};
+use crate::app::components::{
+    BlockInstance, ConfigInputView, ConfigOutputView, ConfigTargetView, EditMode, SourceEditorContext,
+};
 use yew::{classes, component, html, use_context, use_effect_with, use_state, Html};
 
 #[component]

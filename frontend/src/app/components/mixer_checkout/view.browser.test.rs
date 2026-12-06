@@ -294,31 +294,61 @@ async fn input(root: &Element, selector: &str, value: &str) -> Result<(), JsValu
 async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     let canvas = wait_for(root, ".tp__source-editor__canvas").await?;
     let targets_before = canvas.query_selector_all(".tp__source-editor__block-Target")?.length();
-    let outputs_before = canvas.query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?.length();
+    let outputs_before = canvas
+        .query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?
+        .length();
     assert_eq!(targets_before, 2, "both Targets render in the graph before checkout");
     assert_eq!(outputs_before, 2, "both Target outputs render in the graph before checkout");
     for target in canvas.query_selector_all(".tp__source-editor__block-Target")?.to_array() {
         let target = target.dyn_into::<Element>()?;
         let target_id = target.id().replace("block-", "");
         let paths = canvas.query_selector_all("path[id^='conn-']")?;
-        let incoming = paths.to_array().into_iter().filter_map(|path| path.dyn_into::<Element>().ok())
-            .filter(|path| path.id().ends_with(&format!("-{target_id}"))).count();
+        let incoming = paths
+            .to_array()
+            .into_iter()
+            .filter_map(|path| path.dyn_into::<Element>().ok())
+            .filter(|path| path.id().ends_with(&format!("-{target_id}")))
+            .count();
         assert_eq!(incoming, 1, "each Target keeps only its direct Source input connection");
     }
-    assert!(canvas.query_selector(".tp__source-editor__block-Mixer, [data-mixer-action]")?.is_none(), "Mixer controls are not canvas blocks");
-    assert_eq!(root.query_selector_all(".tp__source-editor__mixer-source")?.length(), 2, "the independent panel lists one card per Source");
+    assert!(
+        canvas.query_selector(".tp__source-editor__block-Mixer, [data-mixer-action]")?.is_none(),
+        "Mixer controls are not canvas blocks"
+    );
+    assert_eq!(
+        root.query_selector_all(".tp__source-editor__mixer-source")?.length(),
+        2,
+        "the independent panel lists one card per Source"
+    );
     click(root, "[data-open-source-mixer='1:new']:enabled").await?;
-    wait_for(root, ".tp__source-editor__mixer-panel .tp__source-editor__mixer-checkout #mixer-input option[value='input-a']")
-        .await?;
+    wait_for(
+        root,
+        ".tp__source-editor__mixer-panel .tp__source-editor__mixer-checkout #mixer-input option[value='input-a']",
+    )
+    .await?;
     assert!(root.query_selector("#mixer-source, #mixer-input option[value='input-b']")?.is_none());
     assert!(root.text_content().unwrap_or_default().contains("Existing Mix"));
     assert!(root.text_content().unwrap_or_default().contains("Keep this Target"));
     assert_eq!(requests(), "POST /api/v1/playlist/live", "opening checkout only reads the selected Input catalog");
     assert!(root.text_content().unwrap_or_default().contains("Preserve this other Target"));
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), targets_before, "opening Mixer leaves Target blocks visible");
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?.length(), outputs_before, "opening Mixer leaves Target outputs visible");
+    assert_eq!(
+        canvas.query_selector_all(".tp__source-editor__block-Target")?.length(),
+        targets_before,
+        "opening Mixer leaves Target blocks visible"
+    );
+    assert_eq!(
+        canvas
+            .query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?
+            .length(),
+        outputs_before,
+        "opening Mixer leaves Target outputs visible"
+    );
     let bound = canvas.query_selector(".tp__source-editor__block[title='Keep this Target']").unwrap();
-    assert_eq!(bound.closest(".tp__source-editor__canvas")?.is_some(), true, "Target remains independently selectable in the graph");
+    assert_eq!(
+        bound.closest(".tp__source-editor__canvas")?.is_some(),
+        true,
+        "Target remains independently selectable in the graph"
+    );
     input(root, "#mixer-name", "Local Mix").await?;
     select(root, "#mixer-input", "input-a").await?;
     click(root, "[data-mixer-catalog] [role='combobox']").await?;
@@ -552,7 +582,8 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
     document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
-    let handle = yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
+    let handle =
+        yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
     wait_for(&root, "#reload-mixer-config").await?;
     open_test_step(&root).await?;
     click(&root, "[data-mixer-action='continue-without-test']").await?;
@@ -568,7 +599,12 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     assert_eq!(mixers.len(), 2, "the existing Mixer and the saved new Mixer both belong to Source 2");
     let canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
     assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), 2);
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?.length(), 2);
+    assert_eq!(
+        canvas
+            .query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?
+            .length(),
+        2
+    );
     let text = root.text_content().unwrap_or_default();
     assert!(text.contains("Keep this Target") && text.contains("Preserve this other Target"));
     handle.destroy();

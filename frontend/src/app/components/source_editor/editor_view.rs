@@ -563,7 +563,12 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
             }
         }
         if !base.sources.sources[source_index].mixers.is_empty() {
-            protected_sources.push(ProtectedSource { source_index, input_ids, target_ids, after_loaded_id: current_id });
+            protected_sources.push(ProtectedSource {
+                source_index,
+                input_ids,
+                target_ids,
+                after_loaded_id: current_id,
+            });
         }
     }
 
@@ -2179,6 +2184,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         config: config_ctx.config.as_ref().map(|config| config.as_ref().clone()).unwrap_or_default().into(),
         on_form_change: form_changed,
         dirty: *is_dirty,
+        allow_write: can_write_sources,
         mixer_allow_write: can_write_sources,
         open_target_bouquet,
         open_source_mixer,
@@ -2791,7 +2797,10 @@ mod tests {
         let base = mixer_sources();
         assert_eq!(saved.sources[0].mixers, base.sources[0].mixers);
         assert_eq!(saved.sources[0].targets, base.sources[0].targets[1..]);
-        assert_eq!(saved.sources[0].targets[0].mixer, base.sources[0].targets[1].mixer, "surviving Target Mixer binding is unchanged");
+        assert_eq!(
+            saved.sources[0].targets[0].mixer, base.sources[0].targets[1].mixer,
+            "surviving Target Mixer binding is unchanged"
+        );
         assert_eq!(saved.sources[1].targets, base.sources[1].targets);
     }
 
