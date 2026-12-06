@@ -1,7 +1,9 @@
+mod input_catalogs;
 mod state;
 
-use self::state::{
-    source_choices, Catalog, CheckoutIssue, CheckoutState, Edit, Navigation, ProbeFailure, ProbeStatus, SourceChoice,
+use self::{
+    input_catalogs::catalog_picker,
+    state::{source_choices, CheckoutIssue, CheckoutState, Edit, Navigation, ProbeFailure, ProbeStatus, SourceChoice},
 };
 use crate::{
     app::{
@@ -25,8 +27,17 @@ use std::{
 use web_sys::HtmlSelectElement;
 use yew::{platform::spawn_local, prelude::*};
 
+#[derive(Properties, PartialEq)]
+pub(crate) struct MixerCheckoutProps {
+    pub source_index: usize,
+    #[prop_or_default]
+    pub mixer_index: Option<usize>,
+    #[prop_or_default]
+    pub is_existing: bool,
+}
+
 #[component]
-pub(super) fn MixerCheckoutView() -> Html {
+pub(crate) fn MixerCheckoutView(props: &MixerCheckoutProps) -> Html {
     let services = use_service_context();
     let credential_changed = use_force_update();
     use_effect_with((), move |()| {
@@ -48,11 +59,15 @@ pub(super) fn MixerCheckoutView() -> Html {
         && services.auth.is_authenticated()
         && crate::services::get_token()
             .is_some_and(|token| services.auth.token_is_current_authenticated_identity(&token));
-    html! { <Checkout {sources} {config} {playlist_scope} {sources_revision} {can_probe} {can_save}/> }
+    html! { <Checkout source_index={props.source_index} mixer_index={props.mixer_index} is_existing={props.is_existing} {sources} {config} {playlist_scope} {sources_revision} {can_probe} {can_save}/> }
 }
 
 #[derive(Properties)]
 struct CheckoutProps {
+    source_index: usize,
+    #[prop_or_default]
+    mixer_index: Option<usize>,
+    is_existing: bool,
     sources: Rc<Vec<SourceChoice>>,
     config: Option<Rc<AppConfigDto>>,
     playlist_scope: Option<String>,
@@ -68,7 +83,10 @@ impl PartialEq for CheckoutProps {
             (None, None) => true,
             _ => false,
         };
-        same_snapshot
+        self.source_index == other.source_index
+            && self.mixer_index == other.mixer_index
+            && self.is_existing == other.is_existing
+            && same_snapshot
             && self.sources == other.sources
             && self.playlist_scope == other.playlist_scope
             && self.sources_revision == other.sources_revision
@@ -81,15 +99,18 @@ impl PartialEq for CheckoutProps {
 fn Checkout(props: &CheckoutProps) -> Html {
     let translate = use_translation();
     let services = use_service_context();
+    let source_editor = use_context::<crate::app::components::SourceEditorContext>();
     let sources = props.sources.clone();
     // Source choices or either revision changing starts a fresh draft; equal config refetches
     // keep the draft open while all callbacks use the latest snapshot.
-    let scope = (sources.clone(), props.playlist_scope.clone(), props.sources_revision.clone(), props.can_probe);
-    let state = use_memo(scope.clone(), |_| RefCell::new(CheckoutState::default()));
+    let scope = (sources.clone(), props.playlist_scope.clone(), props.sources_revision.clone(), props.can_probe,
+        props.source_index, props.mixer_index, props.is_existing);
+    let state = use_memo(scope.clone(), |_| RefCell::new(CheckoutState::start(props.source_index, props.mixer_index, props.is_existing, &sources)));
     let issue = use_state(|| None::<CheckoutIssue>);
     let save_issue = use_state(|| None::<&'static str>);
     let saving = use_mut_ref(|| Cell::new(false));
-    let reviewed_revision = use_memo(scope.clone(), |_| RefCell::new(None::<String>));
+    let initial_revision = props.sources_revision.clone();
+    let reviewed_revision = use_memo(scope.clone(), move |_| RefCell::new(initial_revision));
     let changed = use_force_update();
     {
         let state = state.clone();
@@ -110,11 +131,12 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let revision = props.sources_revision.clone();
         let save_issue = save_issue.clone();
         let saving = saving.clone();
+        let source_editor = source_editor.clone();
+        if source_editor.is_some() { reviewed_revision.replace(revision.clone()); }
         Callback::from(move |value: String| {
-            if saving.borrow().get() {
-                return;
-            }
+            if saving.borrow().get() { return; }
             let selected = value.parse::<usize>().ok();
+            if source_editor.is_some() && selected.is_some_and(|index| index != state.borrow().source.unwrap_or(index)) { return; }
             state.borrow_mut().select_source(selected, &sources);
             reviewed_revision.replace(selected.and(revision.clone()));
             save_issue.set(None);
@@ -130,13 +152,12 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let playlist = services.playlist.clone();
         Callback::from(move |input: String| {
             if input.is_empty() {
-                state.borrow_mut().clear_input();
-                changed.force_update();
                 return;
             }
-            if let Some(request) = state.borrow_mut().load_input(&input, &sources) {
-                issue.set(None);
-                changed.force_update();
+            let request = state.borrow_mut().load_input(&input, &sources);
+            issue.set(None);
+            changed.force_update();
+            if let Some(request) = request {
                 let state = state.clone();
                 let changed = changed.clone();
                 let playlist = playlist.clone();
@@ -175,8 +196,8 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let pick_candidate = {
         let state = state.clone();
         let changed = changed.clone();
-        Callback::from(move |(generation, index)| {
-            state.borrow_mut().pick_candidate(generation, index);
+        Callback::from(move |candidate: MixerLiveCandidateDto| {
+            state.borrow_mut().pick_candidate(&candidate);
             changed.force_update();
         })
     };
@@ -251,6 +272,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let services = services.clone();
         let translate = translate.clone();
         let select_source = select_source.clone();
+        let editor_close = source_editor.as_ref().map(|context| context.close_source_mixer.clone());
         Callback::from(move |_| {
             if saving.borrow().get() || !services.auth.has_permission(Permission::SourceWrite) {
                 return;
@@ -287,12 +309,17 @@ fn Checkout(props: &CheckoutProps) -> Html {
             let save_issue = save_issue.clone();
             let translate = translate.clone();
             let select_source = select_source.clone();
+            let close_source_mixer = editor_close.clone();
             spawn_local(async move {
                 let result = services.config.save_sources(prepared.sources, Some(prepared.revision)).await;
                 saving.borrow().set(false);
                 match result {
                     Ok(_) => {
-                        select_source.emit(String::new());
+                        if let Some(close) = close_source_mixer {
+                            close.emit(());
+                        } else {
+                            select_source.emit(String::new());
+                        }
                         services.toastr.success(translate.t("MESSAGES.SAVE.SOURCES_CONFIG.SUCCESS"));
                         services.config.get_server_config().await;
                     }
@@ -310,12 +337,17 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let state = state.borrow();
     let draft = state.draft();
     let step = draft.map_or(MixerCheckoutStep::Channels, MixerCheckoutDraft::step);
-    let on_exit = select_source.reform(|_| String::new());
+    let on_exit = if let Some(source_editor) = source_editor.clone() {
+        let close = source_editor.close_source_mixer.clone();
+        Callback::from(move |_| close.emit(()))
+    } else {
+        select_source.reform(|_| String::new())
+    };
     let current_source = state.source.and_then(|index| sources.get(index).map(|source| (index, source)));
     html! {
-        <section class="tp__form-page" aria-labelledby="mixer-checkout-title">
+        <section class="tp__form-page tp__source-editor__mixer-checkout" aria-labelledby="mixer-checkout-title">
             <h2 id="mixer-checkout-title">{translate.t("MIXER_CHECKOUT.TITLE")}</h2>
-            <p>{translate.t("MIXER_CHECKOUT.LOCAL_ONLY")}</p>
+            <p>{translate.t(if props.is_existing { "MIXER_CHECKOUT.EDIT_LOCAL_ONLY" } else { "MIXER_CHECKOUT.LOCAL_ONLY" })}</p>
             <ol>
                 { for [MixerCheckoutStep::Channels, MixerCheckoutStep::Categories, MixerCheckoutStep::Test,
                     MixerCheckoutStep::Confirmation].map(|item| html! {
@@ -332,13 +364,10 @@ fn Checkout(props: &CheckoutProps) -> Html {
                 if sources.is_empty() {
                     <p role="status">{translate.t("MIXER_CHECKOUT.NO_SOURCES")}</p>
                 } else {
-                    { select_field("mixer-source", &translate.t("LABEL.SOURCE"), &translate.t("MIXER_CHECKOUT.CHOOSE_SOURCE"),
-                        &state.source.map_or_else(String::new, |index| index.to_string()),
-                        sources.iter().enumerate().map(|(index, source)| (index.to_string(), source_label(&translate, index, source))),
-                        select_source.clone()) }
+                    { if !props.is_existing { source_summary(&translate, props.source_index, sources.get(props.source_index)) } else { Html::default() } }
                 }
             } else if let Some((index, source)) = current_source {
-                <p>{source_label(&translate, index, source)}</p>
+                { source_summary(&translate, index, Some(source)) }
             }
             if let Some(draft) = draft {
                 <div class="tp__form-page__body">
@@ -347,8 +376,12 @@ fn Checkout(props: &CheckoutProps) -> Html {
                         MixerCheckoutStep::Channels => current_source.map_or_else(Html::default, |(_, source)| {
                             html! {
                                 <>
-                                    <Input name="mixer-name" label={translate.t("MIXER_CHECKOUT.MIXER_NAME")}
-                                        value={draft.mixer().name.clone()} on_change={edit.reform(Edit::MixerName)}/>
+                                    if props.is_existing {
+                                        <p><strong>{translate.t("MIXER_CHECKOUT.MIXER_NAME")}</strong>{": "}{draft.mixer().name.clone()}</p>
+                                    } else {
+                                        <Input name="mixer-name" label={translate.t("MIXER_CHECKOUT.MIXER_NAME")}
+                                            value={draft.mixer().name.clone()} on_change={edit.reform(Edit::MixerName)}/>
+                                    }
                                     { catalog_picker(&translate, &state, source, &load_input, &pick_candidate) }
                                     { channels(&translate, draft.mixer(), &state, &edit) }
                                 </>
@@ -395,6 +428,29 @@ fn Checkout(props: &CheckoutProps) -> Html {
     }
 }
 
+fn source_summary(translate: &YewI18n, index: usize, source: Option<&SourceChoice>) -> Html {
+    let Some(source) = source else {
+        return html! { <p role="alert">{translate.t("MIXER_CHECKOUT.SOURCE_UNAVAILABLE")}</p> };
+    };
+    html! {
+        <aside class="tp__source-editor__mixer-source" data-mixer-source={index.to_string()}>
+            <h3>{source_label(translate, index, source)}</h3>
+            <p><strong>{translate.t("MIXER_CHECKOUT.SOURCE_INPUTS")}</strong>{": "}{
+                if source.inputs.is_empty() { translate.t("MIXER_CHECKOUT.NO_INPUTS") }
+                else { source.inputs.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", ") }
+            }</p>
+            <p><strong>{translate.t("MIXER_CHECKOUT.SAVED_MIXERS")}</strong>{": "}{
+                if source.mixers.is_empty() { translate.t("MIXER_CHECKOUT.NO_SAVED_MIXERS") }
+                else { source.mixers.iter().map(|mixer| mixer.name.as_str()).collect::<Vec<_>>().join(", ") }
+            }</p>
+            <p><strong>{translate.t("LABEL.TARGETS")}</strong>{": "}{
+                if source.targets.is_empty() { translate.t("MIXER_CHECKOUT.NO_TARGETS") }
+                else { source.targets.join(", ") }
+            }</p>
+        </aside>
+    }
+}
+
 fn source_label(translate: &YewI18n, index: usize, source: &SourceChoice) -> String {
     let label = t_fmt(translate, "MIXER_CHECKOUT.SOURCE_NUMBER", &[("number", &(index + 1).to_string())]);
     let summary = if source.targets.is_empty() {
@@ -432,72 +488,6 @@ fn select_field(
     }
 }
 
-fn catalog_picker(
-    translate: &YewI18n,
-    state: &CheckoutState,
-    source: &SourceChoice,
-    load: &Callback<String>,
-    on_pick: &Callback<(u64, usize)>,
-) -> Html {
-    if source.inputs.is_empty() {
-        return html! { <p role="status">{translate.t("MIXER_CHECKOUT.NO_INPUTS")}</p> };
-    }
-    let input = state.request.as_ref().map_or("", |request| &request.input);
-    let status = match &state.catalog {
-        Catalog::Idle => Html::default(),
-        Catalog::Loading => html! {
-            <div role="status">{translate.t("LABEL.LOADING")}<LoadingIndicator loading={true}/></div>
-        },
-        Catalog::Failed => {
-            let input = input.to_owned();
-            html! {
-                <>
-                    <p class="tp__input-error" role="alert">{translate.t("MIXER_CHECKOUT.LOAD_ERROR")}</p>
-                    { button("retry", translate.t("LABEL.RETRY"), false, false, load.reform(move |_| input.clone())) }
-                </>
-            }
-        }
-        Catalog::Ready(rows) if rows.is_empty() => {
-            html! { <p role="status">{translate.t("MIXER_CHECKOUT.EMPTY_LIVE")}</p> }
-        }
-        Catalog::Ready(rows) => {
-            let generation = state.request.as_ref().map_or(0, |request| request.generation);
-            let on_pick = on_pick.clone();
-            let on_select = Callback::from(move |(_, selection)| {
-                if let DropDownSelection::Single(index) = selection {
-                    if let Ok(index) = index.parse() {
-                        on_pick.emit((generation, index));
-                    }
-                }
-            });
-            let options = Rc::new(
-                rows.iter()
-                    .enumerate()
-                    .map(|(index, row)| {
-                        let id = &row.pair.stream_id;
-                        let label = if row.title.is_empty() { id.to_string() } else { format!("{} ({id})", row.title) };
-                        DropDownOption::new(&index.to_string(), html! { {label} }, state.picked == Some(index))
-                    })
-                    .collect(),
-            );
-            let label = translate.t("MIXER_CHECKOUT.SAVED_LIVE");
-            html! {
-                <div class="tp__input" data-mixer-catalog="true">
-                    <label>{label.clone()}</label>
-                    <Select key={generation.to_string()} name={label} searchable={true} {options} {on_select}/>
-                </div>
-            }
-        }
-    };
-    html! {
-        <>
-            { select_field("mixer-input", &translate.t("LABEL.INPUT"), &translate.t("MIXER_CHECKOUT.CHOOSE_INPUT"),
-                input, source.inputs.iter().map(|name| (name.to_string(), name.to_string())), load.clone()) }
-            {status}
-        </>
-    }
-}
-
 fn channels(translate: &YewI18n, mixer: &MixerDto, state: &CheckoutState, edit: &Callback<Edit>) -> Html {
     html! {
         <>
@@ -516,7 +506,7 @@ fn channels(translate: &YewI18n, mixer: &MixerDto, state: &CheckoutState, edit: 
                         }) }
                     </ol>
                     <div class="tp__form-page__toolbar">
-                        { state.request.as_ref().map(|request| {
+                        { state.active_catalog().and_then(|catalog| catalog.request.as_ref()).map(|request| {
                             let generation = request.generation;
                             let can_add = state.picked_pair().is_some_and(|pair| !channel.candidates.contains(pair));
                             button("add-candidate", translate.t("MIXER_CHECKOUT.ADD_CANDIDATE"), false, !can_add,
@@ -738,6 +728,9 @@ mod tests {
         let config = Rc::new(AppConfigDto::default());
         let sources = Rc::new(vec![]);
         let props_for = |config| CheckoutProps {
+            source_index: 0,
+            mixer_index: None,
+            is_existing: false,
             sources: sources.clone(),
             config: Some(config),
             playlist_scope: Some("scope-r1".into()),

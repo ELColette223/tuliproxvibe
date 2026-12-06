@@ -67,6 +67,17 @@ fn draft_for_save() -> MixerCheckoutDraft {
     MixerCheckoutDraft::new(Arc::from("1"), [Arc::from("input-a"), Arc::from("input-b")], ready_draft().mixer().clone())
 }
 
+fn existing_draft() -> MixerCheckoutDraft {
+    let mixer = saved_sources().sources[1].mixers[0].clone();
+    MixerCheckoutDraft::for_existing(Arc::from("1"), [Arc::from("input-a"), Arc::from("input-b")], mixer)
+}
+
+fn confirm(draft: &mut MixerCheckoutDraft) {
+    draft.advance().unwrap();
+    draft.advance().unwrap();
+    draft.continue_without_probe().unwrap();
+}
+
 #[test]
 fn checkout_context_notifies_reviewers_of_a_new_snapshot_even_if_sources_are_equal() {
     use crate::app::ConfigContext;
@@ -138,6 +149,69 @@ fn save_command_appends_only_the_mixer_without_changing_any_target() {
     assert_eq!(save.revision, "sources-r1");
     assert!(save.sources == expected, "only the reviewed Mixer may be appended; preserve all Sources and Targets");
     assert_eq!(sources.sources[1].mixers.len(), 1, "preparing the save cannot modify the loaded snapshot");
+}
+
+#[test]
+fn existing_mixer_save_replaces_exactly_one_original_and_preserves_targets() {
+    let mut draft = existing_draft();
+    let mut edited = draft.mixer().clone();
+    edited.enabled = !edited.enabled;
+    draft.replace_mixer(edited.clone()).unwrap();
+    confirm(&mut draft);
+
+    let sources = saved_sources();
+    let save = draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")).unwrap();
+    assert_eq!(save.sources.sources[1].mixers, [edited]);
+    assert_eq!(save.sources.sources[1].targets, sources.sources[1].targets);
+}
+
+#[test]
+fn existing_mixer_save_rejects_stale_revision_without_changing_snapshot() {
+    let mut draft = existing_draft();
+    confirm(&mut draft);
+    let sources = saved_sources();
+
+    assert!(matches!(
+        draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r2")),
+        Err(MixerCheckoutSaveError::StaleRevision)
+    ));
+    assert_eq!(sources.sources[1].mixers[0].name, "Existing Mix");
+}
+
+#[test]
+fn existing_mixer_save_rejects_renaming_and_does_not_mutate_snapshot() {
+    let mut draft = existing_draft();
+    let mut edited = draft.mixer().clone();
+    edited.name = "Renamed Mix".to_owned();
+    draft.replace_mixer(edited).unwrap();
+    confirm(&mut draft);
+    let sources = saved_sources();
+
+    assert!(matches!(
+        draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")),
+        Err(MixerCheckoutSaveError::InvalidMixerName)
+    ));
+    assert_eq!(sources.sources[1].mixers[0].name, "Existing Mix");
+}
+
+#[test]
+fn existing_mixer_save_fails_closed_when_original_is_missing_or_ambiguous() {
+    let mut draft = existing_draft();
+    confirm(&mut draft);
+    let sources = saved_sources();
+    let mut missing = sources.clone();
+    missing.sources[1].mixers.clear();
+    assert!(matches!(
+        draft.prepare_save(&missing, 1, Some("sources-r1"), Some("sources-r1")),
+        Err(MixerCheckoutSaveError::InvalidMixerName)
+    ));
+    let mut ambiguous = sources;
+    let duplicate = ambiguous.sources[1].mixers[0].clone();
+    ambiguous.sources[1].mixers.push(duplicate);
+    assert!(matches!(
+        draft.prepare_save(&ambiguous, 1, Some("sources-r1"), Some("sources-r1")),
+        Err(MixerCheckoutSaveError::InvalidMixerName)
+    ));
 }
 
 #[test]

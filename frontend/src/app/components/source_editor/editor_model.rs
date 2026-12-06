@@ -21,6 +21,8 @@ pub enum BlockType {
     /// A `type: plugin` output: `TargetOutputDto::Plugin`, bound to an installed
     /// plugin that renders it.
     OutputPlugin,
+    /// Source-local Mixer panel; visually connected to each Source's inputs and Targets.
+    Mixer,
 }
 
 // Define string constants
@@ -35,10 +37,13 @@ impl BlockType {
     pub const OUTPUT_HDHOMERUN: &'static str = "OutputHdHomeRun";
     pub const OUTPUT_STRM: &'static str = "OutputStrm";
     pub const OUTPUT_PLUGIN: &'static str = "OutputPlugin";
+    pub const MIXER: &'static str = "Mixer";
 
     pub fn is_input(&self) -> bool { matches!(self, Self::InputXtream | Self::InputMediaServer) }
 
     pub fn is_target(&self) -> bool { matches!(self, Self::Target) }
+
+    pub fn is_mixer(&self) -> bool { matches!(self, Self::Mixer) }
 
     pub fn is_output(&self) -> bool {
         matches!(
@@ -51,10 +56,10 @@ impl BlockType {
     pub fn is_plugin(&self) -> bool { matches!(self, Self::OutputPlugin) }
 
     /// Left port — block can receive a connection.
-    pub fn has_input_port(&self) -> bool { self.is_target() || self.is_output() }
+    pub fn has_input_port(&self) -> bool { self.is_target() || self.is_output() || self.is_mixer() }
 
     /// Right port — block can be the source of a connection.
-    pub fn has_output_port(&self) -> bool { self.is_target() || self.is_input() }
+    pub fn has_output_port(&self) -> bool { self.is_target() || self.is_input() || self.is_mixer() }
 }
 
 impl BlockType {
@@ -68,6 +73,7 @@ impl BlockType {
             Self::OUTPUT_HDHOMERUN => Self::OutputHdHomeRun,
             Self::OUTPUT_STRM => Self::OutputStrm,
             Self::OUTPUT_PLUGIN => Self::OutputPlugin,
+            Self::MIXER => Self::Mixer,
             _ => return None,
         })
     }
@@ -94,6 +100,7 @@ impl fmt::Display for BlockType {
             BlockType::OutputHdHomeRun => Self::OUTPUT_HDHOMERUN,
             BlockType::OutputStrm => Self::OUTPUT_STRM,
             BlockType::OutputPlugin => Self::OUTPUT_PLUGIN,
+            BlockType::Mixer => Self::MIXER,
         };
         write!(f, "{s}")
     }
@@ -201,6 +208,7 @@ pub enum BlockInstance {
     Input(Rc<ConfigInputDto>),
     Target(Rc<ConfigTargetDto>),
     Output(Rc<TargetOutputDto>),
+    Mixer(usize),
 }
 
 /// A form submission is only valid while its canvas address has not been recycled.
@@ -218,12 +226,18 @@ pub(crate) enum EditMode {
 
 #[derive(Clone)]
 pub struct SourceEditorContext {
+    pub config: Rc<shared::model::AppConfigDto>,
     pub(crate) on_form_change: Callback<(BlockFormToken, BlockInstance)>,
     pub open_target_bouquet: Callback<String>,
     pub bouquet_revision: u64,
     pub output_curation_managed: bool,
     pub(crate) edit_mode: UseStateHandle<EditMode>,
     pub allow_write: bool,
+    pub dirty: bool,
+    pub source_index: Option<usize>,
+    pub open_source_mixer: Callback<(usize, Option<usize>)>,
+    pub selected_source_mixer: UseStateHandle<Option<(usize, Option<usize>)>>,
+    pub close_source_mixer: Callback<()>,
 }
 
 impl PartialEq for SourceEditorContext {

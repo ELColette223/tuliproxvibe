@@ -7,12 +7,16 @@ use shared::model::{
     MixerCategoryDto, MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, PlaylistItemType, SourcesConfigDto,
     UiPlaylistItem, XtreamCluster,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 #[derive(Clone, PartialEq)]
 pub(super) struct SourceChoice {
     pub inputs: Vec<Arc<str>>,
     pub targets: Vec<String>,
+    pub mixers: Vec<MixerDto>,
 }
 
 pub(super) fn source_choices(config: &SourcesConfigDto) -> Vec<SourceChoice> {
@@ -32,6 +36,7 @@ pub(super) fn source_choices(config: &SourcesConfigDto) -> Vec<SourceChoice> {
                     .cloned()
                     .collect(),
                 targets: source.targets.iter().map(|target| target.name.clone()).collect(),
+                mixers: source.mixers.clone(),
             }
         })
         .collect()
@@ -50,6 +55,13 @@ pub(super) enum Catalog {
     Loading,
     Ready(Vec<CatalogRow>),
     Failed,
+}
+
+#[derive(Default)]
+pub(super) struct InputCatalog {
+    pub catalog: Catalog,
+    pub request: Option<CatalogRequest>,
+    pub picked: Option<MixerLiveCandidateDto>,
 }
 
 pub(super) struct CatalogRow {
@@ -110,27 +122,44 @@ pub(super) enum CheckoutIssue {
 }
 
 impl From<MixerCheckoutError> for CheckoutIssue {
-    fn from(error: MixerCheckoutError) -> Self { Self::Draft(error) }
+    fn from(error: MixerCheckoutError) -> Self {
+        Self::Draft(error)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct CheckoutState {
     pub source: Option<usize>,
+    pub mixer_index: Option<usize>,
     draft: Option<MixerCheckoutDraft>,
     generation: u64,
-    pub request: Option<CatalogRequest>,
-    pub catalog: Catalog,
-    pub picked: Option<usize>,
+    pub active_input: Option<Arc<str>>,
+    pub input_catalogs: HashMap<Arc<str>, InputCatalog>,
     active_probe: Option<ProbeAttempt>,
     probe_results: Vec<(MixerLiveCandidateDto, ProbeStatus)>,
 }
 
 impl CheckoutState {
-    pub fn draft(&self) -> Option<&MixerCheckoutDraft> { self.draft.as_ref() }
+    pub fn draft(&self) -> Option<&MixerCheckoutDraft> {
+        self.draft.as_ref()
+    }
+
+    pub fn start(source_index: usize, mixer_index: Option<usize>, is_existing: bool, sources: &[SourceChoice]) -> Self {
+        let mut state = Self::default();
+        if is_existing {
+            if let Some(mixer_index) = mixer_index {
+                state.select_saved_mixer(source_index, mixer_index, sources);
+            }
+        } else {
+            state.select_source(Some(source_index), sources);
+        }
+        state
+    }
 
     pub fn select_source(&mut self, index: Option<usize>, sources: &[SourceChoice]) {
         let selected = index.and_then(|index| sources.get(index).map(|source| (index, source)));
         self.source = selected.map(|(index, _)| index);
+        self.mixer_index = None;
         self.draft = selected.map(|(index, source)| {
             MixerCheckoutDraft::new(Arc::from(index.to_string()), source.inputs.iter().cloned(), MixerDto::default())
         });
@@ -138,10 +167,32 @@ impl CheckoutState {
         self.clear_probes();
     }
 
+    pub fn select_saved_mixer(&mut self, source_index: usize, mixer_index: usize, sources: &[SourceChoice]) -> bool {
+        let Some(source) = sources.get(source_index) else { return false };
+        let Some(mixer) = source.mixers.get(mixer_index).cloned() else { return false };
+        self.source = Some(source_index);
+        self.mixer_index = Some(mixer_index);
+        self.draft = Some(MixerCheckoutDraft::for_existing(
+            Arc::from(source_index.to_string()),
+            source.inputs.iter().cloned(),
+            mixer,
+        ));
+        self.clear_input();
+        self.clear_probes();
+        true
+    }
+
     pub fn clear_input(&mut self) {
-        self.request = None;
-        self.catalog = Catalog::Idle;
-        self.picked = None;
+        self.active_input = None;
+        self.input_catalogs.clear();
+    }
+
+    pub fn input_catalog(&self, input: &str) -> Option<&InputCatalog> {
+        self.input_catalogs.get(input)
+    }
+
+    pub fn active_catalog(&self) -> Option<&InputCatalog> {
+        self.active_input.as_deref().and_then(|input| self.input_catalogs.get(input))
     }
 
     pub fn load_input(&mut self, input: &str, sources: &[SourceChoice]) -> Option<CatalogRequest> {
@@ -149,23 +200,34 @@ impl CheckoutState {
             return None;
         }
         let input = sources.get(self.source?)?.inputs.iter().find(|name| name.as_ref() == input)?.clone();
+        if self.input_catalogs.get(&input).is_some_and(|catalog| matches!(catalog.catalog, Catalog::Loading | Catalog::Ready(_))) {
+            self.active_input = Some(input);
+            return None;
+        }
+        let picked = self.input_catalogs.get(&input).and_then(|catalog| catalog.picked.clone());
+        self.active_input = Some(input.clone());
+        self.input_catalogs.entry(input.clone()).or_default();
         self.generation += 1;
-        let request = CatalogRequest { generation: self.generation, input };
-        self.request = Some(request.clone());
-        self.catalog = Catalog::Loading;
-        self.picked = None;
+        let request = CatalogRequest { generation: self.generation, input: input.clone() };
+        let catalog = self.input_catalogs.entry(input).or_default();
+        catalog.catalog = Catalog::Loading;
+        catalog.request = Some(request.clone());
+        catalog.picked = picked;
         Some(request)
     }
 
     pub fn complete_catalog(&mut self, request: &CatalogRequest, result: Result<Vec<UiPlaylistItem>, Error>) -> bool {
-        // Source changes clear the request; selecting the same input later still gets a new generation.
-        if self.request.as_ref() != Some(request) || !matches!(self.catalog, Catalog::Loading) {
+        let Some(catalog) = self.input_catalogs.get_mut(&request.input) else { return false };
+        if catalog.request.as_ref() != Some(request) || !matches!(catalog.catalog, Catalog::Loading) {
             return false;
         }
-        self.catalog = result.map_or(Catalog::Failed, |rows| {
-            let mut seen = HashSet::new();
-            Catalog::Ready(
-                rows.into_iter()
+        let picked = catalog.picked.take();
+        catalog.catalog = match result {
+            Err(_) => Catalog::Failed,
+            Ok(rows) => {
+                let mut seen = HashSet::new();
+                let rows: Vec<_> = rows
+                    .into_iter()
                     .filter(|row| {
                         row.item_type == PlaylistItemType::Live
                             && row.xtream_cluster == XtreamCluster::Live
@@ -177,29 +239,30 @@ impl CheckoutState {
                         pair: MixerLiveCandidateDto { input: row.input_name, stream_id: row.input_stream_id },
                         title: if row.title.is_empty() { row.name } else { row.title },
                     })
-                    .collect(),
-            )
-        });
+                    .collect();
+                catalog.picked = picked.filter(|picked| rows.iter().any(|row| row.pair == *picked));
+                Catalog::Ready(rows)
+            }
+        };
         true
     }
 
-    pub fn pick_candidate(&mut self, generation: u64, index: usize) {
-        if self.request.as_ref().is_some_and(|request| request.generation == generation) {
-            self.picked = match &self.catalog {
-                Catalog::Ready(rows) if index < rows.len() => Some(index),
-                _ => None,
-            };
-        }
+    pub fn pick_candidate(&mut self, candidate: &MixerLiveCandidateDto) {
+        self.active_input = Some(candidate.input.clone());
+        let Some(catalog) = self.input_catalogs.get_mut(&candidate.input) else { return };
+        catalog.picked = match &catalog.catalog {
+            Catalog::Ready(rows) if rows.iter().any(|row| &row.pair == candidate) => Some(candidate.clone()),
+            _ => None,
+        };
     }
 
     pub fn picked_pair(&self) -> Option<&MixerLiveCandidateDto> {
-        match &self.catalog {
-            Catalog::Ready(rows) => rows.get(self.picked?).map(|row| &row.pair),
-            _ => None,
-        }
+        self.active_catalog()?.picked.as_ref()
     }
 
-    pub fn probe_running(&self) -> bool { self.active_probe.is_some() }
+    pub fn probe_running(&self) -> bool {
+        self.active_probe.is_some()
+    }
 
     pub fn probe_status(&self, candidate: &MixerLiveCandidateDto) -> ProbeStatus {
         if self.active_probe.as_ref().is_some_and(|attempt| &attempt.candidate == candidate) {
@@ -263,7 +326,11 @@ impl CheckoutState {
             return Err(MixerCheckoutError::ReadOnlyConfirmation.into());
         }
         if let Edit::AddCandidate(channel, generation) = edit {
-            if self.request.as_ref().is_some_and(|request| request.generation == generation) {
+            if self
+                .active_catalog()
+                .and_then(|catalog| catalog.request.as_ref())
+                .is_some_and(|request| request.generation == generation)
+            {
                 if let (Some(pair), Some(draft)) = (self.picked_pair().cloned(), self.draft.as_mut()) {
                     draft.add_candidate(channel, &pair.input, &pair.stream_id)?;
                 }
@@ -273,7 +340,9 @@ impl CheckoutState {
         let Some(draft) = self.draft.as_mut() else { return Ok(()) };
         let mut next = draft.mixer().clone();
         match edit {
-            Edit::MixerName(name) => next.name = name,
+            Edit::AddCandidate(..) => return Ok(()),
+            Edit::MixerName(name) if self.mixer_index.is_none() => next.name = name,
+            Edit::MixerName(_) => return Ok(()),
             Edit::AddChannel => next.live.push(MixerLiveChannelDto { name: String::new(), candidates: vec![] }),
             Edit::ChannelName(index, name) => {
                 if let Some(channel) = next.live.get_mut(index) {
@@ -307,7 +376,6 @@ impl CheckoutState {
                     remove_at(&mut category.channels, index);
                 }
             }
-            Edit::AddCandidate(..) => unreachable!("handled against the current catalog"),
         }
         draft.replace_mixer(next)?;
         Ok(())

@@ -109,13 +109,12 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 ### Mixer checkout draft
 
-[Mixer checkout](operator/mixer-checkout.md) is a separate Home panel for creating and saving a new Mixer. `MixerCheckoutView` wraps the
-in-memory `MixerCheckoutDraft` model and derives Sources and registered inputs from `ConfigContext`. For a selected
+[Mixer checkout](operator/mixer-checkout.md) belongs to a Source Editor Mixer block, not the Home menu. The visual overlay is connected to that Source's input and Target nodes; it never replaces Target blocks. The block lists the Source's saved Mixers and opens `MixerCheckoutView` with the exact source and optional existing mixer index. The in-memory `MixerCheckoutDraft` uses only the current Source's registered inputs and leaves its Targets intact. For a selected
 input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without
 Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view generation so stale responses and
 picker actions cannot replace the current catalog. Reviewing a draft does not write configuration.
 
-* Start with the selected Source's identity and allowed input names plus a `MixerDto`. The draft starts at Channels.
+* Start with the selected Source's identity and allowed input names plus a `MixerDto`. Existing Mixer edits retain their original name so Target bindings cannot be broken by renames; adding a Mixer starts with a blank name. The draft starts at Channels.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
   title or a target-side ID. Candidates stay in insertion order; the exact `(input, stream_id)` pair must be unique
   within its channel. The input must belong to the Source and the stream ID must not be blank.
@@ -136,14 +135,14 @@ picker actions cannot replace the current catalog. Reviewing a draft does not wr
   the new Mixer only to the selected Source. A missing or locally mismatched revision blocks the request. Otherwise,
   `ConfigService::save_sources` sends the pinned file revision via `If-Match`. The server checks it under the Source
   write lock: a mismatch returns **HTTP 409 Conflict**, not the probe's 412; a missing `If-Match` returns HTTP 428.
-  A rejected save leaves the draft in place and does not retry. Saving neither modifies Targets nor triggers a playlist update.
+  A rejected save leaves the draft in place and does not retry. A new Mixer is appended; editing a saved Mixer replaces that source-local entry with its original name (renames are rejected to preserve Target bindings). Saving neither modifies Targets nor triggers a playlist update.
 * `ConfigService::playlist_scope_for` and `sources_revision_for` look up different revisions for the exact delivered
   `Rc<AppConfigDto>`. `ConfigContext` must propagate a refreshed snapshot even if its values compare equal, so the
   view can check each revision against the right snapshot.
 
-The view and its native and WASM browser tests live in `frontend/src/app/components/mixer_checkout/`. The model and
-its unit tests are in `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`.
-Run `bin/test.sh --locked -p frontend mixer_checkout --lib` for the native workflow and routing tests.
+The Source Editor Mixer overlay is a `BlockType::Mixer` node in `frontend/src/app/components/source_editor/`, visually linked to the selected Source's input and Target blocks. It is a configuration-only overlay: normal Input-to-Target links and Target outputs remain in the graph and persisted Sources; save rejects a removed or re-bound Mixer node. The block cannot be dragged to another Source or cloned.
+
+The four-step checkout is `frontend/src/app/components/mixer_checkout/`; its per-input saved Live catalogs load lazily, cache per input for the draft, and cap rendered rows at 1,000. The model and unit tests are in `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`. Run `bin/test.sh --locked -p frontend source_editor --lib` and `bin/test.sh --locked -p frontend mixer_checkout --lib` for native graph, checkout, and routing tests.
 
 ---
 

@@ -1,4 +1,4 @@
-use super::MixerCheckoutView;
+use crate::app::components::SourceEditor;
 use crate::{
     app::context::ConfigContext,
     hooks::{IconDefinition, ServiceContext},
@@ -76,7 +76,7 @@ export function startMixerMock(config, token, saveStatus) {
                 if (request.headers.get('Authorization') !== 'Bearer ' + token ||
                     request.headers.get('If-Match') !== 'playlist-r2' ||
                     Object.keys(body).sort().join(',') !== 'input,source_index,stream_id' ||
-                    body.source_index !== 0 || body.input !== 'input-a' || body.stream_id !== 'stable-007') {
+                    body.source_index !== 1 || body.input !== 'input-a' || body.stream_id !== 'stable-007') {
                     throw new Error('Incorrect Mixer probe identity or precondition');
                 }
                 if (probeGate) await probeGate.promise;
@@ -152,10 +152,17 @@ impl Drop for MockGuard {
 
 fn fixture_config() -> AppConfigDto {
     let mut config = AppConfigDto::default();
-    config.sources.inputs.push(ConfigInputDto { name: Arc::from("input-a"), ..Default::default() });
+    config.sources.inputs = ["input-a", "input-b"].map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() }).to_vec();
     config.sources.sources.push(ConfigSourceDto {
         inputs: vec![Arc::from("input-a")],
-        mixers: vec![],
+        mixers: vec![shared::model::MixerDto {
+            name: "Existing Mix".into(),
+            live: vec![shared::model::MixerLiveChannelDto {
+                name: "Existing News".into(),
+                candidates: vec![shared::model::MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("old-id") }],
+            }],
+            ..Default::default()
+        }],
         targets: vec![shared::model::ConfigTargetDto { name: "Keep this Target".into(), ..Default::default() }],
     });
     config.sources.sources.push(ConfigSourceDto {
@@ -166,6 +173,7 @@ fn fixture_config() -> AppConfigDto {
             ..Default::default()
         }],
     });
+    config.sources.sources.swap(0, 1); // Exercise a non-zero owner; zero is another valid Source.
     config
 }
 
@@ -229,7 +237,7 @@ fn MixerHarness(props: &HarnessProps) -> Html {
                                 <button id="reload-mixer-config" type="button" data-mixer-config-loads={loads.to_string()}
                                     onclick={reload}>{"Reload config"}</button>
                             }
-                            <MixerCheckoutView/>
+                            <SourceEditor/>
                         </DialogProvider>
                     </IconContextProvider>
                 </I18nProvider>
@@ -281,8 +289,10 @@ async fn input(root: &Element, selector: &str, value: &str) -> Result<(), JsValu
 }
 
 async fn open_test_step(root: &Element) -> Result<(), JsValue> {
-    wait_for(root, "#mixer-source option[value='0']").await?;
-    select(root, "#mixer-source", "0").await?;
+    click(root, ".tp__source-editor [data-open-source-mixer='0:new']:enabled").await?;
+    wait_for(root, ".tp__source-editor .tp__source-editor__mixer-checkout #mixer-input option[value='input-a']").await?;
+    assert!(root.query_selector("#mixer-source, #mixer-input option[value='input-b']")?.is_none());
+    assert!(root.text_content().unwrap_or_default().contains("Existing Mix"));
     input(root, "#mixer-name", "Local Mix").await?;
     select(root, "#mixer-input", "input-a").await?;
     click(root, "[data-mixer-catalog] [role='combobox']").await?;
@@ -318,7 +328,7 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
     }
     assert!(root.query_selector("input, select, [data-mixer-action='next'], [data-mixer-action='save']")?.is_none());
     click(&root, "[data-mixer-action='finish']").await?;
-    assert!(root.query_selector("#mixer-source")?.is_some());
+    wait_for(&root, "[data-open-source-mixer='0:new']").await?;
     assert!(root.query_selector("#mixer-name")?.is_none());
     assert_eq!(requests(), "POST /api/v1/playlist/live");
 
@@ -402,7 +412,7 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
         assert_eq!(attempts.len(), 1, "explicit Save must emit exactly one Sources POST");
         assert_eq!(attempts[0]["revision"], "sources-r1");
         let mut expected = serde_json::to_value(fixture_config().sources).unwrap();
-        expected["sources"][0]["mixers"] = serde_json::json!([{
+        expected["sources"][1]["mixers"] = serde_json::json!([{
             "name": "Local Mix",
             "live": [{"name": "News", "candidates": [{"input": "input-a", "stream_id": "stable-007"}]}]
         }]);
@@ -458,7 +468,7 @@ async fn mixer_checkout_browser_discards_pending_probe_when_another_tab_switches
         assert_eq!(requests().matches("POST /api/v1/config/mixer/probe").count(), 1);
         change_credential(&replacement);
         // Invalidate the visible attempt while the old HTTP response is still pending.
-        let invalidated = wait_for(&root, "#mixer-source").await;
+        let invalidated = wait_for(&root, ".tp__source-editor").await;
         resolve_probe();
         settle().await;
         invalidated?;
@@ -482,7 +492,7 @@ async fn first_save_after_equal_config_refresh_posts_the_reviewed_sources_revisi
     let handle =
         yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
     let outcome = async {
-        wait_for(&root, "#mixer-source option[value='0']").await?;
+        wait_for(&root, "[data-open-source-mixer='0:new']:enabled").await?;
         click(&root, "#reload-mixer-config").await?;
         wait_for(&root, "[data-mixer-config-loads='2']").await?;
         assert_eq!(config_reads(), 2);
@@ -533,7 +543,7 @@ async fn mixer_checkout_browser_saves_only_on_click_and_retains_draft_after_stal
         assert_eq!(attempts.len(), 1, "do not automatically retry a 412");
         assert_eq!(attempts[0]["revision"], "sources-r1");
         let mut expected = serde_json::to_value(config.sources).unwrap();
-        expected["sources"][0]["mixers"] = serde_json::json!([{
+        expected["sources"][1]["mixers"] = serde_json::json!([{
             "name": "Local Mix",
             "live": [{"name": "News", "candidates": [{"input": "input-a", "stream_id": "stable-007"}]}]
         }]);

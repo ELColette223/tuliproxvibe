@@ -65,6 +65,7 @@ pub struct MixerCheckoutDraft {
     source_id: Arc<str>,
     allowed_inputs: HashSet<Arc<str>>,
     mixer: MixerDto,
+    original_name: Option<String>,
     step: MixerCheckoutStep,
 }
 
@@ -76,6 +77,23 @@ impl MixerCheckoutDraft {
             source_id,
             allowed_inputs: allowed_inputs.into_iter().collect(),
             mixer,
+            original_name: None,
+            step: MixerCheckoutStep::Channels,
+        }
+    }
+
+    /// Bind an existing saved Mixer to its original source and immutable identity.
+    pub fn for_existing(
+        source_id: Arc<str>,
+        allowed_inputs: impl IntoIterator<Item = Arc<str>>,
+        mixer: MixerDto,
+    ) -> Self {
+        let original_name = Some(mixer.name.clone());
+        Self {
+            source_id,
+            allowed_inputs: allowed_inputs.into_iter().collect(),
+            mixer,
+            original_name,
             step: MixerCheckoutStep::Channels,
         }
     }
@@ -171,13 +189,33 @@ impl MixerCheckoutDraft {
         {
             return Err(MixerCheckoutSaveError::InvalidSource);
         }
-        if self.mixer.name.trim().is_empty() || source.mixers.iter().any(|mixer| mixer.name == self.mixer.name) {
+        if self.mixer.name.trim().is_empty() {
             return Err(MixerCheckoutSaveError::InvalidMixerName);
         }
+        let mixer_index = if let Some(original_name) = &self.original_name {
+            if self.mixer.name != *original_name {
+                return Err(MixerCheckoutSaveError::InvalidMixerName);
+            }
+            let mut matches = source.mixers.iter().enumerate().filter(|(_, mixer)| mixer.name == *original_name);
+            let (index, _) = matches.next().ok_or(MixerCheckoutSaveError::InvalidMixerName)?;
+            if matches.next().is_some() {
+                return Err(MixerCheckoutSaveError::InvalidMixerName);
+            }
+            Some(index)
+        } else {
+            if source.mixers.iter().any(|mixer| mixer.name == self.mixer.name) {
+                return Err(MixerCheckoutSaveError::InvalidMixerName);
+            }
+            None
+        };
         self.validate_channels()?;
         self.validate_categories()?;
         let mut sources = sources.clone();
-        sources.sources[selected_source].mixers.push(self.mixer.clone());
+        if let Some(index) = mixer_index {
+            sources.sources[selected_source].mixers[index] = self.mixer.clone();
+        } else {
+            sources.sources[selected_source].mixers.push(self.mixer.clone());
+        }
         Ok(MixerCheckoutSave { revision: revision.to_owned(), sources })
     }
 

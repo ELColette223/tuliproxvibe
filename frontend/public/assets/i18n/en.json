@@ -1,7 +1,17 @@
 {
   "MIXER_CHECKOUT": {
     "TITLE": "Mixer",
-    "LOCAL_ONLY": "Review a new local Mixer draft. Changing the Source or leaving this page discards it.",
+    "SOURCES": "Mixers by Source",
+    "SOURCE_LABEL": "Source",
+    "SOURCE_INPUTS": "Connected inputs",
+    "SAVED_MIXERS": "Saved Mixers",
+    "NO_SAVED_MIXERS": "None",
+    "NO_TARGETS": "None",
+    "SOURCE_UNAVAILABLE": "This saved Source is no longer available. Close checkout and reload.",
+    "ADD_MIXER": "Add Mixer",
+    "EDIT_MIXER": "Edit Mixer",
+    "LOCAL_ONLY": "Review a new Mixer draft for this Source. Closing the Source editor discards unsaved changes.",
+    "EDIT_LOCAL_ONLY": "Edit this Source-local Mixer. Closing the Source editor discards unsaved changes.",
     "CATEGORIES": "Categories",
     "TEST": "Test",
     "CONFIRMATION": "Confirmation",

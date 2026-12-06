@@ -1,4 +1,5 @@
 mod managed_channels_editor;
+pub(crate) use crate::app::components::mixer_checkout::{MixerCheckoutProps, MixerCheckoutView};
 pub(crate) use managed_channels_editor::*;
 mod alias_item_form;
 mod block_view;

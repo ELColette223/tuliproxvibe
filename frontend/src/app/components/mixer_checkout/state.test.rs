@@ -4,8 +4,8 @@ use shared::model::{ConfigInputDto, ConfigSourceDto};
 fn fixture() -> Vec<SourceChoice> {
     let configured = |names: &[&str]| ConfigSourceDto {
         inputs: names.iter().copied().map(Arc::from).collect(),
-        mixers: vec![],
         targets: vec![],
+        mixers: vec![],
     };
     source_choices(&SourcesConfigDto {
         inputs: ["input-a", "input-b", "other"]
@@ -41,7 +41,7 @@ fn with_channel(sources: &[SourceChoice]) -> CheckoutState {
 fn select_row(state: &mut CheckoutState, sources: &[SourceChoice], input: &str, id: &str) -> CatalogRequest {
     let request = state.load_input(input, sources).unwrap();
     assert!(state.complete_catalog(&request, Ok(vec![row(input, id)])));
-    state.pick_candidate(request.generation, 0);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from(input), stream_id: Arc::from(id) });
     request
 }
 
@@ -53,7 +53,7 @@ fn mixer_checkout_catalog_accepts_only_exact_live_rows_of_the_selected_registere
         assert!(state.load_input(input, &sources).is_none());
     }
     let request = state.load_input("input-a", &sources).unwrap();
-    assert!(matches!(state.catalog, Catalog::Loading));
+    assert!(matches!(state.input_catalog("input-a").unwrap().catalog, Catalog::Loading));
     assert!(state.complete_catalog(
         &request,
         Ok(vec![
@@ -69,9 +69,11 @@ fn mixer_checkout_catalog_accepts_only_exact_live_rows_of_the_selected_registere
             row("input-a", "  Exact-01 "),
         ]),
     ));
-    let Catalog::Ready(rows) = &state.catalog else { panic!("expected catalog rows") };
+    let Catalog::Ready(rows) = &state.input_catalog("input-a").unwrap().catalog else {
+        panic!("expected catalog rows")
+    };
     assert_eq!(rows.len(), 1);
-    state.pick_candidate(request.generation, 0);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("  Exact-01 ") });
     state.edit(Edit::AddCandidate(0, request.generation)).unwrap();
     let candidate = &state.draft().unwrap().mixer().live[0].candidates[0];
     assert_eq!((candidate.input.as_ref(), candidate.stream_id.as_ref()), ("input-a", "  Exact-01 "));
@@ -94,35 +96,64 @@ fn mixer_checkout_candidate_priority_keeps_the_same_id_from_distinct_inputs_in_a
 }
 
 #[test]
+fn mixer_checkout_keeps_each_input_catalog_and_exact_pick_when_switching_columns() {
+    let sources = fixture();
+    let mut state = with_channel(&sources);
+    let a = select_row(&mut state, &sources, "input-a", "same-id");
+    let b = select_row(&mut state, &sources, "input-b", "same-id");
+    assert_eq!(state.picked_pair().unwrap().input.as_ref(), "input-b");
+    assert!(state.load_input("input-a", &sources).is_none(), "cached input does not trigger another load");
+    assert_eq!(state.active_catalog().unwrap().picked.as_ref().unwrap().input.as_ref(), "input-a");
+    assert_eq!(state.picked_pair().unwrap().stream_id.as_ref(), "same-id");
+    state.edit(Edit::AddCandidate(0, a.generation)).unwrap();
+    state.load_input("input-b", &sources);
+    state.edit(Edit::AddCandidate(0, b.generation)).unwrap();
+    let candidates = &state.draft().unwrap().mixer().live[0].candidates;
+    assert_eq!(candidates.iter().map(|candidate| candidate.input.as_ref()).collect::<Vec<_>>(), ["input-a", "input-b"]);
+}
+
+#[test]
 fn mixer_checkout_rejects_old_input_and_source_responses_even_when_reselecting_the_same_input() {
     let sources = fixture();
     let mut state = with_channel(&sources);
     let first = state.load_input("input-a", &sources).unwrap();
     let second = state.load_input("input-b", &sources).unwrap();
-    assert!(!state.complete_catalog(&first, Ok(vec![row("input-a", "late-a")])));
-    assert!(matches!(state.catalog, Catalog::Loading));
+    assert!(
+        state.load_input("input-a", &sources).is_none(),
+        "input-a remains loading while another column is selected"
+    );
+    assert!(
+        state.complete_catalog(&first, Ok(vec![row("input-a", "late-a")])),
+        "each input load completes independently"
+    );
+    assert!(matches!(state.input_catalog("input-a").unwrap().catalog, Catalog::Ready(_)));
     assert!(state.complete_catalog(&second, Err(Error::RequestError)));
-    assert!(matches!(state.catalog, Catalog::Failed));
+    assert!(matches!(state.input_catalog("input-b").unwrap().catalog, Catalog::Failed));
     let retry = state.load_input("input-b", &sources).unwrap();
     assert!(state.complete_catalog(&retry, Ok(vec![])));
-    let Catalog::Ready(rows) = &state.catalog else { panic!("empty success is not a failed load") };
+    let Catalog::Ready(rows) = &state.input_catalog("input-b").unwrap().catalog else {
+        panic!("empty success is not a failed load")
+    };
     assert_eq!(rows.len(), 0);
+    let cached = state.load_input("input-a", &sources);
+    assert!(cached.is_none(), "ready input is not fetched again");
+    assert_eq!(state.active_input.as_deref(), Some("input-a"));
 
     state.select_source(Some(1), &sources);
     let current = state.load_input("input-a", &sources).unwrap();
     assert!(!state.complete_catalog(&first, Err(Error::RequestError)));
-    assert!(matches!(state.catalog, Catalog::Loading));
+    assert!(matches!(state.input_catalog("input-a").unwrap().catalog, Catalog::Loading));
     assert!(state.complete_catalog(&current, Ok(vec![row("input-a", "current")])));
-    state.pick_candidate(current.generation, 0);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("current") });
     state.edit(Edit::AddChannel).unwrap();
     state.edit(Edit::AddCandidate(0, first.generation)).unwrap();
     assert_eq!(state.draft().unwrap().mixer().live[0].candidates, [] as [MixerLiveCandidateDto; 0]);
-    state.pick_candidate(first.generation, 9);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("stale") });
     state.edit(Edit::AddCandidate(0, current.generation)).unwrap();
     assert_eq!(state.draft().unwrap().mixer().live[0].candidates[0].stream_id.as_ref(), "current");
     state.select_source(None, &sources);
     assert!(!state.complete_catalog(&current, Ok(vec![row("input-a", "late-source")])));
-    assert!(matches!(state.catalog, Catalog::Idle));
+    assert!(state.input_catalog("input-a").is_none());
     assert!(state.draft().is_none());
 }
 
