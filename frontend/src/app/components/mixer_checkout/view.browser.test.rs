@@ -21,12 +21,18 @@ let originalLanguage;
 let originalToken;
 let requests;
 let saveRequests;
+let configReads;
+let configSnapshots;
+let equalConfigRefreshes;
 export function startMixerMock(config, saveStatus) {
     originalFetch = window.fetch;
     originalLanguage = localStorage.getItem('tp_language');
     originalToken = localStorage.getItem('tuliprox.token');
     requests = [];
     saveRequests = [];
+    configReads = 0;
+    configSnapshots = new Map();
+    equalConfigRefreshes = 0;
     window.fetch = async request => {
         const {pathname, search} = new URL(request.url);
         requests.push(request.method + ' ' + pathname);
@@ -38,7 +44,12 @@ export function startMixerMock(config, saveStatus) {
                 return json({token: 'authorized', username: 'save-fixture'});
             }
             if (request.method === 'GET' && pathname.endsWith('/api/v1/config')) {
-                return json(JSON.parse(config), {
+                const body = JSON.parse(config);
+                const previous = configSnapshots.get(pathname);
+                configSnapshots.set(pathname, body);
+                if (previous && JSON.stringify(previous) === JSON.stringify(body)) equalConfigRefreshes++;
+                configReads++;
+                return json(body, {
                     'X-Tuliprox-Sources-Revision': 'sources-r1',
                     'X-Tuliprox-Playlist-Scope-Revision': 'playlist-r2'
                 });
@@ -64,6 +75,8 @@ export function startMixerMock(config, saveStatus) {
 }
 export function mixerRequests() { return requests.join(','); }
 export function mixerSaveRequests() { return JSON.stringify(saveRequests); }
+export function mixerConfigReads() { return configReads; }
+export function mixerEqualConfigRefreshes() { return equalConfigRefreshes; }
 export function stopMixerMock() {
     window.fetch = originalFetch;
     if (originalLanguage === null) localStorage.removeItem('tp_language');
@@ -79,6 +92,10 @@ extern "C" {
     fn requests() -> String;
     #[wasm_bindgen(js_name = mixerSaveRequests)]
     fn save_requests() -> String;
+    #[wasm_bindgen(js_name = mixerConfigReads)]
+    fn config_reads() -> u32;
+    #[wasm_bindgen(js_name = mixerEqualConfigRefreshes)]
+    fn equal_config_refreshes() -> u32;
     #[wasm_bindgen(js_name = stopMixerMock)]
     fn stop_mock();
 }
@@ -265,14 +282,21 @@ async fn first_save_after_equal_config_refresh_posts_the_reviewed_sources_revisi
         wait_for(&root, "#mixer-source option[value='0']").await?;
         click(&root, "#refresh-fixture").await?;
         wait_for(&root, "#refresh-fixture:disabled").await?;
-        assert_eq!(requests().split(',').filter(|path| *path == "GET /api/v1/config").count(), 2);
+        assert_eq!(config_reads(), 2);
+        assert_eq!(equal_config_refreshes(), 1, "the second GET returns an equal DTO under a new Rc snapshot");
         open_test_step(&root).await?;
         click(&root, "[data-mixer-action='continue-without-test']").await?;
         assert_eq!(save_requests(), "[]");
         click(&root, "[data-mixer-action='save']:enabled").await?;
-        wait_for(&root, "[role='alert'], #mixer-source").await?;
+        for _ in 0..100 {
+            if save_requests() != "[]" {
+                break;
+            }
+            TimeoutFuture::new(20).await;
+        }
         let attempts: Vec<serde_json::Value> = serde_json::from_str(&save_requests()).unwrap();
         assert_eq!(attempts.len(), 1, "first Save must emit exactly one Sources POST");
+        assert_eq!(config_reads(), 2);
         assert_eq!(attempts[0]["revision"], "sources-r1", "If-Match must come from the config GET");
         Ok(())
     }

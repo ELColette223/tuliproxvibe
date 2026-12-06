@@ -28,9 +28,10 @@ pub(super) fn MixerCheckoutView() -> Html {
     let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
     let revision = config.as_ref().and_then(|snapshot| services.config.sources_revision_for(snapshot));
     let can_save = services.auth.has_permission(Permission::SourceWrite);
-    let sources = use_memo(config.clone(), |config| {
-        config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources))
-    });
+    let sources = use_memo(
+        config.as_ref().map(Rc::as_ptr).map(|snapshot| snapshot as usize),
+        |_| config.as_ref().map_or_else(Vec::new, |config| source_choices(&config.sources)),
+    );
     html! { <Checkout {sources} {config} {revision} {can_save}/> }
 }
 
@@ -62,11 +63,12 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let services = use_service_context();
     let sources = props.sources.clone();
     // A new Source list starts a fresh draft synchronously. Old async callbacks keep only the old state.
-    let state = use_memo(sources.clone(), |_| RefCell::new(CheckoutState::default()));
+    let source_snapshot = props.config.as_ref().map(Rc::as_ptr).map(|snapshot| snapshot as usize);
+    let state = use_memo(source_snapshot, |_| RefCell::new(CheckoutState::default()));
     let issue = use_state(|| None::<CheckoutIssue>);
     let save_issue = use_state(|| None::<&'static str>);
     let saving = use_mut_ref(|| Cell::new(false));
-    let reviewed_revision = use_memo(sources.clone(), |_| RefCell::new(None::<String>));
+    let reviewed_revision = use_memo(source_snapshot, |_| RefCell::new(None::<String>));
     let changed = use_force_update();
     {
         let state = state.clone();

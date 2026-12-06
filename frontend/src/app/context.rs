@@ -180,10 +180,24 @@ impl UserlistContext {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct ConfigContext {
     pub config: Option<Rc<AppConfigDto>>,
     pub api_proxy: Option<Rc<ApiProxyConfigDto>>,
+}
+
+impl PartialEq for ConfigContext {
+    fn eq(&self, other: &Self) -> bool {
+        fn same_snapshot<T>(left: &Option<Rc<T>>, right: &Option<Rc<T>>) -> bool {
+            match (left, right) {
+                (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+
+        same_snapshot(&self.config, &other.config) && same_snapshot(&self.api_proxy, &other.api_proxy)
+    }
 }
 
 #[derive(Clone, PartialEq)]

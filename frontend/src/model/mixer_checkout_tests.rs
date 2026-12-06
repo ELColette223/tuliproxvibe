@@ -78,7 +78,7 @@ fn checkout_context_notifies_reviewers_of_a_new_snapshot_even_if_sources_are_equ
     let refreshed = ConfigContext { config: Some(Rc::new(received)), api_proxy: None };
     // The provider's equality gate must deliver the Rc that owns the GET revision. A consumer
     // retaining `initial` cannot obtain a revision from ConfigService after the next GET.
-    assert!(initial != refreshed, "equal DTOs hid the new revision-bearing config snapshot from checkout");
+    assert_ne!(initial, refreshed, "equal DTOs hid the new revision-bearing config snapshot from checkout");
 }
 
 #[test]

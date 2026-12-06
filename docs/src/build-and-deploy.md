@@ -128,8 +128,11 @@ picker actions cannot replace the current catalog. Reviewing a draft does not wr
 * **Save** is a separate Confirmation action gated by `SourceWrite`. The view pins the Source-file revision on Source
   selection, not the playlist scope revision. `MixerCheckoutDraft::prepare_save` clones Sources and appends only the
   new Mixer on the selected Source. `ConfigService::save_sources` sends the file revision via `If-Match`; the server
-  checks it under the Source write lock. A missing revision or a `412` preserves the draft and does not retry. Saving
-  does not modify Targets, bind the new Mixer to a Target, or trigger a playlist update.
+  checks it under the Source write lock. A missing revision or stale-write response preserves the draft and does not
+  retry. Saving does not modify Targets, bind the new Mixer to a Target, or trigger a playlist update.
+* `ConfigService::sources_revision_for` binds each Sources revision to the exact delivered `Rc<AppConfigDto>`. When
+  refreshing a value-equal DTO, `ConfigContext` must still propagate the new `Rc` identity; value-only context equality
+  can otherwise leave checkout holding a snapshot whose revision no longer matches the service.
 
 The view and its native and WASM browser tests live in `frontend/src/app/components/mixer_checkout/`. The model and
 its unit tests are in `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`.

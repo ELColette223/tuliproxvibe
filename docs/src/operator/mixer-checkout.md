@@ -24,7 +24,9 @@ The checkout starts a new draft in memory. Only an explicit save can append its 
 
 A missing or changed Source-file revision prevents saving. The checkout does not retry or replace a stale revision
 with a newer one. If configuration changed while editing and the save is rejected, reload the configuration and
-review a new draft before saving.
+review a new draft before saving. A Sources GET associates its revision with the exact `AppConfigDto` snapshot delivered
+to the view. Keep that snapshot identity synchronized through `ConfigContext`; equal-valued refreshed DTOs must not hide
+a new snapshot from the checkout or its revision check.
 
 The picker only accepts rows of type `Live` in the Live catalog of the selected input with a nonblank stable stream
 ID. URLs, provider-ID fallbacks, and virtual IDs are not accepted. Changing inputs discards the previous picker
