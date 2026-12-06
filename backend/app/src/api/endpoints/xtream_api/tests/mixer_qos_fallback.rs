@@ -2,7 +2,7 @@ use crate::{
     api::api_utils::tests::group_playback_support::{has_pid, member_ts, GroupPlaybackEnv},
     repository::{
         build_input_storage_path, get_target_id_mapping_file, get_target_storage_path, persist_playlist,
-        xtream_get_file_path, BPlusTree, TargetPlaylistPersistOptions,
+        iter_raw_xtream_target_playlist, xtream_get_file_path, BPlusTree, TargetPlaylistPersistOptions,
     },
 };
 use axum::{
@@ -10,6 +10,7 @@ use axum::{
     extract::ConnectInfo,
     http::{Request, StatusCode},
 };
+use futures::StreamExt;
 use http_body_util::BodyExt;
 use shared::model::{
     MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, PlaylistGroup, PlaylistItem, PlaylistItemHeader,
@@ -147,21 +148,15 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
     let cached = state.mixer_measurements.read(&active_sources, 0, &mixer.live[0].candidates);
     assert_eq!(cached.len(), 3);
     assert_eq!(cached.iter().filter(|sample| sample.is_some()).count(), 3);
-    let sufficient = tuliprox_repository::read_mixer_live_candidate(app_config, &active_sources, 0, "sufficient", "703")
+    let mut target_items = iter_raw_xtream_target_playlist(app_config, &env.target, XtreamCluster::Live)
         .await
-        .expect("read Mixer catalog")
-        .expect("eligible sufficient row");
-    assert_eq!(sufficient.0.name.as_ref(), "sufficient");
-
-    let active_sources = app_config.sources.load_full();
-    assert!(Arc::ptr_eq(&measurement_sources, &active_sources), "injected measurements use the active Sources snapshot");
-    let cached = state.mixer_measurements.read(&active_sources, 0, &mixer.live[0].candidates);
-    assert_eq!(cached.iter().filter(|sample| sample.is_some()).count(), 3);
-    let sufficient = tuliprox_repository::read_mixer_live_candidate(app_config, &active_sources, 0, "sufficient", "703")
-        .await
-        .expect("read Mixer catalog")
-        .expect("eligible sufficient row");
-    assert_eq!(sufficient.0.name.as_ref(), "sufficient");
+        .expect("published Target Live catalog");
+    let published = target_items
+        .find_map(|item| item.ok().filter(|item| item.virtual_id == vid))
+        .expect("published Target representative");
+    let selected = super::super::mixer_fallback::measured_ts_alternatives(state, &active_sources, &env.target, &published).await;
+    assert_eq!(selected.len(), 1, "the live selector returns only the measured sufficient alternative");
+    assert_eq!(selected[0].input_name.as_ref(), "sufficient");
 
     let response = tokio::time::timeout(Duration::from_secs(10), env.get_xtream_live(vid.get())).await.unwrap();
     assert_eq!(env.origin_hits("primary"), 1, "retry is triggered by the published representative's 503");

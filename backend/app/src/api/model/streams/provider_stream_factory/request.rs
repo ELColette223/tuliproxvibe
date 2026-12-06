@@ -180,12 +180,13 @@ pub(super) async fn send_with_manual_redirects(
             provider.as_ref(),
             true,
             stream_options.should_retry_provider_request(),
-            RequestFetchOptions::default().with_http_error_responses(
-                stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
-                    || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember)
-                    || stream_options.allow_mixer_retry,
-            )
-            .with_terminal_retryable_http_errors(stream_options.allow_mixer_retry),
+            RequestFetchOptions::default()
+                .with_http_error_responses(
+                    stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
+                        || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember)
+                        || stream_options.allow_mixer_retry,
+                )
+                .with_terminal_retryable_http_errors(stream_options.allow_mixer_retry),
             |resolved_url| prepare_client(request_client, stream_options, Some(resolved_url), credential_state).0,
         )
         .await;
@@ -259,12 +260,13 @@ async fn provider_stream_request(
             provider.as_ref(),
             false,
             stream_options.should_retry_provider_request(),
-            RequestFetchOptions::default().with_http_error_responses(
-                stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
-                    || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember)
-                    || stream_options.allow_mixer_retry,
-            )
-            .with_terminal_retryable_http_errors(stream_options.allow_mixer_retry),
+            RequestFetchOptions::default()
+                .with_http_error_responses(
+                    stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
+                        || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember)
+                        || stream_options.allow_mixer_retry,
+                )
+                .with_terminal_retryable_http_errors(stream_options.allow_mixer_retry),
             |resolved_url| {
                 let (client, _partial_content) = prepare_client(
                     request_client,
