@@ -646,9 +646,8 @@ async fn terminal_retryable_http_error_option_returns_first_status() -> Result<(
     .await?;
     let url = Url::parse(&format!("http://{addr}/live.ts"))?;
     let app_config = test_retry_config(3);
-    let options = RequestFetchOptions::default()
-        .with_http_error_responses(true)
-        .with_terminal_retryable_http_errors(true);
+    let options =
+        RequestFetchOptions::default().with_http_error_responses(true).with_terminal_retryable_http_errors(true);
     let response = super::super::send_with_retry_and_provider_policy_with_options(
         &app_config,
         &url,
