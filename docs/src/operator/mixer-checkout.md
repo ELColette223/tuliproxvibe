@@ -2,15 +2,11 @@
 
 > Findable terms: Mixer, Source, saved Live catalog, ordered candidates, stable stream ID, probe, TTFF, explicit save.
 
-Open **Source Editor**, select the Source you want to configure, then open its **Mixer** overlay. The overlay is present
-for every Source, including Sources with no saved Mixers, so its `Add Mixer` action can create the first Mixer. It lists
-and edits the Mixers linked to that Source. The checkout uses only inputs connected to that Source block.
-Mixer is an additional Source-local configuration and does not replace **Targets**. Targets remain separate output nodes
-connected to that Source; their publication, binding, and playback settings are preserved. Each Source Editor Mixer overlay
-remains visually associated with that Source's input and Target nodes, but its saved Source/input/Target identity is kept
-separate from the canvas IDs that are reindexed when graph blocks are removed. This keeps the Mixer Source and its surviving
-Targets together when editing the graph; the overlay is not a replacement output node. Both `SourceRead` and `PlaylistRead`
-are required to read the saved Live catalog. Only **Save** writes the Mixer draft.
+Open **Sources** and find the Source by its inputs in the Mixer panel. Choose **Add Mixer** to create its first Mixer,
+or edit one of its saved Mixers. The Mixer is a new component between that Source and its inputs. The checkout uses only inputs belonging to that Source.
+You do not select a Target or connect anything on the canvas: the Input → Target → Output graph is for publication, not for
+configuring Mixers.
+Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog. Only **Save** writes the Mixer draft.
 
 ## Review and save a draft in four steps
 

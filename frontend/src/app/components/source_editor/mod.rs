@@ -1,4 +1,6 @@
 mod managed_channels_editor;
+mod mixer_panel;
+pub(crate) use mixer_panel::*;
 pub(crate) use managed_channels_editor::*;
 mod alias_item_form;
 mod block_view;

@@ -26,7 +26,8 @@
       flex-flow: row nowrap;
       box-sizing: border-box;
       width: 100%;
-      height: 100%;
+       flex: 1 1 auto;
+       min-height: 0;
       gap: var(--gap-default);
       font-size: var(--font-size-norm);
       overflow: hidden;
@@ -42,31 +43,60 @@
       background-color: rgb(from var(--card-background-color) r g b / 255);
    }
 
-   &__mixer-block {
-      display: flex;
-      flex-direction: column;
-      gap: var(--gap-default);
-      padding: var(--padding-default);
-      overflow: auto;
+   &__mixer-panel {
+       display: flex;
+       flex: 0 0 auto;
+       flex-direction: column;
+       gap: var(--gap-small);
+       min-height: 0;
+       padding: var(--padding-small);
+       overflow: auto;
+       border: 1px solid var(--card-border-color);
+       background: var(--card-background-color);
 
-      h2 {
-         margin: 0;
-      }
+       h2, h3, p { margin: 0; }
+       ul {
+          display: flex;
+          flex-direction: column;
+          gap: var(--gap-small);
+          margin: 0;
+          padding: 0;
+          list-style: none;
+       }
+    }
 
-      ul {
-         display: flex;
-         flex-direction: column;
-         gap: var(--gap-small);
-         padding: 0;
-         list-style: none;
-      }
+    &__mixer-tabs {
+       display: flex;
+       flex: 0 0 auto;
+       flex-flow: row nowrap;
+       gap: var(--gap-small);
+       overflow-x: auto;
 
-      li {
-         display: flex;
-         align-items: center;
-         gap: var(--gap-default);
-      }
-   }
+       > [role="tab"] {
+          flex: 0 0 auto;
+          max-width: 20rem;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+       }
+
+       > [aria-selected="true"] { border-color: var(--primary-color); }
+    }
+
+    &__mixer-source {
+       display: flex;
+       flex-direction: column;
+       align-items: flex-start;
+       gap: var(--gap-small);
+       min-width: 0;
+       padding: var(--padding-small);
+       border: 1px solid var(--border-color);
+       border-radius: var(--border-radius);
+       overflow-wrap: anywhere;
+    }
+
+    &__mixer-checkout { min-height: 0; }
+
 
    &__mixer-checkout.tp__form-page {
       min-width: 0;

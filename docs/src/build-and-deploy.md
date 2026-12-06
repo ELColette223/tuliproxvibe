@@ -109,10 +109,11 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 ### Mixer checkout draft
 
-[Mixer checkout](operator/mixer-checkout.md) belongs to a Source Editor Mixer block, not the Home menu. The visual overlay
-is connected to that Source's input and Target nodes; it never replaces Target blocks. The block lists the Source's saved
-Mixers and opens `MixerCheckoutView` with the exact source and optional existing mixer index. The in-memory
-`MixerCheckoutDraft` uses only the current Source's registered inputs and leaves its Targets intact. For a selected
+[Mixer checkout](operator/mixer-checkout.md) belongs to a panel separate from the Source Editor canvas, not the Home menu
+or a Target form. The panel lists every Source and its saved Mixers, and opens `MixerCheckoutView` with that Source's index
+and optional existing Mixer index. The in-memory `MixerCheckoutDraft` uses only the current Source's registered inputs.
+The Mixer is a new component between a Source and its inputs; it is not a Target or graph node. Target canvas blocks and
+their Input → Target → Output connections remain independent and untouched by opening or saving a Mixer. For a selected
 input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without
 Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view generation so stale responses and
 picker actions cannot replace the current catalog. Reviewing a draft does not write configuration.
@@ -147,10 +148,11 @@ picker actions cannot replace the current catalog. Reviewing a draft does not wr
   `Rc<AppConfigDto>`. `ConfigContext` must propagate a refreshed snapshot even if its values compare equal, so the
   view can check each revision against the right snapshot.
 
-The Source Editor Mixer overlay is a `BlockType::Mixer` node in `frontend/src/app/components/source_editor/`, visually
-linked to the selected Source's input and Target blocks. It is a configuration-only overlay: normal Input-to-Target links
-and Target outputs remain in the graph and persisted Sources; save rejects a removed or re-bound Mixer node. The block
-cannot be dragged to another Source or cloned.
+The Source Editor Mixer panel in `frontend/src/app/components/source_editor/mixer_panel.rs` is separate from the Target
+graph and is keyed by the selected Source index. It contains no canvas node and creates no graph edge. Its checkout is
+mounted outside the canvas, so a Source's Target blocks remain visible, independently selectable/editable and wired
+Input → Target → Output while the Mixer panel opens or saves. Mixer configuration is saved only to that Source's Mixer
+list; Target DTOs, bindings and output edges are retained.
 
 The four-step checkout is `frontend/src/app/components/mixer_checkout/`; its per-input saved Live catalogs load lazily,
 cache per input for the draft, and cap rendered rows at 1,000. The model and unit tests are in

@@ -1,8 +1,7 @@
-use crate::app::components::{Block, BlockInstance, BlockType, Connection};
+use crate::app::components::{Block, BlockType, Connection};
 
 /// Determines whether two blocks can be connected based on explicit editor rules.
-/// Allowed: Input -> Source-local Mixer -> Target, or Input -> Target, then Target -> Output.
-/// Mixer is an overlay and does not remove the direct Input -> Target connection.
+/// Allowed: Input -> Target, Target -> Output.
 /// Target can have multiple Inputs.
 /// Output can only have one Target.
 /// Target can connect to:
@@ -18,32 +17,7 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
 
     let from_is_target = from_block.block_type.is_target();
     let to_is_output = to_block.block_type.is_output();
-    let mixer_is_bound_to_source = |mixer: &Block, source_block: &Block| {
-        let BlockInstance::Mixer(source_index) = &mixer.instance else { return false };
-        *source_index == usize::MAX
-            || blocks.iter().any(|block| {
-                block.block_type.is_mixer()
-                    && matches!(&block.instance, BlockInstance::Mixer(index) if index == source_index)
-                    && connections.iter().any(|connection| {
-                        connection.to == block.id
-                            && blocks.iter().any(|candidate| {
-                                candidate.id == connection.from
-                                    && candidate.block_type.is_input()
-                                    && candidate.loaded_id == source_block.loaded_id
-                            })
-                    })
-            })
-    };
-    let is_source_mixer_link = (from_block.block_type.is_input()
-        && to_block.block_type.is_mixer()
-        && mixer_is_bound_to_source(to_block, from_block))
-        || (from_block.block_type.is_mixer()
-            && to_block.block_type.is_target()
-            && mixer_is_bound_to_source(from_block, to_block));
-    if !((from_block.block_type.is_input() && to_block.block_type.is_target())
-        || (from_is_target && to_is_output)
-        || is_source_mixer_link)
-    {
+    if !((from_block.block_type.is_input() && to_block.block_type.is_target()) || (from_is_target && to_is_output)) {
         return false;
     }
 
@@ -105,27 +79,11 @@ mod tests {
     fn block(id: u16, block_type: BlockType) -> Block {
         let instance = if block_type.is_target() {
             BlockInstance::Target(Rc::new(ConfigTargetDto::default()))
-        } else if block_type.is_mixer() {
-            BlockInstance::Mixer(usize::MAX)
         } else {
             BlockInstance::Input(Rc::new(ConfigInputDto::default()))
         };
 
         Block { id, loaded_id: None, block_type, position: (0.0, 0.0), instance }
-    }
-
-    #[test]
-    fn source_mixer_can_attach_to_targets_without_replacing_input_connections() {
-        let input = block(1, BlockType::InputXtream);
-        let mixer = block(2, BlockType::Mixer);
-        let target = block(3, BlockType::Target);
-        let blocks = [input.clone(), mixer.clone(), target.clone()];
-        let connections = [Connection { from: input.id, to: target.id }, Connection { from: mixer.id, to: target.id }];
-        assert!(can_connect(&input, &mixer, &[], &blocks));
-        assert!(can_connect(&mixer, &target, &[], &blocks));
-        assert!(can_connect(&input, &target, &[], &blocks));
-        assert!(!can_connect(&target, &mixer, &[], &blocks));
-        assert_eq!(connections.len(), 2);
     }
 
     #[test]
