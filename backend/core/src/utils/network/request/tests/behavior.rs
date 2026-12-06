@@ -637,6 +637,35 @@ fn content_type_from_ext_maps_fragmented_mp4_extensions_case_insensitively() {
 }
 
 #[tokio::test]
+async fn terminal_retryable_http_error_option_returns_first_status() -> Result<(), Box<dyn std::error::Error>> {
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let (addr, requests, server) = start_recording_http_server(vec![
+        response_with_body("503 Service Unavailable", "retry me"),
+        response_with_body("200 OK", "alternative should not be fetched here"),
+    ])
+    .await?;
+    let url = Url::parse(&format!("http://{addr}/live.ts"))?;
+    let app_config = test_retry_config(3);
+    let options = RequestFetchOptions::default()
+        .with_http_error_responses(true)
+        .with_terminal_retryable_http_errors(true);
+    let response = super::super::send_with_retry_and_provider_policy_with_options(
+        &app_config,
+        &url,
+        None,
+        false,
+        true,
+        options,
+        |resolved| client.get(resolved.clone()),
+    )
+    .await?;
+    assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(requests.lock().await.len(), 1, "terminal status must return for caller-owned candidate selection");
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn http_error_response_option_recovers_transient_statuses_in_both_request_paths(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let client = reqwest::Client::builder().no_proxy().build()?;
