@@ -14,9 +14,8 @@ use crate::{
             maintenance_rejection_response, recording_vod_applies, recording_vod_documents, recording_vod_info,
             redirect, redirect_response, reentry_suppressed_response, resource_proxy_response,
             resource_redirect_or_proxy, separate_number_and_remainder, serve_recording_vod,
-            should_allow_exhausted_shared_reconnect, stream_response, stream_response_with_provider_handle,
-            try_option_bad_request, try_result_bad_request, try_unwrap_body, visible_recording_by_vod_id,
-            AppendRecordingVod, RedirectParams,
+            should_allow_exhausted_shared_reconnect, stream_response_with_provider_handle, try_option_bad_request,
+            try_result_bad_request, try_unwrap_body, visible_recording_by_vod_id, AppendRecordingVod, RedirectParams,
         },
         endpoints::{
             hls_api::{
@@ -456,6 +455,15 @@ async fn xtream_player_api_stream_with_query(
         .is_some_and(|item| user_allows_entry_filter(&user, item.as_ref()))
     };
 
+    let sources = app_state.app_config.sources.load_full();
+    let mixer_live = !is_group
+        && stream_req.context == ApiStreamContext::Live
+        && stream_ext == Some(TS_EXT)
+        && pli.item_type == PlaylistItemType::Live
+        && sources.target_mixers.contains_key(&target.name)
+        && user.proxy.is_reverse(pli.item_type)
+        && content_allowed
+        && user_allows_entry_output(&user, HlsEntryOutputScope::ItemType(pli.item_type));
     let candidates: Vec<XtreamPlaylistItem> =
         if stream_req.context == ApiStreamContext::Timeshift || pli.item_type == PlaylistItemType::Catchup {
             if let Some(group) = resolved_target.group() {
@@ -473,6 +481,9 @@ async fn xtream_player_api_stream_with_query(
             } else {
                 vec![pli]
             }
+        } else if mixer_live {
+            let alternatives = mixer_fallback::measured_ts_alternatives(app_state, &sources, &target, &pli).await;
+            std::iter::once(pli).chain(alternatives).collect()
         } else {
             vec![pli]
         };
@@ -481,6 +492,9 @@ async fn xtream_player_api_stream_with_query(
     let mut last_response = None;
     for (cand_idx, cand_pli) in candidates.into_iter().enumerate() {
         let is_last = cand_idx + 1 == num_candidates;
+        if mixer_live && cand_idx != 0 && !Arc::ptr_eq(&sources, &app_state.app_config.sources.load_full()) {
+            return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
         let pli = cand_pli;
         let virtual_id = pli.virtual_id;
         let input_option = if pli.item_type.is_video() {
@@ -492,6 +506,8 @@ async fn xtream_player_api_stream_with_query(
                 continue;
             };
             Some(owner)
+        } else if mixer_live && cand_idx != 0 {
+            sources.get_input_by_name(&pli.input_name).cloned()
         } else {
             app_state.app_config.get_input_by_name(&pli.input_name)
         };
@@ -536,7 +552,7 @@ async fn xtream_player_api_stream_with_query(
         }
 
         let Some(input) = input_option else {
-            if is_last {
+            if mixer_live || is_last {
                 return axum::http::StatusCode::BAD_REQUEST.into_response();
             }
             continue;
@@ -708,7 +724,7 @@ async fn xtream_player_api_stream_with_query(
             .await;
         }
 
-        let playback_id = if crate::api::api_utils::should_redirect_playback(
+        let redirects_playback = crate::api::api_utils::should_redirect_playback(
             app_state,
             &input,
             &target,
@@ -716,7 +732,11 @@ async fn xtream_player_api_stream_with_query(
             item_type,
             pli.url.as_ref(),
             stream_ext,
-        ) {
+        );
+        if mixer_live && cand_idx != 0 && redirects_playback {
+            return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        let playback_id = if redirects_playback {
             None
         } else {
             crate::api::api_utils::effective_playback_id_for_user(
@@ -808,7 +828,7 @@ async fn xtream_player_api_stream_with_query(
 
         let Some(stream_url) = get_xtream_player_api_stream_url(&input, stream_req.context, &query_path, &session_url)
         else {
-            if is_last {
+            if mixer_live || is_last {
                 return axum::http::StatusCode::BAD_REQUEST.into_response();
             }
             continue;
@@ -867,7 +887,8 @@ async fn xtream_player_api_stream_with_query(
         let source = resolve_playback_source(&resolved_target, is_live, &input, &stream_url, bound_prefer);
 
         let dedicated = is_dedicated_requested(raw_query);
-        let outcome = stream_response(
+        let allow_mixer_retry = mixer_live && !is_last && user_session.is_none() && playback_ext == TS_EXT;
+        let outcome = stream_response_with_provider_handle(
             fingerprint,
             app_state,
             session_key.as_str(),
@@ -882,11 +903,20 @@ async fn xtream_player_api_stream_with_query(
             connection_kind,
             allow_exhausted_shared_reconnect,
             grace_mode,
+            None,
+            false,
             may_free_join,
             dedicated,
+            allow_mixer_retry,
         )
         .await;
 
+        if mixer_live {
+            if allow_mixer_retry && outcome.is_retryable_mixer_open() {
+                continue;
+            }
+            return outcome.into_response();
+        }
         if outcome.is_success() || is_last {
             return outcome.into_response();
         }
@@ -1259,6 +1289,7 @@ pub(in crate::api) async fn xtream_player_api_stream_with_resolved_target(
             None,
             preacquired_provider_handle,
             join_shared,
+            false,
             false,
             false,
         )
@@ -2446,6 +2477,8 @@ pub fn xtream_api_register() -> axum::Router<Arc<AppState>> {
         ]
     )
 }
+
+mod mixer_fallback;
 
 #[cfg(test)]
 mod tests;

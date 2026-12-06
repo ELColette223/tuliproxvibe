@@ -55,13 +55,16 @@ pub(super) fn create_unmapped_provider_stream(app_config: &AppConfig) -> Provide
 /// of a finite HLS resource carries no stream, only its status and forwarded headers.
 pub(super) fn split_provider_stream_open(
     open: crate::api::model::ProviderStreamOpen,
-) -> (Option<BoxedProviderStream>, ProviderStreamInfo, ProviderSessionHeaders) {
+) -> (Option<BoxedProviderStream>, ProviderStreamInfo, ProviderSessionHeaders, bool) {
     match open {
         crate::api::model::ProviderStreamOpen::Stream(response) => {
-            (Some(response.stream), response.info, response.provider_session_headers)
+            (Some(response.stream), response.info, response.provider_session_headers, false)
         }
         crate::api::model::ProviderStreamOpen::UpstreamStatus { status, headers } => {
-            (None, Some((headers, status, None, None)), ProviderSessionHeaders::default())
+            (None, Some((headers, status, None, None)), ProviderSessionHeaders::default(), false)
+        }
+        crate::api::model::ProviderStreamOpen::MixerRetryableStatus { status } => {
+            (None, Some((Vec::new(), status, None, None)), ProviderSessionHeaders::default(), true)
         }
     }
 }
@@ -306,14 +309,27 @@ pub(super) async fn resolve_streaming_strategy_with_provider_handle(
 pub(crate) struct StreamPlaybackOutcome {
     pub response: axum::response::Response,
     pub failure_class: Option<FailureClass>,
+    retryable_mixer_open: bool,
 }
 
 impl StreamPlaybackOutcome {
-    pub fn success(response: axum::response::Response) -> Self { Self { response, failure_class: None } }
+    pub fn success(response: axum::response::Response) -> Self {
+        Self { response, failure_class: None, retryable_mixer_open: false }
+    }
 
     pub fn failure(response: axum::response::Response, class: FailureClass) -> Self {
-        Self { response, failure_class: Some(class) }
+        Self { response, failure_class: Some(class), retryable_mixer_open: false }
     }
+
+    pub fn mixer_retryable_open() -> Self {
+        Self {
+            response: StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            failure_class: Some(FailureClass::Stream),
+            retryable_mixer_open: true,
+        }
+    }
+
+    pub fn is_retryable_mixer_open(&self) -> bool { self.retryable_mixer_open }
 
     pub fn is_success(&self) -> bool { self.failure_class.is_none() && self.response.status().is_success() }
 }
@@ -428,6 +444,7 @@ pub(crate) async fn stream_response_with_provider_handle(
     join_shared: bool,
     is_free_join: bool,
     dedicated: bool,
+    allow_mixer_retry: bool,
 ) -> StreamPlaybackOutcome {
     if let PlaybackSource::Single { input, .. } = &source {
         if blocks_new_playback(app_state, input, user, preacquired_provider_handle.is_some()) {
@@ -481,6 +498,16 @@ pub(crate) async fn stream_response_with_provider_handle(
 
     let virtual_id = stream_channel.client_virtual_id();
     let item_type = stream_channel.item_type;
+    let mixer_retry_is_safe = allow_mixer_retry
+        && stream_channel.input_name.as_ref() == initial_input.name.as_ref()
+        && matches!(source, PlaybackSource::Single { .. })
+        && !is_stream_share_enabled(item_type, target)
+        && !is_free_join
+        && connection_permission != UserConnectionPermission::GracePeriod
+        && connection_permission != UserConnectionPermission::Exhausted
+        && request_class != Some(PlaybackRequestClass::FollowUp)
+        && item_type == PlaylistItemType::Live
+        && extract_extension_from_url(&initial_stream_url) == Some(".ts");
     let playback_extension = extract_extension_from_url(&initial_stream_url);
     let socket_bound = is_socket_bound_playback_session(item_type, playback_extension);
     let playback_id = super::effective_playback_id_for_user(&app_state.app_config.config.load(), user, req_headers);
@@ -721,7 +748,10 @@ pub(crate) async fn stream_response_with_provider_handle(
         }
     }
 
-    let stream_options = get_stream_options(&app_state.app_config, StreamResponseMode::Stream);
+    let mut stream_options = get_stream_options(&app_state.app_config, StreamResponseMode::Stream);
+    if mixer_retry_is_safe {
+        stream_options.mixer_retry_policy = tuliprox_session::stream_options::MixerRetryPolicy::Enabled;
+    }
 
     let mut placeholder_identity = activation.placeholder_identity;
     let mut bound_member: Option<tuliprox_session::MemberBinding> = None;
@@ -1431,6 +1461,10 @@ pub(crate) async fn stream_response_with_provider_handle(
             activation.placeholder_transition_version.is_some(),
         )
         .await;
+    // A typed upstream 503 has no body. Hand it back to the candidate loop only after cleanup.
+    if mixer_retry_is_safe && stream_details.retryable_mixer_open {
+        return StreamPlaybackOutcome::mixer_retryable_open();
+    }
     if stream_details.custom_reason == Some(ProviderStreamCustomReason::ProviderExhausted) {
         record_connect_failed_attempt(ConnectFailedAttempt {
             app_state,

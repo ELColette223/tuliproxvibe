@@ -82,6 +82,7 @@ pub struct RequestFetchOptions {
     content_coding: OutboundContentCodingPolicy,
     resource_retry: ResourceRetryExecution,
     return_http_errors: bool,
+    return_terminal_retryable_http_errors: bool,
     /// Refuse a manual redirect from an `https` URL to an `http` URL. Off by default.
     reject_https_downgrade: bool,
     /// Largest request body, in bytes, a request may carry. `None` means unbounded.

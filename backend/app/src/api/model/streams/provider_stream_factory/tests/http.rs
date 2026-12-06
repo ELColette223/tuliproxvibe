@@ -57,101 +57,63 @@ fn test_provider_stream_factory_options_range_logic() {
         buffer_max_bytes: 0,
         pipe_provider_stream: false,
         response_mode: StreamResponseMode::Stream,
+        mixer_retry_policy: MixerRetryPolicy::Disabled,
     };
-    let disabled_headers = None;
+    let options_for = |item_type, req_headers: &HeaderMap| {
+        ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
+            addr,
+            item_type,
+            share_stream: false,
+            stream_options: &stream_options,
+            stream_url: &stream_url,
+            req_headers,
+            input_headers: None,
+            session_headers: None,
+            disabled_headers: None,
+            default_user_agent: None,
+            username: None,
+            client_ip: None,
+            stream_channel: None,
+            connect_failure_stage: None,
+            content_representation: ProviderContentRepresentationMode::PreserveOrigin,
+            allow_mixer_retry: false,
+            plugin_headers: None,
+        })
+    };
 
     // Case 1: VOD, no initial range requested
     let mut req_headers = HeaderMap::new();
-    let options = ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
-        addr,
-        item_type: PlaylistItemType::Video,
-        share_stream: false,
-        stream_options: &stream_options,
-        stream_url: &stream_url,
-        req_headers: &req_headers,
-        input_headers: None,
-        session_headers: None,
-        disabled_headers,
-        default_user_agent: None,
-        username: None,
-        client_ip: None,
-        stream_channel: None,
-        connect_failure_stage: None,
-        content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        plugin_headers: None,
-    });
+    let options = options_for(PlaylistItemType::Video, &req_headers);
     assert!(!options.was_range_requested());
     assert!(options.get_requested_range().is_none());
 
     // Case 2: VOD, range requested
     req_headers.insert("Range", "bytes=100-".parse().unwrap());
-    let options = ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
-        addr,
-        item_type: PlaylistItemType::Video,
-        share_stream: false,
-        stream_options: &stream_options,
-        stream_url: &stream_url,
-        req_headers: &req_headers,
-        input_headers: None,
-        session_headers: None,
-        disabled_headers,
-        default_user_agent: None,
-        username: None,
-        client_ip: None,
-        stream_channel: None,
-        connect_failure_stage: None,
-        content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        plugin_headers: None,
-    });
+    let options = options_for(PlaylistItemType::Video, &req_headers);
     assert!(options.was_range_requested());
     assert_eq!(options.get_requested_range().and_then(|value| value.to_str().ok()), Some("bytes=100-"));
 
     // Case 3: Live, no initial range requested
     let req_headers = HeaderMap::new();
-    let options = ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
-        addr,
-        item_type: PlaylistItemType::Live,
-        share_stream: false,
-        stream_options: &stream_options,
-        stream_url: &stream_url,
-        req_headers: &req_headers,
-        input_headers: None,
-        session_headers: None,
-        disabled_headers,
-        default_user_agent: None,
-        username: None,
-        client_ip: None,
-        stream_channel: None,
-        connect_failure_stage: None,
-        content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        plugin_headers: None,
-    });
+    let options = options_for(PlaylistItemType::Live, &req_headers);
     assert!(!options.was_range_requested());
     assert!(options.get_requested_range().is_none());
 
     // Case 4: Live, range requested (should be stripped)
     let mut req_headers = HeaderMap::new();
     req_headers.insert("Range", "bytes=100-".parse().unwrap());
-    let options = ProviderStreamFactoryOptions::new(&ProviderStreamFactoryParams {
-        addr,
-        item_type: PlaylistItemType::Live,
-        share_stream: false,
-        stream_options: &stream_options,
-        stream_url: &stream_url,
-        req_headers: &req_headers,
-        input_headers: None,
-        session_headers: None,
-        disabled_headers,
-        default_user_agent: None,
-        username: None,
-        client_ip: None,
-        stream_channel: None,
-        connect_failure_stage: None,
-        content_representation: ProviderContentRepresentationMode::PreserveOrigin,
-        plugin_headers: None,
-    });
+    let options = options_for(PlaylistItemType::Live, &req_headers);
     assert!(!options.was_range_requested()); // Stripped by filter
     assert!(options.get_requested_range().is_none());
+}
+
+#[test]
+fn mixer_retry_signal_requires_explicit_opt_in_and_exact_origin_503() {
+    let is_retryable = super::request::is_retryable_mixer_http_status;
+    assert!(is_retryable(true, Some(StatusCode::SERVICE_UNAVAILABLE)));
+    assert!(!is_retryable(false, Some(StatusCode::SERVICE_UNAVAILABLE)));
+    assert!(!is_retryable(true, Some(StatusCode::FORBIDDEN)));
+    assert!(!is_retryable(true, None), "transport errors have no origin status");
 }
 
 #[tokio::test]

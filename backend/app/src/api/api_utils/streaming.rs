@@ -5,11 +5,12 @@ use super::{
     is_socket_bound_playback_session, is_stream_metrics_enabled, is_throttled_stream, mark_response_as_uncompressed,
     open_media_server_stream_for_input, prepare_stream_metering, resolve_streaming_strategy_with_provider_handle,
     session_reacquire_cleanup_addrs, should_defer_provider_open_for_grace_hold, split_provider_stream_open,
-    stream_admission_rejected_response, stream_response_with_provider_handle, try_unwrap_body, ConnectFailedAttempt,
-    CurrentSessionGuard, ForceStreamRequestContext, PlaybackRequestClass, PlaybackSource, RedirectParams,
-    ResourceFetchPolicy, StreamMeteringConfig, StreamOptions, StreamPlaybackOutcome, StreamResponseMode,
-    HLS_MEDIA_CAPACITY_WAIT,
+    stream_admission_rejected_response, try_unwrap_body, ConnectFailedAttempt, CurrentSessionGuard,
+    ForceStreamRequestContext, RedirectParams, ResourceFetchPolicy, StreamMeteringConfig, StreamOptions,
+    StreamResponseMode, HLS_MEDIA_CAPACITY_WAIT,
 };
+#[cfg(test)]
+use super::{stream_response_with_provider_handle, PlaybackRequestClass, PlaybackSource, StreamPlaybackOutcome};
 use crate::{
     api::{
         model::{
@@ -258,6 +259,7 @@ pub(super) async fn create_stream_response_details(
         session_owner,
     )
     .await;
+    let mixer_retry_enabled = stream_options.mixer_retry_policy.is_enabled();
     let mut grace_period_options = app_state.get_grace_options();
     grace_period_options.period_millis = get_grace_period_millis(
         connection_permission,
@@ -324,6 +326,7 @@ pub(super) async fn create_stream_response_details(
                 content_representation,
                 grace_resolution_context,
                 custom_reason: Some(reason),
+                retryable_mixer_open: false,
                 response_mode: stream_options.response_mode,
                 session_registration: None,
             })
@@ -349,22 +352,22 @@ pub(super) async fn create_stream_response_details(
             let is_foreign_allocation =
                 !session_headers_belong_to_allocation(guard_provider_name.as_ref(), force_provider, stream_url_owner);
             let session_headers = if is_foreign_allocation { None } else { session_headers };
-            let (stream, stream_info, provider_session_headers, reconnect_flag) =
+            let (stream, stream_info, provider_session_headers, reconnect_flag, retryable_mixer_open) =
                 if defer_provider_stream_until_grace_check {
                     debug_if_enabled!(
                         "Deferring provider stream open until grace check completes for {}",
                         sanitize_sensitive_info(resolve_request_url_for_logging(input, request_url.as_ref()).as_ref())
                     );
-                    (None, None, ProviderSessionHeaders::default(), None)
+                    (None, None, ProviderSessionHeaders::default(), None, false)
                 } else if is_media_server_stream_ref_url(request_url.as_ref()) {
                     match open_media_server_stream_for_input(app_state, input, request_url.as_ref(), req_headers).await
                     {
                         Ok((stream, stream_info)) => {
-                            (Some(stream), stream_info, ProviderSessionHeaders::default(), None)
+                            (Some(stream), stream_info, ProviderSessionHeaders::default(), None, false)
                         }
                         Err(err) => {
                             error!("Can't open media-server stream: {err}");
-                            (None, None, ProviderSessionHeaders::default(), None)
+                            (None, None, ProviderSessionHeaders::default(), None, false)
                         }
                     }
                 } else {
@@ -399,6 +402,7 @@ pub(super) async fn create_stream_response_details(
                                 stream_channel: Some(stream_channel),
                                 connect_failure_stage: Some(FailureStage::ProviderOpen),
                                 content_representation,
+                                allow_mixer_retry: mixer_retry_enabled,
                                 plugin_headers: plugin_headers.as_deref(),
                             });
 
@@ -423,12 +427,18 @@ pub(super) async fn create_stream_response_details(
                         )
                         .await
                         {
-                            None => (None, None, ProviderSessionHeaders::default()),
+                            None => (None, None, ProviderSessionHeaders::default(), false),
                             Some(open) => split_provider_stream_open(open),
                         };
-                        (provider_stream.0, provider_stream.1, provider_stream.2, Some(reconnect_flag))
+                        (
+                            provider_stream.0,
+                            provider_stream.1,
+                            provider_stream.2,
+                            Some(reconnect_flag),
+                            provider_stream.3,
+                        )
                     } else {
-                        (None, None, ProviderSessionHeaders::default(), None)
+                        (None, None, ProviderSessionHeaders::default(), None, false)
                     }
                 };
 
@@ -487,6 +497,7 @@ pub(super) async fn create_stream_response_details(
                 content_representation,
                 grace_resolution_context,
                 custom_reason: None,
+                retryable_mixer_open,
                 response_mode: stream_options.response_mode,
                 session_registration: None,
             })
@@ -1097,6 +1108,7 @@ pub(crate) fn is_dedicated_requested(raw_query: Option<&str>) -> bool {
     raw_query.split('&').any(|pair| pair == "dedicated=1")
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn stream_response(
     fingerprint: &Fingerprint,
@@ -1135,6 +1147,7 @@ pub(crate) async fn stream_response(
         false,
         is_free_join,
         dedicated,
+        false,
     )
     .await
 }
