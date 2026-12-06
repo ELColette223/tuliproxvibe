@@ -312,8 +312,10 @@ impl Stream for ActiveClientStream {
                                                     };
                                                     DeferredProviderOpenOutcome::Stream(stream)
                                                 }
-                                                Some(ProviderStreamOpen::UpstreamStatus { .. })
-                                                | Some(ProviderStreamOpen::MixerRetryableStatus { .. })
+                                                Some(
+                                                    ProviderStreamOpen::UpstreamStatus { .. }
+                                                    | ProviderStreamOpen::MixerRetryableStatus { .. },
+                                                )
                                                 | None => DeferredProviderOpenOutcome::Failed,
                                             }
                                         });

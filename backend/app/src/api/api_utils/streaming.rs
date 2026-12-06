@@ -5,11 +5,12 @@ use super::{
     is_socket_bound_playback_session, is_stream_metrics_enabled, is_throttled_stream, mark_response_as_uncompressed,
     open_media_server_stream_for_input, prepare_stream_metering, resolve_streaming_strategy_with_provider_handle,
     session_reacquire_cleanup_addrs, should_defer_provider_open_for_grace_hold, split_provider_stream_open,
-    stream_admission_rejected_response, stream_response_with_provider_handle, try_unwrap_body, ConnectFailedAttempt,
-    CurrentSessionGuard, ForceStreamRequestContext, PlaybackRequestClass, PlaybackSource, RedirectParams,
-    ResourceFetchPolicy, StreamMeteringConfig, StreamOptions, StreamPlaybackOutcome, StreamResponseMode,
-    HLS_MEDIA_CAPACITY_WAIT,
+    stream_admission_rejected_response, try_unwrap_body, ConnectFailedAttempt, CurrentSessionGuard,
+    ForceStreamRequestContext, RedirectParams, ResourceFetchPolicy, StreamMeteringConfig, StreamOptions,
+    StreamResponseMode, HLS_MEDIA_CAPACITY_WAIT,
 };
+#[cfg(test)]
+use super::{stream_response_with_provider_handle, PlaybackRequestClass, PlaybackSource, StreamPlaybackOutcome};
 use crate::{
     api::{
         model::{
@@ -258,7 +259,7 @@ pub(super) async fn create_stream_response_details(
         session_owner,
     )
     .await;
-    let mut mixer_retry_enabled = stream_options.mixer_retry_policy.is_enabled();
+    let mixer_retry_enabled = stream_options.mixer_retry_policy.is_enabled();
     let mut grace_period_options = app_state.get_grace_options();
     grace_period_options.period_millis = get_grace_period_millis(
         connection_permission,
@@ -351,7 +352,7 @@ pub(super) async fn create_stream_response_details(
             let is_foreign_allocation =
                 !session_headers_belong_to_allocation(guard_provider_name.as_ref(), force_provider, stream_url_owner);
             let session_headers = if is_foreign_allocation { None } else { session_headers };
-            let (stream, stream_info, provider_session_headers, reconnect_flag, mut retryable_mixer_open) =
+            let (stream, stream_info, provider_session_headers, reconnect_flag, retryable_mixer_open) =
                 if defer_provider_stream_until_grace_check {
                     debug_if_enabled!(
                         "Deferring provider stream open until grace check completes for {}",
@@ -441,16 +442,6 @@ pub(super) async fn create_stream_response_details(
                     }
                 };
 
-            if !retryable_mixer_open
-                && mixer_retry_enabled
-                && stream.is_none()
-                && stream_info.as_ref().is_some_and(|(_, status, _, custom)| {
-                    custom.is_none() && *status == StatusCode::SERVICE_UNAVAILABLE
-                })
-            {
-                retryable_mixer_open = true;
-                mixer_retry_enabled = false;
-            }
             if is_foreign_allocation && stream.is_some() {
                 if let Some(token) = session_owner {
                     let _ =
@@ -1117,6 +1108,7 @@ pub(crate) fn is_dedicated_requested(raw_query: Option<&str>) -> bool {
     raw_query.split('&').any(|pair| pair == "dedicated=1")
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn stream_response(
     fingerprint: &Fingerprint,
@@ -1136,7 +1128,7 @@ pub(crate) async fn stream_response(
     is_free_join: bool,
     dedicated: bool,
 ) -> StreamPlaybackOutcome {
-    stream_response_with_mixer_retry(
+    stream_response_with_provider_handle(
         fingerprint,
         app_state,
         session_token,
@@ -1156,52 +1148,6 @@ pub(crate) async fn stream_response(
         is_free_join,
         dedicated,
         false,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn stream_response_with_mixer_retry(
-    fingerprint: &Fingerprint,
-    app_state: &Arc<AppState>,
-    session_token: &str,
-    request_class: Option<PlaybackRequestClass>,
-    stream_channel: StreamChannel,
-    source: PlaybackSource<'_>,
-    pinned_provider: Option<&Arc<str>>,
-    req_headers: &HeaderMap,
-    target: &Arc<ConfigTarget>,
-    user: &ProxyUserCredentials,
-    connection_permission: UserConnectionPermission,
-    connection_kind: crate::api::model::ConnectionKind,
-    allow_exhausted_shared_reconnect: bool,
-    grace_mode: Option<crate::api::model::GraceMode>,
-    preacquired_provider_handle: Option<tuliprox_session::ManagedProviderHandle>,
-    join_shared: bool,
-    is_free_join: bool,
-    dedicated: bool,
-    allow_mixer_retry: bool,
-) -> StreamPlaybackOutcome {
-    stream_response_with_provider_handle(
-        fingerprint,
-        app_state,
-        session_token,
-        request_class,
-        stream_channel,
-        source,
-        pinned_provider,
-        req_headers,
-        target,
-        user,
-        connection_permission,
-        connection_kind,
-        allow_exhausted_shared_reconnect,
-        grace_mode,
-        preacquired_provider_handle,
-        join_shared,
-        is_free_join,
-        dedicated,
-        allow_mixer_retry,
     )
     .await
 }

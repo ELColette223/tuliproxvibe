@@ -553,7 +553,7 @@ pub(in crate::api::api_utils::tests) fn create_test_app_state_for_config(app_cfg
         shared_stream_manager,
         hls: crate::api::model::HlsState::new(Arc::new(crate::api::model::HlsProxyManager::new())),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
-        mixer_measurements: Default::default(),
+        mixer_measurements: crate::api::model::MixerCandidateMeasurements::default(),
         active_users,
         active_provider,
         connection_manager,

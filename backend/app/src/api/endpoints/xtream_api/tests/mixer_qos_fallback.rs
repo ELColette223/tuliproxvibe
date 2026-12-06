@@ -18,17 +18,13 @@ use shared::model::{
 };
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tower::ServiceExt;
-use tuliprox_core::{model::ConfigMixer, MixerProbeMeasurement};
+use tuliprox_core::{
+    model::{ConfigMixer, SourcesConfig},
+    MixerProbeMeasurement,
+};
 use tuliprox_repository::target_stream_item::{classify_virtual_id, ResolvedStreamTarget};
 
-#[tokio::test]
-async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_target_vid() {
-    let env = GroupPlaybackEnv::builder(&["primary", "fast-but-small", "sufficient"])
-        .origin_status("primary", 503)
-        .origin_body("fast-but-small", "video/mp2t", member_ts(0x201, 100))
-        .origin_body("sufficient", "video/mp2t", member_ts(0x301, 100))
-        .build()
-        .await;
+async fn publish_measured_mixer(env: &GroupPlaybackEnv) -> (VirtualId, MixerDto, Arc<SourcesConfig>) {
     let state = &env.app_state;
     let app_config = &state.app_config;
     let mixer = MixerDto {
@@ -110,6 +106,20 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
         );
     }
 
+    (vid, mixer, measurement_sources)
+}
+
+#[tokio::test]
+async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_target_vid() {
+    let env = GroupPlaybackEnv::builder(&["primary", "fast-but-small", "sufficient"])
+        .origin_status("primary", 503)
+        .origin_body("fast-but-small", "video/mp2t", member_ts(0x201, 100))
+        .origin_body("sufficient", "video/mp2t", member_ts(0x301, 100))
+        .build()
+        .await;
+    let state = &env.app_state;
+    let app_config = &state.app_config;
+    let (vid, mixer, measurement_sources) = publish_measured_mixer(&env).await;
     let target_path = get_target_storage_path(&app_config.config.load(), &env.target.name).unwrap();
     let mapping_path = get_target_id_mapping_file(&target_path);
     let mapping_before = std::fs::read(&mapping_path).unwrap();

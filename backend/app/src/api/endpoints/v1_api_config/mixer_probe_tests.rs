@@ -19,14 +19,6 @@ use tuliprox_session::{ConnectionKind, ManagedProviderHandle};
 const PROBE_PATH: &str = "/config/mixer/probe";
 const CANDIDATE: &str = r#"{"source_index":0,"input":"fixture-input","stream_id":"123"}"#;
 
-fn candidate() -> shared::model::MixerLiveCandidateDto {
-    let value: serde_json::Value = serde_json::from_str(CANDIDATE).unwrap();
-    shared::model::MixerLiveCandidateDto {
-        input: value["input"].as_str().unwrap().into(),
-        stream_id: value["stream_id"].as_str().unwrap().into(),
-    }
-}
-
 fn secured_config() -> Config {
     let web_ui = WebUiConfigDto {
         auth: Some(WebAuthConfigDto {

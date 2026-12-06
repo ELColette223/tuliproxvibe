@@ -14,9 +14,8 @@ use crate::{
             maintenance_rejection_response, recording_vod_applies, recording_vod_documents, recording_vod_info,
             redirect, redirect_response, reentry_suppressed_response, resource_proxy_response,
             resource_redirect_or_proxy, separate_number_and_remainder, serve_recording_vod,
-            should_allow_exhausted_shared_reconnect, stream_response_with_mixer_retry,
-            stream_response_with_provider_handle, try_option_bad_request, try_result_bad_request, try_unwrap_body,
-            visible_recording_by_vod_id, AppendRecordingVod, RedirectParams,
+            should_allow_exhausted_shared_reconnect, stream_response_with_provider_handle, try_option_bad_request,
+            try_result_bad_request, try_unwrap_body, visible_recording_by_vod_id, AppendRecordingVod, RedirectParams,
         },
         endpoints::{
             hls_api::{
@@ -889,7 +888,7 @@ async fn xtream_player_api_stream_with_query(
 
         let dedicated = is_dedicated_requested(raw_query);
         let allow_mixer_retry = mixer_live && !is_last && user_session.is_none() && playback_ext == TS_EXT;
-        let outcome = api_utils::stream_response_with_mixer_retry(
+        let outcome = stream_response_with_provider_handle(
             fingerprint,
             app_state,
             session_key.as_str(),

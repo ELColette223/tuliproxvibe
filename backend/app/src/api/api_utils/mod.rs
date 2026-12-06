@@ -273,6 +273,8 @@ use self::response::admission_failure_video_type;
 #[cfg(test)]
 #[cfg(test)]
 use self::strategy::resolve_streaming_strategy;
+#[cfg(test)]
+pub(crate) use self::streaming::stream_response;
 use self::{
     activation::{
         activate_session_before_stream_open_with_playback_id, cleanup_forced_reopen_addrs, CurrentSessionGuard,
@@ -361,8 +363,7 @@ pub(crate) use self::{
     streaming::{
         evaluate_free_join, free_join_available, get_hls_playback_ttl_secs, is_dedicated_requested, kick_stream,
         plugin_upstream_headers, record_connect_failed_attempt, resolve_request_url_for_logging,
-        resolve_stream_user_agent_index, should_allow_exhausted_shared_reconnect, stream_response,
-        stream_response_with_mixer_retry, terminate_session_token,
+        resolve_stream_user_agent_index, should_allow_exhausted_shared_reconnect, terminate_session_token,
     },
 };
 #[cfg(test)]

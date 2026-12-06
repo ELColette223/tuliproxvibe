@@ -170,7 +170,7 @@ pub(in crate::api::endpoints::v1_api_playlist::tests) fn test_app_state_with_man
         shared_stream_manager,
         hls: crate::api::model::HlsState::new(Arc::new(crate::api::model::HlsProxyManager::new())),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
-        mixer_measurements: Default::default(),
+        mixer_measurements: crate::api::model::MixerCandidateMeasurements::default(),
         active_users,
         active_provider,
         connection_manager,
