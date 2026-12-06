@@ -34,6 +34,7 @@ pub(crate) fn SourceMixerPanel() -> Html {
                     </article>
                 }
             })}
+            </div>
             {if let Some((source_index, mixer_index)) = selected {
                 html! { <div class="tp__source-editor__mixer-checkout">
                     <MixerCheckoutView key={format!("{source_index}-{:?}", mixer_index)} source_index={source_index}
