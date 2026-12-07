@@ -14,7 +14,7 @@ use shared::model::{
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::wasm_bindgen_test;
-use web_sys::{Element, Event, EventInit, HtmlElement, HtmlInputElement, HtmlSelectElement};
+use web_sys::{Element, Event, EventInit, HtmlElement, HtmlInputElement, HtmlSelectElement, MouseEvent};
 use yew::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
@@ -154,10 +154,14 @@ fn fixture_config() -> AppConfigDto {
     config.sources.inputs =
         ["input-a", "input-b"].map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() }).to_vec();
     config.sources.sources.push(ConfigSourceDto {
-        source_key: String::new(),
+        source_key: "source-input-a".into(),
         inputs: vec![Arc::from("input-a")],
         mixers: vec![shared::model::MixerDto {
             name: "Existing Mix".into(),
+            input_refs: vec![shared::model::MixerInputRefDto {
+                source_key: "source-input-a".into(),
+                input_name: Arc::from("input-a"),
+            }],
             live: vec![shared::model::MixerLiveChannelDto {
                 name: "Existing News".into(),
                 candidates: vec![shared::model::MixerLiveCandidateDto {
@@ -170,7 +174,7 @@ fn fixture_config() -> AppConfigDto {
         targets: vec![shared::model::ConfigTargetDto { name: "Keep this Target".into(), ..Default::default() }],
     });
     config.sources.sources.push(ConfigSourceDto {
-        source_key: String::new(),
+        source_key: "source-input-b".into(),
         inputs: vec![Arc::from("input-b")],
         mixers: vec![],
         targets: vec![shared::model::ConfigTargetDto {
@@ -263,6 +267,16 @@ async fn wait_for(root: &Element, selector: &str) -> Result<Element, JsValue> {
 
 async fn settle() { TimeoutFuture::new(0).await; }
 
+async fn double_click(root: &Element, selector: &str) -> Result<(), JsValue> {
+    let element = wait_for(root, selector).await?.dyn_into::<HtmlElement>()?;
+    for event_type in ["click", "click", "dblclick"] {
+        let event = MouseEvent::new(event_type)?;
+        element.dispatch_event(&event)?;
+        settle().await;
+    }
+    Ok(())
+}
+
 async fn click(root: &Element, selector: &str) -> Result<(), JsValue> {
     wait_for(root, selector).await?.dyn_into::<HtmlElement>()?.click();
     settle().await;
@@ -313,21 +327,15 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
             .count();
         assert_eq!(incoming, 1, "each Target keeps only its direct Source input connection");
     }
-    assert!(
-        canvas.query_selector(".tp__source-editor__block-Mixer, [data-mixer-action]")?.is_none(),
-        "Mixer controls are not canvas blocks"
-    );
     assert_eq!(
-        root.query_selector_all(".tp__source-editor__mixer-source")?.length(),
-        2,
-        "the independent panel lists one card per Source"
+        canvas.query_selector_all(".tp__source-editor__block-Mixer")?.length(),
+        1,
+        "the configured Mixer must be a real canvas block"
     );
-    click(root, "[data-open-source-mixer='1:new']:enabled").await?;
-    wait_for(
-        root,
-        ".tp__source-editor__mixer-panel .tp__source-editor__mixer-checkout #mixer-input option[value='input-a']",
-    )
-    .await?;
+    let mixer_block = wait_for(&canvas, ".tp__source-editor__block-Mixer .tp__source-editor__block-content").await?;
+    mixer_block.dyn_into::<HtmlElement>()?.dispatch_event(&Event::new("dblclick")?)?;
+    settle().await;
+    wait_for(root, ".tp__mixer-checkout-overlay #mixer-input option[value='input-a']").await?;
     assert!(root.query_selector("#mixer-source, #mixer-input option[value='input-b']")?.is_none());
     assert!(root.text_content().unwrap_or_default().contains("Existing Mix"));
     assert!(root.text_content().unwrap_or_default().contains("Keep this Target"));
@@ -363,6 +371,40 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen_test(async)]
+async fn mixer_checkout_opens_from_canvas_block_and_cancel_preserves_targets_without_write() -> Result<(), JsValue> {
+    start_mock("", "", 412);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle = yew::Renderer::<MixerHarness>::with_root(root.clone()).render();
+    settle().await;
+
+    let canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
+    let mixer = wait_for(&canvas, ".tp__source-editor__block-Mixer").await?;
+    let targets_before = canvas.query_selector_all(".tp__source-editor__block-Target")?.length();
+    assert_eq!(targets_before, 2);
+    double_click(&root, ".tp__source-editor__block-Mixer .tp__source-editor__block-content").await?;
+    let overlay = wait_for(&root, ".tp__mixer-checkout-overlay").await?;
+    assert!(overlay.text_content().unwrap_or_default().contains("Existing Mix"));
+    let text = overlay.text_content().unwrap_or_default();
+    for step in ["Mixer name", "Categories", "Test", "Confirmation"] {
+        assert!(text.contains(step), "missing checkout step {step}: {text}");
+    }
+    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), targets_before);
+    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Mixer")?.length(), 1);
+    assert_eq!(requests(), "", "opening a new canvas Mixer and its checkout must not write or fetch catalogs");
+    click(&overlay, "button").await?;
+    assert!(root.query_selector(".tp__mixer-checkout-overlay")?.is_none());
+    assert!(canvas.contains(Some(&mixer)));
+    assert_eq!(save_requests(), "[]", "Cancel must not persist the draft");
+
+    handle.destroy();
+    root.remove();
+    Ok(())
+}
+
+#[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_or_saving() -> Result<(), JsValue> {
     start_mock("", "", 412);
     let _mock = MockGuard;
@@ -386,8 +428,8 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
     }
     assert!(root.query_selector("input, select, [data-mixer-action='next'], [data-mixer-action='save']")?.is_none());
     click(&root, "[data-mixer-action='finish']").await?;
-    wait_for(&root, "[data-open-source-mixer='1:new']").await?;
-    assert!(root.query_selector("#mixer-name")?.is_none());
+    wait_for(&root, ".tp__source-editor__block-Mixer").await?;
+    assert!(root.query_selector("#mixer-name, .tp__mixer-checkout-overlay")?.is_none());
     assert_eq!(requests(), "POST /api/v1/playlist/live");
 
     handle.destroy();

@@ -2705,6 +2705,24 @@ mod tests {
     }
 
     #[test]
+    fn new_mixer_owner_is_resolved_from_connected_input_source_without_name_fallback() {
+        let sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [
+                {"name":"one", "id":1, "type":"xtream", "url":"https://one.example"},
+                {"name":"two", "id":2, "type":"xtream", "url":"https://two.example"}
+            ],
+            "sources": [
+                {"source_key":"source-one", "inputs":["one"], "targets":[]},
+                {"source_key":"source-two", "inputs":["two"], "targets":[]}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("two"), Arc::from("one")]), Some((1, "source-two")));
+        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("stale")]), None);
+        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("two"), Arc::from("two")]), None);
+    }
+
+    #[test]
     fn mixer_identity_resolves_saved_mixer_by_owner_source_key_and_name() {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "owner-key".to_owned();
@@ -3160,6 +3178,14 @@ mod tests {
         assert!(matches!(&saved.output[0], TargetOutputDto::Xtream(output) if output.trakt.is_none()));
         let restored: SourcesConfigDto = serde_json::from_value(serde_json::to_value(&result).unwrap()).unwrap();
         assert_eq!(restored.sources[0].targets[0].curation, target.curation);
+    }
+
+    #[test]
+    fn mixer_canvas_block_starts_with_a_nameable_draft_identity() {
+        let BlockInstance::Mixer { draft_id } = create_instance(&BlockSpec::of(BlockType::Mixer)) else {
+            panic!("Mixer tile must create a Mixer instance");
+        };
+        assert!(draft_id.starts_with("mixer:"), "new Mixer draft identity should reserve the owner separator");
     }
 
     #[test]
