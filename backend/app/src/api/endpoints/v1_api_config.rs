@@ -1681,17 +1681,9 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn save_config_sources_uses_names_and_does_not_deadlock_on_mutation_lock() {
-        use crate::api::model::create_test_app_state;
-        use std::time::Duration;
-        use tempfile::TempDir;
-
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().to_string_lossy().to_string();
-        let sources_file = temp_dir.path().join("source.yml");
+    fn save_sources_curation_fixture() -> (SourcesConfigDto, shared::model::CurationConfigDto) {
         let curation: shared::model::CurationConfigDto = serde_json::from_value(serde_json::json!({"enabled": false, "catalog_selection": "curated", "tmdb": {"api": {"access_token": "discovery-test-token"}, "trending": [{"kind": "movie", "time_window": "week", "limit": 37, "create_xtream_category": false}]}})).unwrap();
-        let initial_sources = SourcesConfigDto {
+        let sources = SourcesConfigDto {
             inputs: vec![shared::model::ConfigInputDto {
                 name: "input1".into(),
                 input_type: shared::model::InputType::Xtream,
@@ -1714,6 +1706,19 @@ mod tests {
             }],
             ..Default::default()
         };
+        (sources, curation)
+    }
+
+    #[tokio::test]
+    async fn save_config_sources_uses_names_and_does_not_deadlock_on_mutation_lock() {
+        use crate::api::model::create_test_app_state;
+        use std::time::Duration;
+        use tempfile::TempDir;
+
+        let temp_dir = TempDir::new().unwrap();
+        let config_path = temp_dir.path().to_string_lossy().to_string();
+        let sources_file = temp_dir.path().join("source.yml");
+        let (initial_sources, curation) = save_sources_curation_fixture();
         let yaml = serde_saphyr::to_string(&initial_sources).unwrap();
         tokio::fs::write(&sources_file, &yaml).await.unwrap();
 
