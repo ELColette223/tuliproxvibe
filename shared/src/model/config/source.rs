@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn source_keys_are_created_for_legacy_sources_and_survive_prepare_and_reload() {
         let mut sources: SourcesConfigDto = serde_saphyr::from_str(
-            r#"
+            r"
 inputs:
   - name: provider-a
     type: xtream
@@ -257,7 +257,7 @@ inputs:
 sources:
   - inputs: [provider-a]
     targets: [{name: target}]
-"#,
+",
         )
         .expect("legacy Source should parse without a key");
         sources.prepare(false, None, None).expect("legacy Source should prepare");
@@ -273,7 +273,7 @@ sources:
     #[test]
     fn mixer_input_refs_must_resolve_to_a_registered_input_owned_by_the_named_source() {
         let mut sources: SourcesConfigDto = serde_saphyr::from_str(
-            r#"
+            r"
 inputs:
   - name: provider-a
     type: xtream
@@ -286,7 +286,7 @@ sources:
           - source_key: source-does-not-exist
             input_name: provider-a
     targets: [{name: target}]
-"#,
+",
         )
         .expect("Mixer reference fixture should parse");
         let error = sources.prepare(false, None, None).expect_err("stale Source reference must fail closed");

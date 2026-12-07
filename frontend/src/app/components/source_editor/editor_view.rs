@@ -186,12 +186,16 @@ struct ProtectedSource {
     after_loaded_id: BlockId,
 }
 
+type MixerIngress = (Option<BlockId>, std::sync::Arc<str>);
+
 struct EditorState {
     source_revision: Option<String>,
     // Accepted provider metadata advances with the revision; Mixer membership stays frozen.
     accepted_providers: Option<Vec<ConfigProviderDto>>,
     address_epoch: u64,
     loaded_config: Option<Rc<AppConfigDto>>,
+    // Original canvas addresses are session-local; never serialize them as Mixer endpoints.
+    loaded_mixer_inputs: HashMap<BlockId, Vec<MixerIngress>>,
     protected_sources: Vec<ProtectedSource>,
     canvas_offset: Position,
     zoom_factor: f32,
@@ -217,6 +221,7 @@ impl Default for EditorState {
             accepted_providers: None,
             address_epoch: 0,
             loaded_config: None,
+            loaded_mixer_inputs: HashMap::new(),
             protected_sources: Vec::new(),
             canvas_offset: (0.0f32, 0.0f32),
             zoom_factor: 1.0,
@@ -476,7 +481,7 @@ fn create_instance(spec: &BlockSpec) -> BlockInstance {
             plugin: spec.plugin.clone().unwrap_or_default(),
             ..PluginTargetOutputDto::default()
         }))),
-        BlockType::Mixer => BlockInstance::Mixer { draft_id: format!("mixer-{}", fastrand::u64(..)) },
+        BlockType::Mixer => BlockInstance::Mixer { draft_id: format!("mixer:{}", fastrand::u64(..)) },
     }
 }
 
@@ -568,7 +573,19 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
                 gen_connections.push(Connection { from: target_id, to: output_id });
             }
         }
-        for mixer in &base.sources.sources[source_index].mixers {
+        if !base.sources.sources[source_index].mixers.is_empty() {
+            protected_sources.push(ProtectedSource {
+                source_index,
+                input_ids,
+                target_ids,
+                after_loaded_id: current_id,
+            });
+        }
+    }
+
+    // Allocate Mixer blocks after all publication paths so their presence does not renumber Targets.
+    for (source_index, source) in base.sources.sources.iter().enumerate() {
+        for mixer in &source.mixers {
             let mixer_id = current_id;
             current_id += 1;
             gen_blocks.push(create_block(
@@ -599,14 +616,6 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
                 BlockInstance::Output(Rc::new(TargetOutputDto::Xtream(XtreamTargetOutputDto::default()))),
             ));
             gen_connections.push(Connection { from: mixer_id, to: output_id });
-        }
-        if !base.sources.sources[source_index].mixers.is_empty() {
-            protected_sources.push(ProtectedSource {
-                source_index,
-                input_ids,
-                target_ids,
-                after_loaded_id: current_id,
-            });
         }
     }
 
@@ -657,7 +666,7 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
             block.loaded_id = Some(block.id);
         }
     }
-    EditorState {
+    let mut state = EditorState {
         accepted_providers: base.sources.provider.clone(),
         loaded_config: Some(base),
         protected_sources,
@@ -665,7 +674,21 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
         connections: gen_connections,
         next_id: current_id,
         ..EditorState::default()
-    }
+    };
+    state.loaded_mixer_inputs = state
+        .blocks
+        .iter()
+        .filter(|block| block.block_type.is_mixer())
+        .map(|block| (block.id, mixer_ingress(&state, block.id)))
+        .collect();
+    state
+}
+
+fn mixer_ingress(state: &EditorState, mixer: BlockId) -> Vec<MixerIngress> {
+    let mut inputs: Vec<_> =
+        connected_inputs(state, mixer).map(|(block, input)| (block.loaded_id, input.name.clone())).collect();
+    inputs.sort_unstable();
+    inputs
 }
 
 fn normalize_input_type_by_url(input: &mut ConfigInputDto, block_type: BlockType) {
@@ -898,7 +921,7 @@ fn rebuild_protected_sources(
         // Compare the original membership (including multiplicity), then retain the YAML order.
         let mut expected_inputs = group.input_ids.iter().copied().map(Some).collect::<Vec<_>>();
         expected_inputs.sort_unstable();
-        let mut rebuilt = ConfigSourceDto { source_key: String::new(), targets: Vec::new(), ..original.clone() };
+        let mut rebuilt = ConfigSourceDto { targets: Vec::new(), ..original.clone() };
         let mut first_target_id = None;
         for (block, previous_target) in surviving_targets {
             if block.loaded_id.is_none() {
@@ -936,13 +959,17 @@ fn mixer_owner_for_inputs<'a>(
     input_names: &[std::sync::Arc<str>],
 ) -> Option<(usize, &'a str)> {
     let mut owner: Option<(usize, &'a str)> = None;
+    let mut seen_inputs = HashSet::new();
     for input_name in input_names {
-        let mut matches = sources.sources.iter().enumerate().filter(|(_, source)| source.inputs.contains(input_name));
-        let (index, source) = matches.next()?;
-        if matches.next().is_some() || owner.is_some_and(|(_, key)| key != source.source_key) {
+        if !seen_inputs.insert(input_name.as_ref()) {
             return None;
         }
-        owner = Some((index, source.source_key.as_str()));
+        let mut matches = sources.sources.iter().enumerate().filter(|(_, source)| source.inputs.contains(input_name));
+        let (index, source) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        owner.get_or_insert((index, source.source_key.as_str()));
     }
     owner
 }
@@ -963,6 +990,14 @@ fn mixer_owner_and_name<'a>(
 fn persist_mixer_input_refs(sources_config: &mut SourcesConfigDto, editor_state: &EditorState) -> Result<(), String> {
     for mixer_block in editor_state.blocks.iter().filter(|block| block.block_type.is_mixer()) {
         let BlockInstance::Mixer { draft_id } = &mixer_block.instance else { continue };
+        if mixer_block
+            .loaded_id
+            .and_then(|id| editor_state.loaded_mixer_inputs.get(&id))
+            .is_some_and(|original| *original == mixer_ingress(editor_state, mixer_block.id))
+        {
+            // Legacy implicit wires and existing qualified refs retain their exact DTO representation.
+            continue;
+        }
         let (owner_key, mixer_name) = draft_id
             .split_once(':')
             .ok_or_else(|| "Cannot save Mixer wires until the Mixer has a stable Source key and name.".to_owned())?;
