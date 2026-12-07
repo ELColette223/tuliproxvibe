@@ -48,7 +48,7 @@ fn duplicate_credentials_warning(
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigSourceDto {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -473,11 +473,13 @@ sources: []
         let sources = SourcesConfigDto {
             sources: vec![
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["input-a".intern()],
                     mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { name: "default".to_string(), ..Default::default() }],
                 },
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["input-b".intern()],
                     mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { name: "default".to_string(), ..Default::default() }],
@@ -494,6 +496,7 @@ sources: []
         let sources = SourcesConfigDto {
             inputs: vec![ConfigInputDto { name: "shared-name".intern(), ..Default::default() }],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["shared-name".intern()],
                 mixers: Vec::new(),
                 targets: vec![ConfigTargetDto { name: "shared-name".to_string(), ..Default::default() }],
@@ -530,6 +533,7 @@ sources: []
                 ..Default::default()
             }],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["input_1".intern()],
                 mixers: Vec::new(),
                 targets: vec![ConfigTargetDto {

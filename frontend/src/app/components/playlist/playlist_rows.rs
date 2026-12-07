@@ -97,6 +97,7 @@ mod tests {
                 },
             ],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["dup".intern(), "dup".intern()],
                 mixers: Vec::new(),
                 targets: vec![],
@@ -143,8 +144,18 @@ mod tests {
                 },
             ],
             sources: vec![
-                ConfigSourceDto { inputs: vec!["b1g".intern(), "batch".intern()], mixers: Vec::new(), targets: vec![] },
-                ConfigSourceDto { inputs: vec!["b1g".intern()], mixers: Vec::new(), targets: vec![] },
+                ConfigSourceDto {
+                    source_key: String::new(),
+                    inputs: vec!["b1g".intern(), "batch".intern()],
+                    mixers: Vec::new(),
+                    targets: vec![],
+                },
+                ConfigSourceDto {
+                    source_key: String::new(),
+                    inputs: vec!["b1g".intern()],
+                    mixers: Vec::new(),
+                    targets: vec![],
+                },
             ],
             ..Default::default()
         };

@@ -897,7 +897,7 @@ fn rebuild_protected_sources(
         // Compare the original membership (including multiplicity), then retain the YAML order.
         let mut expected_inputs = group.input_ids.iter().copied().map(Some).collect::<Vec<_>>();
         expected_inputs.sort_unstable();
-        let mut rebuilt = ConfigSourceDto { targets: Vec::new(), ..original.clone() };
+        let mut rebuilt = ConfigSourceDto { source_key: String::new(), targets: Vec::new(), ..original.clone() };
         let mut first_target_id = None;
         for (block, previous_target) in surviving_targets {
             if block.loaded_id.is_none() {
@@ -1052,6 +1052,7 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
                     String::new()
                 };
                 gen_sources.push(ConfigSourceDto {
+                    source_key: String::new(),
                     source_key,
                     inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
                     mixers: Vec::new(),
@@ -1059,6 +1060,7 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
                 });
             } else {
                 gen_sources.push(ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
                     mixers: Vec::new(),
                     targets: vec![rebuilt_target],
@@ -1222,7 +1224,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         let services = services.clone();
         let edit_revision = edit_revision.clone();
         let saved_edit_revision = saved_edit_revision.clone();
-        let selected_source_mixer = selected_source_mixer.clone();
         use_effect_with(
             (config_ctx.config.clone(), is_local_mode, *initialized_graph),
             move |(app_config, local_mode, initialized)| {
@@ -2347,7 +2348,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
         })
     };
 
-    let open_source_mixer = Callback::from(|_: BlockId| {});
     let editor_context = SourceEditorContext {
         on_form_change: form_changed,
         allow_write: can_write_sources,
@@ -2924,6 +2924,7 @@ mod tests {
     fn source_editor_preserves_initially_targetless_mixer_sources_in_order() {
         let mut base = mixer_sources();
         let empty = |name: &str| ConfigSourceDto {
+            source_key: String::new(),
             inputs: vec!["second".into(), "first".into()],
             targets: Vec::new(),
             mixers: vec![shared::model::MixerDto { name: name.into(), ..Default::default() }],

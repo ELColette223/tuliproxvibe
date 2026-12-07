@@ -350,6 +350,7 @@ mod tests {
                 },
             ],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["provider1".to_string().into()],
                 mixers: Vec::new(),
                 targets: vec![ConfigTargetDto { name: "living_room".to_string(), ..Default::default() }],

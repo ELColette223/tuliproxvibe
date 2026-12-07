@@ -24,7 +24,7 @@ pub(crate) fn SourceMixerPanel() -> Html {
                     <li>{translate.t("MIXER_CHECKOUT.CONFIRMATION")}</li>
                 </ol>
                 <div class="tp__mixer-checkout-content">
-                    <MixerCheckoutView key={draft_id.clone()} source_index={source_index} mixer_index={None} is_existing={saved_mixer.is_some()} initial_mixer={saved_mixer} connected_inputs={inputs} mixer_id={draft_id} />
+                    <MixerCheckoutView key={draft_id.clone()} source_index={source_index} mixer_index={None} is_existing={saved_mixer.is_some()} initial_mixer={saved_mixer} connected_inputs={inputs} mixer_id={draft_id.clone()} />
                 </div>
             </section>
         }

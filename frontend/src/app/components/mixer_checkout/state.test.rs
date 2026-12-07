@@ -3,6 +3,7 @@ use shared::model::{ConfigInputDto, ConfigSourceDto};
 
 fn fixture() -> Vec<SourceChoice> {
     let configured = |names: &[&str]| ConfigSourceDto {
+        source_key: String::new(),
         inputs: names.iter().copied().map(Arc::from).collect(),
         targets: vec![],
         mixers: vec![],

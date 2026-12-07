@@ -707,6 +707,7 @@ mod tests {
     fn source_runtime_keeps_its_mixer_contract() {
         let mut dto = sources_dto();
         dto.sources = vec![ConfigSourceDto {
+            source_key: String::new(),
             inputs: vec!["first-input".into()],
             mixers: vec![MixerDto {
                 name: "Sports Mix".to_string(),
@@ -737,11 +738,13 @@ mod tests {
         let target = |id: u16, name: &str| ConfigTargetDto { id, name: name.to_string(), ..ConfigTargetDto::default() };
         dto.sources = vec![
             ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["first-input".into()],
                 mixers: Vec::new(),
                 targets: vec![target(1, "Main TV")],
             },
             ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["first-input".into()],
                 mixers: Vec::new(),
                 targets: vec![target(2, "Kids"), target(3, "Sport")],
@@ -919,6 +922,7 @@ mod tests {
         let mut dto = sources_dto();
         let target = |id: u16, name: &str| ConfigTargetDto { id, name: name.to_string(), ..ConfigTargetDto::default() };
         dto.sources = vec![ConfigSourceDto {
+            source_key: String::new(),
             inputs: vec!["first-input".into()],
             mixers: Vec::new(),
             targets: vec![target(1, "target-a"), target(2, "target-b"), target(3, "2"), target(42, "target-d")],

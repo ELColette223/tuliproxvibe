@@ -44,11 +44,13 @@ fn saved_sources() -> SourcesConfigDto {
             .to_vec(),
         sources: vec![
             ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec![Arc::from("input-c")],
                 mixers: vec![],
                 targets: vec![ConfigTargetDto { name: "Other Target".to_owned(), ..Default::default() }],
             },
             ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec![Arc::from("input-a"), Arc::from("input-b")],
                 mixers: vec![existing],
                 targets: vec![ConfigTargetDto {

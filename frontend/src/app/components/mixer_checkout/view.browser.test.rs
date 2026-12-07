@@ -154,6 +154,7 @@ fn fixture_config() -> AppConfigDto {
     config.sources.inputs =
         ["input-a", "input-b"].map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() }).to_vec();
     config.sources.sources.push(ConfigSourceDto {
+        source_key: String::new(),
         inputs: vec![Arc::from("input-a")],
         mixers: vec![shared::model::MixerDto {
             name: "Existing Mix".into(),
@@ -169,6 +170,7 @@ fn fixture_config() -> AppConfigDto {
         targets: vec![shared::model::ConfigTargetDto { name: "Keep this Target".into(), ..Default::default() }],
     });
     config.sources.sources.push(ConfigSourceDto {
+        source_key: String::new(),
         inputs: vec![Arc::from("input-b")],
         mixers: vec![],
         targets: vec![shared::model::ConfigTargetDto {
