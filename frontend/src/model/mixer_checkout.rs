@@ -100,6 +100,8 @@ impl MixerCheckoutDraft {
 
     pub fn source_id(&self) -> &str { &self.source_id }
 
+    pub fn allows_input(&self, input: &str) -> bool { self.allowed_inputs.contains(input) }
+
     pub fn step(&self) -> MixerCheckoutStep { self.step }
 
     pub fn mixer(&self) -> &MixerDto { &self.mixer }

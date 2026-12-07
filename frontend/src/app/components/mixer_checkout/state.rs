@@ -187,7 +187,13 @@ impl CheckoutState {
         if self.draft.as_ref()?.step() != MixerCheckoutStep::Channels {
             return None;
         }
-        let input = sources.get(self.source?)?.inputs.iter().find(|name| name.as_ref() == input)?.clone();
+        let draft = self.draft.as_ref()?;
+        let allowed_input = sources
+            .iter()
+            .flat_map(|source| &source.inputs)
+            .find(|name| name.as_ref() == input && draft.allows_input(name.as_ref()))?
+            .clone();
+        let input = allowed_input;
         if self
             .input_catalogs
             .get(&input)
