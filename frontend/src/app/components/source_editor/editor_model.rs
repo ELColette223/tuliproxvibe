@@ -222,6 +222,14 @@ pub(crate) enum EditMode {
     Active(Block, BlockFormToken),
 }
 
+#[derive(Clone, PartialEq)]
+pub struct MixerCheckoutSelection {
+    pub draft_id: String,
+    pub source_index: usize,
+    pub connected_inputs: Vec<std::sync::Arc<str>>,
+    pub saved_mixer: Option<shared::model::MixerDto>,
+}
+
 #[derive(Clone)]
 pub struct SourceEditorContext {
     pub(crate) on_form_change: Callback<(BlockFormToken, BlockInstance)>,
@@ -230,8 +238,7 @@ pub struct SourceEditorContext {
     pub output_curation_managed: bool,
     pub(crate) edit_mode: UseStateHandle<EditMode>,
     pub allow_write: bool,
-    pub selected_source_mixer:
-        UseStateHandle<Option<(String, usize, Vec<std::sync::Arc<str>>, Option<shared::model::MixerDto>)>>,
+    pub selected_source_mixer: UseStateHandle<Option<MixerCheckoutSelection>>,
     pub close_source_mixer: Callback<()>,
 }
 

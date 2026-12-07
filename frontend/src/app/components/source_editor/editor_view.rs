@@ -9,8 +9,9 @@ use crate::{
                 SourceMixerPanel,
             },
             use_plugin_ui, Block, BlockFormToken, BlockId, BlockInstance, BlockSpec, BlockType, BlockView, Connection,
-            EditMode, InputRow, PluginTileView, PortStatus, SourceEditorContext, SourceEditorForm, SourceEditorSidebar,
-            TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT, BLOCK_WIDTH,
+            EditMode, InputRow, MixerCheckoutSelection, PluginTileView, PortStatus, SourceEditorContext,
+            SourceEditorForm, SourceEditorSidebar, TextButton, BLOCK_HEADER_HEIGHT, BLOCK_HEIGHT, BLOCK_PORT_HEIGHT,
+            BLOCK_WIDTH,
         },
         ConfigContext,
     },
@@ -943,17 +944,17 @@ fn mixer_owner_and_name<'a>(
     })
 }
 
-fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesConfigDto, String> {
-    let mut sources_config = editor_state.loaded_config.as_ref().map(|cfg| cfg.sources.clone()).unwrap_or_default();
+fn persist_mixer_input_refs(sources_config: &mut SourcesConfigDto, editor_state: &EditorState) -> Result<(), String> {
     for mixer_block in editor_state.blocks.iter().filter(|block| block.block_type.is_mixer()) {
         let BlockInstance::Mixer { draft_id } = &mixer_block.instance else { continue };
         let (owner_key, mixer_name) = draft_id
             .split_once(':')
             .ok_or_else(|| "Cannot save Mixer wires until the Mixer has a stable Source key and name.".to_owned())?;
-        let owner_index =
-            sources_config.sources.iter().position(|source| source.source_key == owner_key).ok_or_else(|| {
-                format!("Cannot save Mixer '{}': its owning Source key no longer exists.", mixer_name)
-            })?;
+        let owner_index = sources_config
+            .sources
+            .iter()
+            .position(|source| source.source_key == owner_key)
+            .ok_or_else(|| format!("Cannot save Mixer '{mixer_name}': its owning Source key no longer exists."))?;
         let mut input_refs = Vec::new();
         for connection in editor_state.connections.iter().filter(|connection| connection.to == mixer_block.id) {
             let input_block = editor_state
@@ -990,6 +991,12 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
             });
         }
     }
+    Ok(())
+}
+
+fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesConfigDto, String> {
+    let mut sources_config = editor_state.loaded_config.as_ref().map(|cfg| cfg.sources.clone()).unwrap_or_default();
+    persist_mixer_input_refs(&mut sources_config, editor_state)?;
     let mut gen_sources = Vec::new();
     let mut gen_inputs = Vec::new();
 
@@ -1059,7 +1066,6 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
                 });
             } else {
                 gen_sources.push(ConfigSourceDto {
-                    source_key: String::new(),
                     inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
                     mixers: Vec::new(),
                     targets: vec![rebuilt_target],
@@ -1128,8 +1134,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     // ----------------- virtual canvas offset -----------------
     let editor_state_ref = use_mut_ref(EditorState::default);
     let edit_mode = use_state(|| EditMode::Inactive);
-    let selected_source_mixer =
-        use_state(|| None::<(String, usize, Vec<std::sync::Arc<str>>, Option<shared::model::MixerDto>)>);
+    let selected_source_mixer = use_state(|| None::<MixerCheckoutSelection>);
     let initialized_graph = use_state(|| false);
     let is_local_mode = props.on_sources_change.is_some();
     // Tracks unsaved editor changes for the beforeunload guard
@@ -2337,7 +2342,12 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                         .and_then(|config| mixer_owner_and_name(&config.sources, draft_id));
                     let source_index = saved_identity.map_or(0, |(source_index, _)| source_index);
                     let saved_mixer = saved_identity.map(|(_, mixer)| mixer.clone());
-                    open_mixer.set(Some((draft_id.clone(), source_index, inputs, saved_mixer)));
+                    open_mixer.set(Some(MixerCheckoutSelection {
+                        draft_id: draft_id.clone(),
+                        source_index,
+                        connected_inputs: inputs,
+                        saved_mixer,
+                    }));
                     force_update.set(*force_update + 1);
                 }
             } else {
