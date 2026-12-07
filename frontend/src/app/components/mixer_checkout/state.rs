@@ -161,18 +161,6 @@ impl CheckoutState {
         state
     }
 
-    pub fn start(source_index: usize, mixer_index: Option<usize>, is_existing: bool, sources: &[SourceChoice]) -> Self {
-        let mut state = Self::default();
-        if is_existing {
-            if let Some(mixer_index) = mixer_index {
-                state.select_saved_mixer(source_index, mixer_index, sources);
-            }
-        } else {
-            state.select_source(Some(source_index), sources);
-        }
-        state
-    }
-
     pub fn select_source(&mut self, index: Option<usize>, sources: &[SourceChoice]) {
         let selected = index.and_then(|index| sources.get(index).map(|source| (index, source)));
         self.source = selected.map(|(index, _)| index);
@@ -182,21 +170,6 @@ impl CheckoutState {
         });
         self.clear_input();
         self.clear_probes();
-    }
-
-    pub fn select_saved_mixer(&mut self, source_index: usize, mixer_index: usize, sources: &[SourceChoice]) -> bool {
-        let Some(source) = sources.get(source_index) else { return false };
-        let Some(mixer) = source.mixers.get(mixer_index).cloned() else { return false };
-        self.source = Some(source_index);
-        self.mixer_index = Some(mixer_index);
-        self.draft = Some(MixerCheckoutDraft::for_existing(
-            Arc::from(source_index.to_string()),
-            source.inputs.iter().cloned(),
-            mixer,
-        ));
-        self.clear_input();
-        self.clear_probes();
-        true
     }
 
     pub fn clear_input(&mut self) {

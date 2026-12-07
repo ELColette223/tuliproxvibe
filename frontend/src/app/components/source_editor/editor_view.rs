@@ -2756,9 +2756,12 @@ mod tests {
             ]
         }))
         .unwrap();
-        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("two"), Arc::from("one")]), Some((1, "source-two")));
-        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("stale")]), None);
-        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("two"), Arc::from("two")]), None);
+        assert_eq!(
+            mixer_owner_for_inputs(&sources, &[std::sync::Arc::from("two"), std::sync::Arc::from("one")]),
+            Some((1, "source-two"))
+        );
+        assert_eq!(mixer_owner_for_inputs(&sources, &[std::sync::Arc::from("stale")]), None);
+        assert_eq!(mixer_owner_for_inputs(&sources, &[std::sync::Arc::from("two"), std::sync::Arc::from("two")]), None);
     }
 
     #[test]
@@ -2774,11 +2777,11 @@ mod tests {
             ]
         }))
         .unwrap();
-        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("beta")]), Some((1, "beta-source")));
-        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("stale")]), None);
+        assert_eq!(mixer_owner_for_inputs(&sources, &[std::sync::Arc::from("beta")]), Some((1, "beta-source")));
+        assert_eq!(mixer_owner_for_inputs(&sources, &[std::sync::Arc::from("stale")]), None);
         let mut ambiguous = sources;
-        ambiguous.sources[0].inputs.push(Arc::from("beta"));
-        assert_eq!(mixer_owner_for_inputs(&ambiguous, &[Arc::from("beta")]), None);
+        ambiguous.sources[0].inputs.push(std::sync::Arc::from("beta"));
+        assert_eq!(mixer_owner_for_inputs(&ambiguous, &[std::sync::Arc::from("beta")]), None);
     }
 
     #[test]
