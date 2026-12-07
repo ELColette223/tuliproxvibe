@@ -16,8 +16,14 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
     }
 
     let from_is_target = from_block.block_type.is_target();
+    let from_is_mixer = from_block.block_type.is_mixer();
     let to_is_output = to_block.block_type.is_output();
-    if !((from_block.block_type.is_input() && to_block.block_type.is_target()) || (from_is_target && to_is_output)) {
+    let to_is_mixer = to_block.block_type.is_mixer();
+    if !((from_block.block_type.is_input() && to_is_mixer)
+        || (from_block.block_type.is_input() && to_block.block_type.is_target())
+        || (from_is_target && to_is_output)
+        || (from_is_mixer && to_is_output))
+    {
         return false;
     }
 
@@ -79,6 +85,8 @@ mod tests {
     fn block(id: u16, block_type: BlockType) -> Block {
         let instance = if block_type.is_target() {
             BlockInstance::Target(Rc::new(ConfigTargetDto::default()))
+        } else if block_type.is_mixer() {
+            BlockInstance::Mixer { draft_id: format!("mixer-{id}") }
         } else if block_type.is_output() {
             BlockInstance::Output(Rc::new(TargetOutputDto::Xtream(XtreamTargetOutputDto::default())))
         } else {
@@ -89,27 +97,41 @@ mod tests {
     }
 
     #[test]
-    fn mixer_accepts_inputs_from_multiple_sources_and_feeds_only_outputs() {
+    fn mixer_mixes_inputs_and_publishes_to_output_without_altering_target_path() {
         let mixer_spec = crate::app::components::BlockSpec::from_drag_data("Mixer");
         assert!(mixer_spec.is_some(), "Mixer must be a canvas tile");
-        let first = block(1, BlockType::InputXtream);
-        let second = block(2, BlockType::InputXtream);
+        let source_one_input = block(1, BlockType::InputXtream);
+        let source_two_input = block(2, BlockType::InputXtream);
         let target = block(3, BlockType::Target);
         let mixer = block(4, mixer_spec.unwrap().block_type);
-        let output = block(5, BlockType::OutputXtream);
-        let blocks = [first.clone(), second.clone(), target.clone(), mixer.clone(), output.clone()];
-        let publication = Connection { from: first.id, to: target.id };
-        let mut edges = vec![publication.clone()];
+        let target_output = block(5, BlockType::OutputXtream);
+        let mixer_output = block(6, BlockType::OutputM3u);
+        let blocks = [
+            source_one_input.clone(),
+            source_two_input.clone(),
+            target.clone(),
+            mixer.clone(),
+            target_output.clone(),
+            mixer_output.clone(),
+        ];
+        let publication = Connection { from: source_one_input.id, to: target.id };
+        let target_delivery = Connection { from: target.id, to: target_output.id };
+        let mut edges = vec![publication.clone(), target_delivery.clone()];
 
-        assert!(can_connect(&first, &mixer, &edges, &blocks));
-        assert!(can_connect(&second, &mixer, &edges, &blocks), "one Mixer accepts Inputs from multiple Sources");
-        edges.push(Connection { from: first.id, to: mixer.id });
-        assert!(!can_connect(&first, &mixer, &edges, &blocks), "duplicate Mixer wire");
-        assert!(can_connect(&mixer, &output, &edges, &blocks));
-        assert!(!can_connect(&mixer, &target, &edges, &blocks), "Target is separate from Mixer");
-        assert!(!can_connect(&target, &mixer, &edges, &blocks), "Target ingress is explicitly out of scope");
-        assert!(!can_connect(&output, &mixer, &edges, &blocks), "Outputs cannot feed the Mixer");
-        assert_eq!(edges[0], publication, "publication remains Input → Target");
+        assert!(can_connect(&source_one_input, &mixer, &edges, &blocks));
+        assert!(
+            can_connect(&source_two_input, &mixer, &edges, &blocks),
+            "one Mixer accepts Inputs from multiple Sources"
+        );
+        edges.push(Connection { from: source_one_input.id, to: mixer.id });
+        assert!(!can_connect(&source_one_input, &mixer, &edges, &blocks), "duplicate Mixer wire");
+        edges.push(Connection { from: source_two_input.id, to: mixer.id });
+        assert!(can_connect(&mixer, &mixer_output, &edges, &blocks));
+        assert!(!can_connect(&mixer, &target, &edges, &blocks), "Mixer cannot connect to a Target");
+        assert!(!can_connect(&target, &mixer, &edges, &blocks), "only Inputs feed a Mixer");
+        assert!(!can_connect(&target_output, &mixer, &edges, &blocks), "Outputs cannot feed the Mixer");
+        assert!(edges.contains(&publication), "original Input → Target publication remains");
+        assert!(edges.contains(&target_delivery), "original Target → Output publication remains");
     }
 
     #[test]

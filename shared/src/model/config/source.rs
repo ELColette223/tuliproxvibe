@@ -5,7 +5,7 @@ use crate::{
         config::target::ConfigTargetDto, ConfigInputDto, ConfigProviderDto, HdHomeRunDeviceOverview, MixerDto,
         PatternTemplate,
     },
-    utils::{arc_str_vec_serde, is_sanitize_sensitive_info_enabled, Internable},
+    utils::{arc_str_vec_serde, generate_random_string, is_sanitize_sensitive_info_enabled, Internable},
 };
 use log::warn;
 use std::{
@@ -51,6 +51,8 @@ fn duplicate_credentials_warning(
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigSourceDto {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_key: String,
     #[serde(with = "arc_str_vec_serde")]
     pub inputs: Vec<Arc<str>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -61,6 +63,9 @@ pub struct ConfigSourceDto {
 impl ConfigSourceDto {
     pub fn prepare(&mut self, index: u16, _include_computed: bool) -> Result<u16, TuliproxError> {
         let current_index = index;
+        if self.source_key.is_empty() {
+            self.source_key = generate_random_string(32);
+        }
         if self.inputs.is_empty() {
             return Err(TuliproxError::ConfigSource(format!(
                 "At least one input should be defined at source: {index}"
@@ -180,6 +185,28 @@ impl SourcesConfigDto {
                 target_index += 1;
             }
         }
+        let source_keys: HashSet<&str> = self.sources.iter().map(|source| source.source_key.as_str()).collect();
+        if source_keys.len() != self.sources.len() {
+            return Err(TuliproxError::ConfigSource("Source keys must be unique".to_owned()));
+        }
+        for source in &self.sources {
+            for mixer in &source.mixers {
+                for input_ref in &mixer.input_refs {
+                    let referenced_source =
+                        self.sources.iter().find(|candidate| candidate.source_key == input_ref.source_key);
+                    let is_valid = referenced_source.is_some_and(|referenced_source| {
+                        referenced_source.inputs.contains(&input_ref.input_name)
+                            && self.inputs.iter().any(|input| input.name == input_ref.input_name)
+                    });
+                    if !is_valid {
+                        return Err(TuliproxError::ConfigSource(format!(
+                            "Mixer input reference '{}' does not resolve to a registered Input in Source key '{}'",
+                            input_ref.input_name, input_ref.source_key
+                        )));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -218,6 +245,53 @@ mod tests {
         model::{ConfigRenameDto, ConfigTargetDto, InputType, ItemField, M3uTargetOutputDto, TargetOutputDto},
         utils::Internable,
     };
+
+    #[test]
+    fn source_keys_are_created_for_legacy_sources_and_survive_prepare_and_reload() {
+        let mut sources: SourcesConfigDto = serde_saphyr::from_str(
+            r#"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: https://provider.example
+sources:
+  - inputs: [provider-a]
+    targets: [{name: target}]
+"#,
+        )
+        .expect("legacy Source should parse without a key");
+        sources.prepare(false, None, None).expect("legacy Source should prepare");
+        let key = sources.sources[0].source_key.clone();
+        assert!(!key.is_empty(), "prepared Source needs stable identity");
+
+        let serialized = serde_saphyr::to_string(&sources).expect("Source key should serialize");
+        let mut reloaded: SourcesConfigDto = serde_saphyr::from_str(&serialized).expect("Source key should reload");
+        reloaded.prepare(false, None, None).expect("reloaded Source should prepare");
+        assert_eq!(reloaded.sources[0].source_key, key, "prepare must not rotate a persisted Source key");
+    }
+
+    #[test]
+    fn mixer_input_refs_must_resolve_to_a_registered_input_owned_by_the_named_source() {
+        let mut sources: SourcesConfigDto = serde_saphyr::from_str(
+            r#"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: https://provider.example
+sources:
+  - inputs: [provider-a]
+    mixers:
+      - name: Cross-source
+        input_refs:
+          - source_key: source-does-not-exist
+            input_name: provider-a
+    targets: [{name: target}]
+"#,
+        )
+        .expect("Mixer reference fixture should parse");
+        let error = sources.prepare(false, None, None).expect_err("stale Source reference must fail closed");
+        assert!(error.to_string().contains("Mixer input reference"), "unexpected error: {error}");
+    }
 
     #[test]
     fn mixer_source_yaml_round_trips_without_replacing_target_output() {

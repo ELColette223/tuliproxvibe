@@ -140,6 +140,27 @@ pub(super) struct CheckoutState {
 impl CheckoutState {
     pub fn draft(&self) -> Option<&MixerCheckoutDraft> { self.draft.as_ref() }
 
+    pub fn start_with_mixer(
+        source_index: usize,
+        is_existing: bool,
+        sources: &[SourceChoice],
+        mixer: Option<MixerDto>,
+        inputs: Vec<Arc<str>>,
+    ) -> Self {
+        let mut state = Self::default();
+        let Some(source) = sources.get(source_index) else { return state };
+        let allowed_inputs = if inputs.is_empty() { source.inputs.clone() } else { inputs };
+        let mixer = mixer.unwrap_or_default();
+        state.source = Some(source_index);
+        state.mixer_index = None;
+        state.draft = Some(if is_existing {
+            MixerCheckoutDraft::for_existing(Arc::from(source_index.to_string()), allowed_inputs, mixer)
+        } else {
+            MixerCheckoutDraft::new(Arc::from(source_index.to_string()), allowed_inputs, mixer)
+        });
+        state
+    }
+
     pub fn start(source_index: usize, mixer_index: Option<usize>, is_existing: bool, sources: &[SourceChoice]) -> Self {
         let mut state = Self::default();
         if is_existing {

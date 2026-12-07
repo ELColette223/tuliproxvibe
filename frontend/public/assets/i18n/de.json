@@ -3174,6 +3174,7 @@
   "SOURCE_EDITOR": {
     "BRICK_InputMediaServer": "Medienserver",
     "BRICK_InputXtream": "Xtream",
+    "BRICK_Mixer": "Mixer",
     "BRICK_OutputHdHomeRun": "HDHR",
     "BRICK_OutputM3u": "M3u",
     "BRICK_OutputPlugin": "Plugin",

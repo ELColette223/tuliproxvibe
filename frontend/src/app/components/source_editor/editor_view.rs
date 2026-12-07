@@ -475,6 +475,7 @@ fn create_instance(spec: &BlockSpec) -> BlockInstance {
             plugin: spec.plugin.clone().unwrap_or_default(),
             ..PluginTargetOutputDto::default()
         }))),
+        BlockType::Mixer => BlockInstance::Mixer { draft_id: format!("mixer-{}", fastrand::u64(..)) },
     }
 }
 
@@ -508,6 +509,7 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
     let mut gen_blocks = Vec::new();
     let mut gen_connections = Vec::new();
     let mut protected_sources = Vec::new();
+    let mut mixer_input_edges = Vec::<(BlockId, shared::model::MixerInputRefDto)>::new();
     let mut added_inputs = HashMap::<String, BlockId>::new();
     // The row projection preserves the base Source and Target order, even for shared inputs.
     for (source_index, (inputs, targets)) in entries.iter().enumerate() {
@@ -565,6 +567,38 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
                 gen_connections.push(Connection { from: target_id, to: output_id });
             }
         }
+        for mixer in &base.sources.sources[source_index].mixers {
+            let mixer_id = current_id;
+            current_id += 1;
+            gen_blocks.push(create_block(
+                mixer_id,
+                BlockType::Mixer,
+                BlockInstance::Mixer {
+                    draft_id: format!("{}:{}", base.sources.sources[source_index].source_key, mixer.name),
+                },
+            ));
+            let input_refs = if mixer.input_refs.is_empty() {
+                base.sources.sources[source_index]
+                    .inputs
+                    .iter()
+                    .map(|name| shared::model::MixerInputRefDto {
+                        source_key: base.sources.sources[source_index].source_key.clone(),
+                        input_name: name.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                mixer.input_refs.clone()
+            };
+            mixer_input_edges.extend(input_refs.into_iter().map(|input_ref| (mixer_id, input_ref)));
+            let output_id = current_id;
+            current_id += 1;
+            gen_blocks.push(create_block(
+                output_id,
+                BlockType::OutputXtream,
+                BlockInstance::Output(Rc::new(TargetOutputDto::Xtream(XtreamTargetOutputDto::default()))),
+            ));
+            gen_connections.push(Connection { from: mixer_id, to: output_id });
+        }
         if !base.sources.sources[source_index].mixers.is_empty() {
             protected_sources.push(ProtectedSource {
                 source_index,
@@ -594,6 +628,28 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
             BlockType::from(input_config.input_type),
             BlockInstance::Input(Rc::new(input_config.clone())),
         ));
+    }
+    for (mixer_id, input_ref) in mixer_input_edges {
+        let input_name = input_ref.input_name;
+        let reference_resolves = base
+            .sources
+            .sources
+            .iter()
+            .any(|source| source.source_key == input_ref.source_key && source.inputs.contains(&input_name));
+        let input_block = reference_resolves.then(|| {
+            let owner_index = base.sources.sources.iter().position(|source| source.source_key == input_ref.source_key)?;
+            let source_rows = entries.get(owner_index)?;
+            let row_input = source_rows.0.iter().find_map(|row| match row.as_ref() {
+                InputRow::Input(input) if input.name == input_name => Some(input),
+                _ => None,
+            })?;
+            gen_blocks.iter().find(|block| {
+                matches!(&block.instance, BlockInstance::Input(input) if input.id == row_input.id && input.name == input_name)
+            })
+        }).flatten();
+        if let Some(input_block) = input_block {
+            gen_connections.push(Connection { from: input_block.id, to: mixer_id });
+        }
     }
     for block in &mut gen_blocks {
         if !block.block_type.is_output() {
@@ -707,6 +763,7 @@ fn duplicate_selected_blocks(editor_state: &mut EditorState) -> bool {
                 BlockInstance::Target(Rc::new(cloned))
             }
             BlockInstance::Output(dto) => BlockInstance::Output(Rc::new(dto.as_ref().clone())),
+            BlockInstance::Mixer { draft_id } => BlockInstance::Mixer { draft_id: draft_id.clone() },
         };
 
         // Clones retain the DTO's fields, but are never members of the original Source.
@@ -873,8 +930,66 @@ fn rebuild_protected_sources(
     Ok(protected)
 }
 
+fn mixer_owner_and_name<'a>(
+    sources: &'a SourcesConfigDto,
+    draft_id: &str,
+) -> Option<(usize, &'a shared::model::MixerDto)> {
+    sources.sources.iter().enumerate().find_map(|(index, source)| {
+        source
+            .mixers
+            .iter()
+            .find(|mixer| format!("{}:{}", source.source_key, mixer.name) == draft_id)
+            .map(|mixer| (index, mixer))
+    })
+}
+
 fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesConfigDto, String> {
     let mut sources_config = editor_state.loaded_config.as_ref().map(|cfg| cfg.sources.clone()).unwrap_or_default();
+    for mixer_block in editor_state.blocks.iter().filter(|block| block.block_type.is_mixer()) {
+        let BlockInstance::Mixer { draft_id } = &mixer_block.instance else { continue };
+        let (owner_key, mixer_name) = draft_id
+            .split_once(':')
+            .ok_or_else(|| "Cannot save Mixer wires until the Mixer has a stable Source key and name.".to_owned())?;
+        let owner_index =
+            sources_config.sources.iter().position(|source| source.source_key == owner_key).ok_or_else(|| {
+                format!("Cannot save Mixer '{}': its owning Source key no longer exists.", mixer_name)
+            })?;
+        let mut input_refs = Vec::new();
+        for connection in editor_state.connections.iter().filter(|connection| connection.to == mixer_block.id) {
+            let input_block = editor_state
+                .get_block(connection.from)
+                .ok_or_else(|| "Mixer wire has a missing Input block.".to_owned())?;
+            let BlockInstance::Input(input) = &input_block.instance else {
+                return Err("Mixer wires can only reference Input blocks.".to_owned());
+            };
+            let owners =
+                sources_config.sources.iter().filter(|source| source.inputs.contains(&input.name)).collect::<Vec<_>>();
+            if owners.len() != 1 {
+                return Err(format!(
+                    "Cannot save Mixer wire for Input '{}': its Source ownership is ambiguous.",
+                    input.name
+                ));
+            }
+            input_refs.push(shared::model::MixerInputRefDto {
+                source_key: owners[0].source_key.clone(),
+                input_name: input.name.clone(),
+            });
+        }
+        input_refs.sort_by(|left, right| {
+            left.source_key.cmp(&right.source_key).then_with(|| left.input_name.cmp(&right.input_name))
+        });
+        input_refs.dedup();
+        let owner = &mut sources_config.sources[owner_index];
+        if let Some(mixer) = owner.mixers.iter_mut().find(|mixer| mixer.name == mixer_name) {
+            mixer.input_refs = input_refs;
+        } else {
+            owner.mixers.push(shared::model::MixerDto {
+                name: mixer_name.to_owned(),
+                input_refs,
+                ..Default::default()
+            });
+        }
+    }
     let mut gen_sources = Vec::new();
     let mut gen_inputs = Vec::new();
 
@@ -892,6 +1007,7 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
     let protected_targets: HashSet<_> =
         editor_state.protected_sources.iter().flat_map(|group| group.target_ids.iter().copied()).collect();
     let protected_first_targets: HashSet<_> = by_first_target.keys().copied().collect();
+    let mut emitted_source_keys = HashSet::new();
     for block in editor_state.blocks.iter().filter(|block| block.block_type.is_target()) {
         // Loaded Targets retain their relative order even when deleted/reindexed. New Targets
         // are appended to the canvas, after every original (including targetless) Source.
@@ -899,6 +1015,7 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
             gen_sources.extend(targetless.next().map(|(_, source)| source));
         }
         if let Some(source) = by_first_target.remove(&block.id) {
+            emitted_source_keys.insert(source.source_key.clone());
             gen_sources.push(source);
             continue;
         }
@@ -912,14 +1029,53 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
             if target.mixer.is_some() {
                 return Err(format!("Cannot save Target '{}': a Mixer-bound Target must remain in its original Source. Remove the duplicate or restore the original graph.", target.name));
             }
-            gen_sources.push(ConfigSourceDto {
-                inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
-                mixers: Vec::new(),
-                targets: vec![rebuild_target(editor_state, block.id, target)],
-            });
+            let rebuilt_target = rebuild_target(editor_state, block.id, target);
+            if let Some(original) = sources_config.sources.iter().find(|original| {
+                original.targets.iter().any(|saved| saved.id == target.id && saved.name == target.name)
+            }) {
+                if !original.mixers.is_empty() {
+                    if emitted_source_keys.insert(original.source_key.clone()) {
+                        let mut source = original.clone();
+                        source.targets.clear();
+                        source.targets.push(rebuilt_target);
+                        gen_sources.push(source);
+                    } else if let Some(source) =
+                        gen_sources.iter_mut().find(|source| source.source_key == original.source_key)
+                    {
+                        source.targets.push(rebuilt_target);
+                    }
+                    continue;
+                }
+                let source_key = if emitted_source_keys.insert(original.source_key.clone()) {
+                    original.source_key.clone()
+                } else {
+                    String::new()
+                };
+                gen_sources.push(ConfigSourceDto {
+                    source_key,
+                    inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
+                    mixers: Vec::new(),
+                    targets: vec![rebuilt_target],
+                });
+            } else {
+                gen_sources.push(ConfigSourceDto {
+                    inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
+                    mixers: Vec::new(),
+                    targets: vec![rebuilt_target],
+                    ..Default::default()
+                });
+            }
         }
     }
     gen_sources.extend(targetless.map(|(_, source)| source));
+
+    // Mixer-only Sources have no Target block to anchor them in the canvas projection.
+    for source in &sources_config.sources {
+        if !source.mixers.is_empty() && !emitted_source_keys.contains(&source.source_key) {
+            gen_sources.push(source.clone());
+            emitted_source_keys.insert(source.source_key.clone());
+        }
+    }
 
     // Aggregate per-input providers into the source-level provider list.
     // If any input has provider overrides, build from input-level providers only.
@@ -971,7 +1127,8 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
     // ----------------- virtual canvas offset -----------------
     let editor_state_ref = use_mut_ref(EditorState::default);
     let edit_mode = use_state(|| EditMode::Inactive);
-    let selected_source_mixer = use_state(|| None::<(usize, Option<usize>)>);
+    let selected_source_mixer =
+        use_state(|| None::<(String, usize, Vec<std::sync::Arc<str>>, Option<shared::model::MixerDto>)>);
     let initialized_graph = use_state(|| false);
     let is_local_mode = props.on_sources_change.is_some();
     // Tracks unsaved editor changes for the beforeunload guard
@@ -1077,7 +1234,6 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                         }
                         graph.source_revision = services.config.sources_revision_for(app_config);
                         editor_state_ref.borrow_mut().replace_graph(graph);
-                        selected_source_mixer.set(None);
                         edit_mode.set(EditMode::Inactive);
                         force_update.set(*force_update + 1);
                         initialized_graph.set(true);
@@ -2153,43 +2309,49 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
 
     let handle_block_edit = {
         let edit_mode_set = edit_mode.clone();
+        let open_mixer = selected_source_mixer.clone();
+        let force_update = force_update.clone();
+        let dirty = is_dirty.clone();
         let editor_state_ref = editor_state_ref.clone();
         Callback::from(move |block_id: BlockId| {
             let mut editor_state = editor_state_ref.borrow_mut();
-            if let Some(block) = editor_state.get_block(block_id) {
-                edit_mode_set.set(EditMode::Active(block.clone(), editor_state.form_token(block_id)));
+            let Some(block) = editor_state.get_block(block_id).cloned() else { return };
+            if let BlockInstance::Mixer { draft_id } = &block.instance {
+                if !*dirty {
+                    let inputs = editor_state
+                        .connections
+                        .iter()
+                        .filter(|connection| connection.to == block_id)
+                        .filter_map(|connection| {
+                            editor_state.get_block(connection.from).and_then(|input_block| {
+                                match &input_block.instance {
+                                    BlockInstance::Input(input) => Some(input.name.clone()),
+                                    _ => None,
+                                }
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let saved_identity = editor_state
+                        .loaded_config
+                        .as_ref()
+                        .and_then(|config| mixer_owner_and_name(&config.sources, draft_id));
+                    let source_index = saved_identity.map_or(0, |(source_index, _)| source_index);
+                    let saved_mixer = saved_identity.map(|(_, mixer)| mixer.clone());
+                    open_mixer.set(Some((draft_id.clone(), source_index, inputs, saved_mixer)));
+                    force_update.set(*force_update + 1);
+                }
+            } else {
+                edit_mode_set.set(EditMode::Active(block, editor_state.form_token(block_id)));
                 editor_state.selection.reset_selection();
             }
         })
     };
 
-    let open_source_mixer = {
-        let selection = selected_source_mixer.clone();
-        let config = config_ctx.config.clone();
-        let dirty = is_dirty.clone();
-        let force_update = force_update.clone();
-        Callback::from(move |(source_index, mixer_index): (usize, Option<usize>)| {
-            if *dirty {
-                return;
-            }
-            let Some(source) = config.as_ref().and_then(|config| config.sources.sources.get(source_index)) else {
-                return;
-            };
-            if mixer_index.is_some_and(|index| index >= source.mixers.len()) {
-                return;
-            }
-            selection.set(Some((source_index, mixer_index)));
-            force_update.set(*force_update + 1);
-        })
-    };
+    let open_source_mixer = Callback::from(|_: BlockId| {});
     let editor_context = SourceEditorContext {
-        config: config_ctx.config.as_ref().map(|config| config.as_ref().clone()).unwrap_or_default().into(),
         on_form_change: form_changed,
-        dirty: *is_dirty,
         allow_write: can_write_sources,
-        mixer_allow_write: can_write_sources,
         open_target_bouquet,
-        open_source_mixer,
         selected_source_mixer: selected_source_mixer.clone(),
         close_source_mixer: {
             let selected = selected_source_mixer.clone();
@@ -2533,6 +2695,97 @@ mod tests {
         load_editor_graph(Rc::new(AppConfigDto { sources: mixer_sources(), ..Default::default() }))
     }
 
+    #[test]
+    fn mixer_identity_resolves_saved_mixer_by_owner_source_key_and_name() {
+        let mut sources = mixer_sources();
+        sources.sources[0].source_key = "owner-key".to_owned();
+        let (source_index, mixer) = mixer_owner_and_name(&sources, "owner-key:Sports").expect("saved Mixer");
+        assert_eq!(source_index, 0);
+        assert_eq!(mixer.name, "Sports");
+        assert!(mixer_owner_and_name(&sources, "another-key:Sports").is_none());
+    }
+
+    #[test]
+    fn mixer_save_persists_input_references_by_source_key_without_changing_targets() {
+        let sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [
+                {"name":"one", "id":1, "type":"xtream", "url":"https://one.example"},
+                {"name":"two", "id":2, "type":"xtream", "url":"https://two.example"}
+            ],
+            "sources": [
+                {"source_key":"source-one", "inputs":["one"], "targets":[{"name":"Target one", "output":[{"type":"xtream"}]}]},
+                {"source_key":"source-two", "inputs":["two"], "targets":[{"name":"Target two", "output":[{"type":"m3u","filename":"two.m3u"}]}]}
+            ]
+        })).unwrap();
+        let target_snapshot = sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: sources.clone(), ..Default::default() }));
+        let mixer_id = state.next_id;
+        state.blocks.push(create_block(
+            mixer_id,
+            BlockType::Mixer,
+            BlockInstance::Mixer { draft_id: "source-one:New Mix".into() },
+        ));
+        state.connections.push(Connection { from: input_block_id(&state, "one"), to: mixer_id });
+        state.connections.push(Connection { from: input_block_id(&state, "two"), to: mixer_id });
+
+        let saved = editor_state_to_sources_config(&state).expect("Mixer edge save should succeed");
+        assert_eq!(saved.sources[0].source_key, "source-one");
+        assert_eq!(saved.sources[1].source_key, "source-two");
+        let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved.clone(), ..Default::default() }));
+        let reloaded_mixer =
+            reloaded.blocks.iter().find(|block| block.block_type.is_mixer()).expect("saved Mixer reloads");
+        let reloaded_inputs = reloaded.connections.iter().filter(|edge| edge.to == reloaded_mixer.id).count();
+        assert_eq!(reloaded_inputs, 2, "saved Mixer must reconnect to Inputs owned by both Sources");
+        let mixer =
+            saved.sources[0].mixers.iter().find(|mixer| mixer.name == "New Mix").expect("Mixer should be persisted");
+        assert_eq!(
+            mixer.input_refs,
+            vec![
+                shared::model::MixerInputRefDto { source_key: "source-one".into(), input_name: "one".into() },
+                shared::model::MixerInputRefDto { source_key: "source-two".into(), input_name: "two".into() },
+            ]
+        );
+        assert_eq!(saved.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>(), target_snapshot);
+    }
+
+    #[test]
+    fn mixer_loader_does_not_rebind_a_stale_source_key_by_matching_input_name() {
+        let mut sources = mixer_sources();
+        sources.sources[0].source_key = "owner-source".to_owned();
+        sources.sources[0].mixers[0].input_refs = vec![shared::model::MixerInputRefDto {
+            source_key: "deleted-source".to_owned(),
+            input_name: "first".into(),
+        }];
+        let state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+        let mixer = state.blocks.iter().find(|block| block.block_type.is_mixer()).expect("Mixer canvas block");
+        assert_eq!(
+            state.connections.iter().filter(|edge| edge.to == mixer.id).count(),
+            0,
+            "a matching Input name in another Source must not take over a stale endpoint"
+        );
+    }
+
+    #[test]
+    fn loaded_mixer_is_a_canvas_block_with_input_and_output_wires() {
+        let state = loaded_mixer_graph();
+        let mixer = state.blocks.iter().find(|block| block.block_type.is_mixer()).expect("Mixer canvas block");
+        let incoming = state.connections.iter().filter(|edge| edge.to == mixer.id).count();
+        let outgoing = state.connections.iter().filter(|edge| edge.from == mixer.id).count();
+        assert_eq!(incoming, 2, "Mixer should connect to both configured inputs");
+        assert_eq!(outgoing, 1, "Mixer should feed an Output canvas block");
+        assert!(state
+            .blocks
+            .iter()
+            .any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "bound")));
+        assert!(
+            state.connections.iter().any(|edge| {
+                matches!(state.get_block(edge.from).map(|block| block.block_type), Some(BlockType::InputXtream))
+                    && state.get_block(edge.to).is_some_and(|block| block.block_type.is_target())
+            }),
+            "the existing Input → Target publication edge remains"
+        );
+    }
+
     fn target_block_id(state: &EditorState, name: &str) -> BlockId {
         state
             .blocks
@@ -2829,6 +3082,26 @@ mod tests {
             assert_eq!(source.targets.as_slice(), std::slice::from_ref(target));
             assert_eq!(source.mixers.as_slice(), &[]);
         }
+    }
+
+    #[test]
+    fn source_editor_preserves_source_key_when_rebuilding_target_after_output_edit() {
+        let mut base = mixer_sources();
+        base.sources[0].source_key = "persistent-source-key".to_owned();
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: base.clone(), ..Default::default() }));
+        for block in &mut state.blocks {
+            if let BlockInstance::Output(output) = &mut block.instance {
+                if let TargetOutputDto::M3u(output) = Rc::make_mut(output) {
+                    if output.filename.as_deref() == Some("original.m3u") {
+                        output.filename = Some("edited.m3u".into());
+                    }
+                }
+            }
+        }
+        let saved = editor_state_to_sources_config(&state).unwrap();
+        assert_eq!(saved.sources[0].source_key, "persistent-source-key");
+        assert_eq!(saved.sources[0].targets.len(), base.sources[0].targets.len());
+        assert_eq!(saved.sources[0].mixers, base.sources[0].mixers);
     }
 
     #[test]

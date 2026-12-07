@@ -34,6 +34,11 @@ pub(crate) struct MixerCheckoutProps {
     pub mixer_index: Option<usize>,
     #[prop_or_default]
     pub is_existing: bool,
+    #[prop_or_default]
+    pub initial_mixer: Option<MixerDto>,
+    #[prop_or_default]
+    pub connected_inputs: Vec<std::sync::Arc<str>>,
+    pub mixer_id: String,
 }
 
 #[component]
@@ -59,7 +64,7 @@ pub(crate) fn MixerCheckoutView(props: &MixerCheckoutProps) -> Html {
         && services.auth.is_authenticated()
         && crate::services::get_token()
             .is_some_and(|token| services.auth.token_is_current_authenticated_identity(&token));
-    html! { <Checkout source_index={props.source_index} mixer_index={props.mixer_index} is_existing={props.is_existing} {sources} {config} {playlist_scope} {sources_revision} {can_probe} {can_save}/> }
+    html! { <Checkout source_index={props.source_index} mixer_index={props.mixer_index} is_existing={props.is_existing} initial_mixer={props.initial_mixer.clone()} connected_inputs={props.connected_inputs.clone()} mixer_id={props.mixer_id.clone()} {sources} {config} {playlist_scope} {sources_revision} {can_probe} {can_save}/> }
 }
 
 #[derive(Properties)]
@@ -68,6 +73,9 @@ struct CheckoutProps {
     #[prop_or_default]
     mixer_index: Option<usize>,
     is_existing: bool,
+    initial_mixer: Option<MixerDto>,
+    connected_inputs: Vec<std::sync::Arc<str>>,
+    mixer_id: String,
     sources: Rc<Vec<SourceChoice>>,
     config: Option<Rc<AppConfigDto>>,
     playlist_scope: Option<String>,
@@ -86,6 +94,9 @@ impl PartialEq for CheckoutProps {
         self.source_index == other.source_index
             && self.mixer_index == other.mixer_index
             && self.is_existing == other.is_existing
+            && self.initial_mixer == other.initial_mixer
+            && self.connected_inputs == other.connected_inputs
+            && self.mixer_id == other.mixer_id
             && same_snapshot
             && self.sources == other.sources
             && self.playlist_scope == other.playlist_scope
@@ -111,9 +122,20 @@ fn Checkout(props: &CheckoutProps) -> Html {
         props.source_index,
         props.mixer_index,
         props.is_existing,
+        props.initial_mixer.clone(),
+        props.connected_inputs.clone(),
+        props.mixer_id.clone(),
     );
+    let initial_mixer = props.initial_mixer.clone();
+    let connected_inputs = props.connected_inputs.clone();
     let state = use_memo(scope.clone(), |_| {
-        RefCell::new(CheckoutState::start(props.source_index, props.mixer_index, props.is_existing, &sources))
+        RefCell::new(CheckoutState::start_with_mixer(
+            props.source_index,
+            props.is_existing,
+            &sources,
+            initial_mixer,
+            connected_inputs,
+        ))
     });
     let issue = use_state(|| None::<CheckoutIssue>);
     let save_issue = use_state(|| None::<&'static str>);
@@ -747,6 +769,9 @@ mod tests {
             source_index: 0,
             mixer_index: None,
             is_existing: false,
+            initial_mixer: None,
+            connected_inputs: vec![],
+            mixer_id: "test-mixer".into(),
             sources: sources.clone(),
             config: Some(config),
             playlist_scope: Some("scope-r1".into()),
