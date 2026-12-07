@@ -1052,7 +1052,6 @@ fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesC
                     String::new()
                 };
                 gen_sources.push(ConfigSourceDto {
-                    source_key: String::new(),
                     source_key,
                     inputs: connected_inputs(editor_state, block.id).map(|(_, input)| input.name.clone()).collect(),
                     mixers: Vec::new(),
