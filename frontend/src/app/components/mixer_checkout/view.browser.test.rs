@@ -108,6 +108,13 @@ export function mixerCatalogInputs() { return catalogInputs.join(','); }
 export function mixerSaveRequests() { return JSON.stringify(saveRequests); }
 export function mixerConfigReads() { return configReads; }
 export function mixerEqualConfigRefreshes() { return equalConfigRefreshes; }
+export function dragMixerTileToCanvas(brick, canvas) {
+    const transfer = new DataTransfer();
+    const started = new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer, clientX: 12, clientY: 12});
+    brick.dispatchEvent(started);
+    const dropped = new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer, clientX: 480, clientY: 320});
+    canvas.dispatchEvent(dropped);
+}
 export function deferMixerProbe() {
     let resolve;
     const promise = new Promise(done => { resolve = done; });
@@ -145,6 +152,8 @@ extern "C" {
     fn config_reads() -> u32;
     #[wasm_bindgen(js_name = mixerEqualConfigRefreshes)]
     fn equal_config_refreshes() -> u32;
+    #[wasm_bindgen(js_name = dragMixerTileToCanvas)]
+    fn drag_mixer_tile_to_canvas(brick: &Element, canvas: &Element);
     #[wasm_bindgen(js_name = deferMixerProbe)]
     fn defer_probe();
     #[wasm_bindgen(js_name = resolveMixerProbe)]
@@ -433,6 +442,66 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     assert_eq!(save_requests(), "[]");
     click(root, "[data-mixer-action='back']").await?;
     assert!(root.query_selector("#mixer-assignment-0")?.is_some(), "category draft survives backward navigation");
+    Ok(())
+}
+
+#[wasm_bindgen_test(async)]
+async fn new_canvas_mixer_accepts_inputs_from_multiple_sources_and_keeps_target_path_independent() -> Result<(), JsValue>
+{
+    start_mock("", "", 412);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle = yew::Renderer::<MixerHarness>::with_root(root.clone()).render();
+    settle().await;
+
+    let canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
+    let targets_before = canvas.query_selector_all(".tp__source-editor__block-Target")?.length();
+    let target = canvas
+        .query_selector(".tp__source-editor__block[title='Keep this Target']")?
+        .ok_or_else(|| JsValue::from_str("missing first Target"))?;
+    let input_a = canvas
+        .query_selector(".tp__source-editor__block[title='input-a']")?
+        .ok_or_else(|| JsValue::from_str("missing Input A"))?;
+    let input_b = canvas
+        .query_selector(".tp__source-editor__block[title='input-b']")?
+        .ok_or_else(|| JsValue::from_str("missing Input B"))?;
+    let brick = wait_for(&root, ".tp__source-editor__brick[data-block-type='Mixer']").await?;
+    drag_mixer_tile_to_canvas(&brick, &canvas);
+    settle().await;
+    let mixers = canvas.query_selector_all(".tp__source-editor__block-Mixer")?;
+    assert_eq!(mixers.length(), 2, "dropping the Mixer tile adds a distinct block beside the saved Mixer");
+    let mixer = mixers.item(1).ok_or_else(|| JsValue::from_str("missing new Mixer"))?.dyn_into::<Element>()?;
+    let mixer_id = mixer.id().replace("block-", "");
+    let target_id = target.id().replace("block-", "");
+    let initial_outputs = canvas.query_selector_all(".tp__source-editor__block-OutputXtream")?.length();
+
+    for (input, input_name) in [(&input_a, "input-a"), (&input_b, "input-b")] {
+        let input_port = input
+            .query_selector(".tp__source-editor__block-port--right")?
+            .ok_or_else(|| JsValue::from_str("missing input output port"))?;
+        let mixer_port = mixer
+            .query_selector(".tp__source-editor__block-port--left")?
+            .ok_or_else(|| JsValue::from_str("missing Mixer input port"))?;
+        input_port.dispatch_event(&MouseEvent::new("mousedown")?)?;
+        mixer_port.dispatch_event(&MouseEvent::new("mouseup")?)?;
+        settle().await;
+        let wire = format!("path#conn-{}-{}", input.id().replace("block-", ""), mixer_id);
+        wait_for(&canvas, &wire).await?;
+        assert!(catalog_inputs().is_empty(), "wiring {input_name} only edits the draft and does not load a catalog");
+    }
+
+    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), targets_before);
+    assert_eq!(target.closest(".tp__source-editor__canvas")?.is_some(), true, "Target remains independently editable");
+    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-OutputXtream")?.length(), initial_outputs);
+    assert!(canvas
+        .query_selector(&format!("path#conn-{}-{}", input_a.id().replace("block-", ""), target_id))?
+        .is_some());
+    assert_eq!(save_requests(), "[]", "dragging and wiring are drafts until explicit Save");
+
+    handle.destroy();
+    root.remove();
     Ok(())
 }
 
