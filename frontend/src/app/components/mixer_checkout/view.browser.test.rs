@@ -158,10 +158,16 @@ fn fixture_config() -> AppConfigDto {
         inputs: vec![Arc::from("input-a")],
         mixers: vec![shared::model::MixerDto {
             name: "Existing Mix".into(),
-            input_refs: vec![shared::model::MixerInputRefDto {
-                source_key: "source-input-a".into(),
-                input_name: Arc::from("input-a"),
-            }],
+            input_refs: vec![
+                shared::model::MixerInputRefDto {
+                    source_key: "source-input-a".into(),
+                    input_name: Arc::from("input-a"),
+                },
+                shared::model::MixerInputRefDto {
+                    source_key: "source-input-b".into(),
+                    input_name: Arc::from("input-b"),
+                },
+            ],
             live: vec![shared::model::MixerLiveChannelDto {
                 name: "Existing News".into(),
                 candidates: vec![shared::model::MixerLiveCandidateDto {
@@ -639,6 +645,15 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     assert_eq!(saved["sources"][1]["source_key"], expected["sources"][1]["source_key"]);
     assert_eq!(saved["sources"][0]["targets"], expected["sources"][0]["targets"]);
     assert_eq!(saved["sources"][1]["targets"], expected["sources"][1]["targets"]);
+    assert_eq!(saved["sources"][1]["source_key"], expected["sources"][1]["source_key"]);
+    let saved_mixer = &saved["sources"][1]["mixers"][0];
+    assert_eq!(
+        saved_mixer["input_refs"],
+        serde_json::json!([
+            {"source_key":"source-input-a", "input_name":"input-a"},
+            {"source_key":"source-input-b", "input_name":"input-b"}
+        ])
+    );
     assert_eq!(saved["sources"][0]["inputs"], expected["sources"][0]["inputs"]);
     assert_eq!(saved["sources"][1]["inputs"], expected["sources"][1]["inputs"]);
     let mixers = saved["sources"][1]["mixers"].as_array().unwrap();
