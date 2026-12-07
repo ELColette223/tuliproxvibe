@@ -2723,6 +2723,26 @@ mod tests {
     }
 
     #[test]
+    fn mixer_owner_resolution_uses_connected_input_and_rejects_ambiguous_name_ownership() {
+        let sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [
+                {"name":"alpha", "id":1, "type":"xtream", "url":"https://alpha.example"},
+                {"name":"beta", "id":2, "type":"xtream", "url":"https://beta.example"}
+            ],
+            "sources": [
+                {"source_key":"alpha-source", "inputs":["alpha"], "targets":[]},
+                {"source_key":"beta-source", "inputs":["beta"], "targets":[]}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("beta")]), Some((1, "beta-source")));
+        assert_eq!(mixer_owner_for_inputs(&sources, &[Arc::from("stale")]), None);
+        let mut ambiguous = sources;
+        ambiguous.sources[0].inputs.push(Arc::from("beta"));
+        assert_eq!(mixer_owner_for_inputs(&ambiguous, &[Arc::from("beta")]), None);
+    }
+
+    #[test]
     fn mixer_identity_resolves_saved_mixer_by_owner_source_key_and_name() {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "owner-key".to_owned();
