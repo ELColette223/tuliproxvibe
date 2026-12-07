@@ -189,6 +189,7 @@ jobs:
         env:
           MOZ_HEADLESS: '1'
           GECKODRIVER_ARGS: '--allow-system-access'
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
         run: cargo test -p frontend --target wasm32-unknown-unknown frontend::app::components::mixer_checkout::browser_tests -- --nocapture
 
   windows:
