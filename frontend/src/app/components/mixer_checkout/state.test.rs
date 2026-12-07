@@ -47,6 +47,18 @@ fn select_row(state: &mut CheckoutState, sources: &[SourceChoice], input: &str, 
 }
 
 #[test]
+fn canvas_mixer_checkout_loads_connected_input_from_another_source() {
+    let sources = fixture();
+    let initial = sources[0].mixers.first().cloned();
+    let state = CheckoutState::start_with_mixer(0, false, &sources, initial, vec![Arc::from("other")]);
+    let mut state = state;
+
+    assert!(state.draft().is_some());
+    assert!(state.load_input("other", &sources).is_some(), "connected foreign Source input is a valid catalog column");
+    assert!(state.load_input("input-a", &sources).is_none(), "unwired owner Source input is not offered");
+}
+
+#[test]
 fn mixer_checkout_catalog_accepts_only_exact_live_rows_of_the_selected_registered_input() {
     let sources = fixture();
     let mut state = with_channel(&sources);
