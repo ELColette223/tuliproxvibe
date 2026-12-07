@@ -1461,7 +1461,10 @@ runtime implementation does not dynamically switch a stream after a successful p
 The Source Editor keeps a Mixer-bearing Source together when you edit its Targets or outputs. It preserves the ordered
 input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A Source that
 already had no Targets stays in its original order. A separate Source with the same inputs stays separate. Sources
-without Mixers still save as one Source per Target.
+without Mixers still save as one Source per Target. A Mixer checkout builds one Live catalog column for every Input
+connected to that Mixer, including Inputs owned by different Sources; an unconnected Input is not selectable. Existing
+Mixer wires are compared with the loaded graph so saving an unrelated Source setting does not serialize new Input references
+for an unchanged legacy Mixer.
 
 Save is blocked if you change a protected Target's input connections, rename or replace any of the Source's original
 input blocks, delete its last original Target, or duplicate a Mixer-bound Target. Reusing the original input name on a

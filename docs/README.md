@@ -2,7 +2,7 @@
 
 - [Book contents](src/SUMMARY.md): full navigation for operation, configuration, and development.
 - [Source and target configuration](src/configuration/source.md): Xtream and Xtream Batch accounts, Jellyfin/Emby catalogs,
-  provider failover, output formats, and Source Editor save rules for Mixers.
+  provider failover, output formats, Source Editor save rules, and connected-input Mixer catalogs.
 - [Main configuration](src/configuration/config.md): API, proxy, logging, schedules, messaging, and web UI.
 - [Connection handling internals](src/configuration/connection-handling-runtime-internals.md): playback and Mixer probe
   provider admission.

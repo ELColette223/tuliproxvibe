@@ -1,6 +1,6 @@
 use super::{
     button,
-    state::{Catalog, CheckoutState, SourceChoice},
+    state::{Catalog, CheckoutState},
     DropDownOption, DropDownSelection, LoadingIndicator, Select,
 };
 use crate::i18n::YewI18n;
@@ -13,11 +13,11 @@ const MAX_RENDERED_ROWS: usize = 1_000;
 pub(super) fn catalog_picker(
     translate: &YewI18n,
     state: &CheckoutState,
-    source: &SourceChoice,
+    inputs: &[std::sync::Arc<str>],
     load: &Callback<String>,
     on_pick: &Callback<MixerLiveCandidateDto>,
 ) -> Html {
-    if source.inputs.is_empty() {
+    if inputs.is_empty() {
         return html! { <p role="status">{translate.t("MIXER_CHECKOUT.NO_INPUTS")}</p> };
     }
 
@@ -25,7 +25,7 @@ pub(super) fn catalog_picker(
         <section class="tp__mixer-input-catalogs tp__mixer-inputs" aria-label={translate.t("LABEL.INPUT")}>
             <h4>{translate.t("MIXER_CHECKOUT.SAVED_LIVE")}</h4>
             <div class="tp__mixer-input-catalogs__columns">
-                { for source.inputs.iter().map(|input| {
+                { for inputs.iter().map(|input| {
                     let name = input.to_string();
                     let catalog = state.input_catalog(&name);
                     let active = state.active_input.as_deref() == Some(input.as_ref());
@@ -81,7 +81,7 @@ pub(super) fn catalog_picker(
                     };
                     let load_name = name.clone();
                     html! {
-                        <article class={classes!("tp__mixer-input-catalog", "tp__mixer-inputs__column", active.then_some("is-active"))}>
+                        <article data-mixer-input={name.clone()} class={classes!("tp__mixer-input-catalog", "tp__mixer-inputs__column", active.then_some("is-active"))}>
                             <h5>{name.clone()}</h5>
                             {status}
                             if !active {

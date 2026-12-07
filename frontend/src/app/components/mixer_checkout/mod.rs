@@ -420,7 +420,13 @@ fn Checkout(props: &CheckoutProps) -> Html {
                                         <Input name="mixer-name" label={translate.t("MIXER_CHECKOUT.MIXER_NAME")}
                                             value={draft.mixer().name.clone()} on_change={edit.reform(Edit::MixerName)}/>
                                     }
-                                    { catalog_picker(&translate, &state, source, &load_input, &pick_candidate) }
+                                    { catalog_picker(
+                                        &translate,
+                                        &state,
+                                        if props.connected_inputs.is_empty() { &source.inputs } else { &props.connected_inputs },
+                                        &load_input,
+                                        &pick_candidate,
+                                    ) }
                                     { channels(&translate, draft.mixer(), &state, &edit) }
                                 </>
                             }

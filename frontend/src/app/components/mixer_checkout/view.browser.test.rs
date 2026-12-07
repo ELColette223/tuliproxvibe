@@ -31,10 +31,12 @@ export function startMixerMock(config, token, saveStatus) {
     originalLanguage = localStorage.getItem('tp_language');
     originalToken = localStorage.getItem('tuliprox.token');
     requests = [];
+    catalogInputs = [];
     probeGate = null;
     saveRequests = [];
     configReads = 0;
     equalConfigRefreshes = 0;
+    let activeConfig = config;
     let previousConfig;
     let probes = 0;
     const json = (body, headers = {}, status = 200) => new Response(JSON.stringify(body), {
@@ -43,7 +45,7 @@ export function startMixerMock(config, token, saveStatus) {
     window.fetch = async request => {
         const {pathname, search} = new URL(request.url);
         requests.push(request.method + ' ' + pathname);
-        if (config && !search) {
+        if (activeConfig && !search) {
             if (request.method === 'POST' && pathname.endsWith('/auth/token')) {
                 return json({token, username: 'mixer-test'});
             }
@@ -51,7 +53,7 @@ export function startMixerMock(config, token, saveStatus) {
                 throw new Error('Missing Mixer authorization');
             }
             if (request.method === 'GET' && pathname.endsWith('/api/v1/config')) {
-                const body = JSON.parse(config);
+                const body = JSON.parse(activeConfig);
                 configReads++;
                 const snapshot = JSON.stringify(body);
                 if (previousConfig === snapshot) equalConfigRefreshes++;
@@ -67,8 +69,13 @@ export function startMixerMock(config, token, saveStatus) {
                 return new Response(null, {status: 204});
             }
             if (request.method === 'POST' && pathname.endsWith('/api/v1/config/sources')) {
-                saveRequests.push({revision: request.headers.get('If-Match'), body: await request.json()});
-                return saveStatus === 200 ? new Response(null, {status: 200}) : json({error: 'Fixture stale Source revision'}, {}, 412);
+                const body = await request.json();
+                saveRequests.push({revision: request.headers.get('If-Match'), body});
+                if (saveStatus === 200) {
+                    activeConfig = JSON.stringify({...JSON.parse(activeConfig), sources: body});
+                    return new Response(null, {status: 200});
+                }
+                return json({error: 'Fixture stale Source revision'}, {}, 412);
             }
             if (request.method === 'POST' && pathname.endsWith('/api/v1/config/mixer/probe')) {
                 const body = await request.json();
@@ -89,13 +96,15 @@ export function startMixerMock(config, token, saveStatus) {
             throw new Error('Unexpected Mixer request: ' + request.url);
         }
         const body = await request.json();
-        if (body.Input !== 'input-a') throw new Error('Expected exact registered input');
+        catalogInputs.push(body.Input);
+        if (!['input-a', 'input-b'].includes(body.Input)) throw new Error('Expected a connected Input');
         const row = [123, 'provider-id', 'Provider News', 'Provider News', 'Group', '',
-            'https://fixture.invalid/not-for-display', 'Live', 'Live', 1, 0, 'input-a', 'stable-007'];
+            'https://fixture.invalid/not-for-display', 'Live', 'Live', 1, 0, body.Input, body.Input === 'input-a' ? 'stable-007' : 'stable-008'];
         return new Response(JSON.stringify([row]), {headers: {'Content-Type': 'application/json'}});
     };
 }
 export function mixerRequests() { return requests.join(','); }
+export function mixerCatalogInputs() { return catalogInputs.join(','); }
 export function mixerSaveRequests() { return JSON.stringify(saveRequests); }
 export function mixerConfigReads() { return configReads; }
 export function mixerEqualConfigRefreshes() { return equalConfigRefreshes; }
@@ -128,6 +137,8 @@ extern "C" {
     fn start_mock(config: &str, token: &str, save_status: u16);
     #[wasm_bindgen(js_name = mixerRequests)]
     fn requests() -> String;
+    #[wasm_bindgen(js_name = mixerCatalogInputs)]
+    fn catalog_inputs() -> String;
     #[wasm_bindgen(js_name = mixerSaveRequests)]
     fn save_requests() -> String;
     #[wasm_bindgen(js_name = mixerConfigReads)]
@@ -261,6 +272,26 @@ fn MixerHarness(props: &HarnessProps) -> Html {
     }
 }
 
+fn canvas_wire_snapshot(canvas: &Element) -> Result<(Vec<String>, Vec<String>), JsValue> {
+    let mut targets = Vec::new();
+    let nodes = canvas.query_selector_all(".tp__source-editor__block-Target")?;
+    for index in 0..nodes.length() {
+        let target =
+            nodes.item(index).ok_or_else(|| JsValue::from_str("missing Target node"))?.dyn_into::<Element>()?;
+        targets.push(format!("{}:{}", target.id(), target.get_attribute("title").unwrap_or_default()));
+    }
+    let mut edges = Vec::new();
+    let paths = canvas.query_selector_all("path[id^='conn-']")?;
+    for index in 0..paths.length() {
+        let path =
+            paths.item(index).ok_or_else(|| JsValue::from_str("missing connection path"))?.dyn_into::<Element>()?;
+        edges.push(path.id());
+    }
+    targets.sort();
+    edges.sort();
+    Ok((targets, edges))
+}
+
 async fn wait_for(root: &Element, selector: &str) -> Result<Element, JsValue> {
     for _ in 0..100 {
         if let Some(element) = root.query_selector(selector)? {
@@ -321,16 +352,19 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
         .length();
     assert_eq!(targets_before, 2, "both Targets render in the graph before checkout");
     assert_eq!(outputs_before, 3, "both Target outputs and the Mixer Output render before checkout");
-    for target in canvas.query_selector_all(".tp__source-editor__block-Target")?.to_array() {
-        let target = target.dyn_into::<Element>()?;
+    let target_nodes = canvas.query_selector_all(".tp__source-editor__block-Target")?;
+    for index in 0..target_nodes.length() {
+        let target =
+            target_nodes.item(index).ok_or_else(|| JsValue::from_str("missing Target node"))?.dyn_into::<Element>()?;
         let target_id = target.id().replace("block-", "");
         let paths = canvas.query_selector_all("path[id^='conn-']")?;
-        let incoming = paths
-            .to_array()
-            .into_iter()
-            .filter_map(|path| path.dyn_into::<Element>().ok())
-            .filter(|path| path.id().ends_with(&format!("-{target_id}")))
-            .count();
+        let mut incoming = 0;
+        for index in 0..paths.length() {
+            let Some(path) = paths.item(index) else { continue };
+            if path.dyn_into::<Element>()?.id().ends_with(&format!("-{target_id}")) {
+                incoming += 1;
+            }
+        }
         assert_eq!(incoming, 1, "each Target keeps only its direct Source input connection");
     }
     assert_eq!(
@@ -341,11 +375,12 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     let mixer_block = wait_for(&canvas, ".tp__source-editor__block-Mixer .tp__source-editor__block-content").await?;
     mixer_block.dyn_into::<HtmlElement>()?.dispatch_event(&Event::new("dblclick")?)?;
     settle().await;
-    wait_for(root, ".tp__mixer-checkout-overlay #mixer-input option[value='input-a']").await?;
-    assert!(root.query_selector("#mixer-source, #mixer-input option[value='input-b']")?.is_none());
+    wait_for(root, ".tp__mixer-checkout-overlay [data-mixer-input='input-a']").await?;
+    wait_for(root, ".tp__mixer-checkout-overlay [data-mixer-input='input-b']").await?;
     assert!(root.text_content().unwrap_or_default().contains("Existing Mix"));
     assert!(root.text_content().unwrap_or_default().contains("Keep this Target"));
-    assert_eq!(requests(), "POST /api/v1/playlist/live", "opening checkout only reads the selected Input catalog");
+    assert_eq!(requests(), "", "opening checkout must not read catalogs until an Input column is selected");
+    assert_eq!(catalog_inputs(), "", "no catalog is fetched before choosing an Input column");
     assert!(root.text_content().unwrap_or_default().contains("Preserve this other Target"));
     assert_eq!(
         canvas.query_selector_all(".tp__source-editor__block-Target")?.length(),
@@ -359,21 +394,46 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
         outputs_before,
         "opening Mixer leaves Target outputs visible"
     );
-    let bound = canvas.query_selector(".tp__source-editor__block[title='Keep this Target']").unwrap();
+    let bound = canvas
+        .query_selector(".tp__source-editor__block[title='Keep this Target']")?
+        .ok_or_else(|| JsValue::from_str("missing bound Target"))?;
     assert_eq!(
         bound.closest(".tp__source-editor__canvas")?.is_some(),
         true,
         "Target remains independently selectable in the graph"
     );
-    input(root, "#mixer-name", "Local Mix").await?;
-    select(root, "#mixer-input", "input-a").await?;
+    if root.query_selector("#mixer-name")?.is_some() {
+        input(root, "#mixer-name", "Local Mix").await?;
+    }
+    click(root, "[data-mixer-input='input-a'] [data-mixer-action='load']").await?;
+    assert_eq!(catalog_inputs(), "input-a");
+    click(root, "[data-mixer-input='input-b'] [data-mixer-action='load']").await?;
+    assert_eq!(catalog_inputs(), "input-a,input-b", "both connected Sources have independent Live catalogs");
+    click(root, "[data-mixer-input='input-a'] [data-mixer-action='load']").await?;
     click(root, "[data-mixer-catalog] [role='combobox']").await?;
     click(&gloo_utils::document().body().unwrap().into(), "[role='listbox'] [role='option']").await?;
     click(root, "[data-mixer-action='add-channel']").await?;
     input(root, "#mixer-channel-0", "News").await?;
     click(root, "[data-mixer-action='add-candidate']:enabled").await?;
     click(root, "[data-mixer-action='next']").await?;
-    click(root, "[data-mixer-action='next']").await
+    assert!(root.query_selector("#mixer-assignment-0")?.is_some(), "Categories step should expose channel assignment");
+    click(root, "[data-mixer-action='add-category']").await?;
+    input(root, "#mixer-category-0", "Favorites").await?;
+    select(root, "#mixer-assignment-0", "News").await?;
+    click(root, "[data-mixer-action='next']").await?;
+    assert!(root.text_content().unwrap_or_default().contains("Test"), "Test step must be visible before Confirmation");
+    click(root, "[data-mixer-action='continue-without-test']").await?;
+    let confirmation = root.text_content().unwrap_or_default();
+    for expected in ["Confirmation", "Existing Mix", "News", "input-a"] {
+        assert!(confirmation.contains(expected), "missing {expected} from Confirmation: {confirmation}");
+    }
+    assert_eq!(save_requests(), "[]", "reviewing all steps must not persist without explicit Save");
+    click(root, "[data-mixer-action='back']").await?;
+    assert!(root.text_content().unwrap_or_default().contains("Test"), "Back should return to Test");
+    assert_eq!(save_requests(), "[]");
+    click(root, "[data-mixer-action='back']").await?;
+    assert!(root.query_selector("#mixer-assignment-0")?.is_some(), "category draft survives backward navigation");
+    Ok(())
 }
 
 #[wasm_bindgen_test(async)]
@@ -635,12 +695,16 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     let handle =
         yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
     wait_for(&root, "#reload-mixer-config").await?;
+    let canvas_before = wait_for(&root, ".tp__source-editor__canvas").await?;
+    let target_snapshot = canvas_wire_snapshot(&canvas_before)?;
     open_test_step(&root).await?;
     click(&root, "[data-mixer-action='continue-without-test']").await?;
     click(&root, "[data-mixer-action='save']").await?;
-    let requests: serde_json::Value = serde_json::from_str(&save_requests())?;
+    let requests: serde_json::Value =
+        serde_json::from_str(&save_requests()).map_err(|error| JsValue::from_str(&error.to_string()))?;
     let saved = &requests[0]["body"];
-    let expected = serde_json::to_value(&fixture_config().sources)?;
+    let expected =
+        serde_json::to_value(&fixture_config().sources).map_err(|error| JsValue::from_str(&error.to_string()))?;
     assert_eq!(saved["sources"][0]["source_key"], expected["sources"][0]["source_key"]);
     assert_eq!(saved["sources"][1]["source_key"], expected["sources"][1]["source_key"]);
     assert_eq!(saved["sources"][0]["targets"], expected["sources"][0]["targets"]);
@@ -668,6 +732,15 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     );
     let text = root.text_content().unwrap_or_default();
     assert!(text.contains("Keep this Target") && text.contains("Preserve this other Target"));
+    click(&root, "#reload-mixer-config").await?;
+    wait_for(&root, "#reload-mixer-config[data-mixer-config-loads='2']").await?;
+    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), 2);
+    let reloaded_canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
+    let reloaded_snapshot = canvas_wire_snapshot(&reloaded_canvas)?;
+    assert_eq!(
+        reloaded_snapshot, target_snapshot,
+        "save/reload preserves Target identities and their incoming/outgoing publication edges"
+    );
     handle.destroy();
     root.remove();
     Ok(())
