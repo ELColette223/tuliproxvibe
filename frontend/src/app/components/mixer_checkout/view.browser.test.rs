@@ -635,6 +635,8 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     let requests: serde_json::Value = serde_json::from_str(&save_requests())?;
     let saved = &requests[0]["body"];
     let expected = serde_json::to_value(&fixture_config().sources)?;
+    assert_eq!(saved["sources"][0]["source_key"], expected["sources"][0]["source_key"]);
+    assert_eq!(saved["sources"][1]["source_key"], expected["sources"][1]["source_key"]);
     assert_eq!(saved["sources"][0]["targets"], expected["sources"][0]["targets"]);
     assert_eq!(saved["sources"][1]["targets"], expected["sources"][1]["targets"]);
     assert_eq!(saved["sources"][0]["inputs"], expected["sources"][0]["inputs"]);
