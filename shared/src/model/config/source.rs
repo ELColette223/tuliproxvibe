@@ -254,9 +254,11 @@ inputs:
   - name: provider-a
     type: xtream
     url: https://provider.example
+    username: fixture-user
+    password: fixture-password
 sources:
   - inputs: [provider-a]
-    targets: [{name: target}]
+    targets: [{name: target, output: [{type: xtream}]}]
 ",
         )
         .expect("legacy Source should parse without a key");
@@ -278,6 +280,8 @@ inputs:
   - name: provider-a
     type: xtream
     url: https://provider.example
+    username: fixture-user
+    password: fixture-password
 sources:
   - inputs: [provider-a]
     mixers:
@@ -285,7 +289,7 @@ sources:
         input_refs:
           - source_key: source-does-not-exist
             input_name: provider-a
-    targets: [{name: target}]
+    targets: [{name: target, output: [{type: xtream}]}]
 ",
         )
         .expect("Mixer reference fixture should parse");
