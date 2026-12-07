@@ -931,6 +931,19 @@ fn rebuild_protected_sources(
     Ok(protected)
 }
 
+fn mixer_owner_for_inputs(sources: &SourcesConfigDto, input_names: &[Arc<str>]) -> Option<(usize, &str)> {
+    let mut owner: Option<(usize, &str)> = None;
+    for input_name in input_names {
+        let mut matches = sources.sources.iter().enumerate().filter(|(_, source)| source.inputs.contains(input_name));
+        let (index, source) = matches.next()?;
+        if matches.next().is_some() || owner.is_some_and(|(_, key)| key != source.source_key) {
+            return None;
+        }
+        owner = Some((index, source.source_key.as_str()));
+    }
+    owner
+}
+
 fn mixer_owner_and_name<'a>(
     sources: &'a SourcesConfigDto,
     draft_id: &str,
@@ -2336,14 +2349,27 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
                             })
                         })
                         .collect::<Vec<_>>();
-                    let saved_identity = editor_state
-                        .loaded_config
-                        .as_ref()
-                        .and_then(|config| mixer_owner_and_name(&config.sources, draft_id));
-                    let source_index = saved_identity.map_or(0, |(source_index, _)| source_index);
+                    let sources = editor_state.loaded_config.as_ref().map(|config| &config.sources);
+                    let saved_identity = sources.and_then(|sources| mixer_owner_and_name(sources, draft_id));
                     let saved_mixer = saved_identity.map(|(_, mixer)| mixer.clone());
+                    let saved_owner = saved_identity.and_then(|(index, _)| {
+                        sources.map(|sources| (index, sources.sources[index].source_key.as_str()))
+                    });
+                    let new_owner = if saved_owner.is_none() {
+                        sources.and_then(|sources| mixer_owner_for_inputs(sources, &inputs))
+                    } else {
+                        None
+                    };
+                    let Some((source_index, owner_key)) = saved_owner.or(new_owner) else { return };
+                    let checkout_id =
+                        if saved_mixer.is_some() { draft_id.clone() } else { format!("{owner_key}:New Mixer") };
+                    if let Some(BlockInstance::Mixer { draft_id }) =
+                        editor_state.get_block_mut(block_id).map(|block| &mut block.instance)
+                    {
+                        *draft_id = checkout_id.clone();
+                    }
                     open_mixer.set(Some(MixerCheckoutSelection {
-                        draft_id: draft_id.clone(),
+                        draft_id: checkout_id,
                         source_index,
                         connected_inputs: inputs,
                         saved_mixer,
@@ -2702,6 +2728,16 @@ mod tests {
 
     fn loaded_mixer_graph() -> EditorState {
         load_editor_graph(Rc::new(AppConfigDto { sources: mixer_sources(), ..Default::default() }))
+    }
+
+    #[test]
+    fn mixer_owner_resolution_rejects_empty_connections() {
+        let sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [],
+            "sources": [{"source_key":"source-a", "inputs":["input-a"], "targets":[]}]
+        }))
+        .unwrap();
+        assert_eq!(mixer_owner_for_inputs(&sources, &[]), None);
     }
 
     #[test]
