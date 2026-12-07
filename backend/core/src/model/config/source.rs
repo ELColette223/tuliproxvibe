@@ -717,6 +717,7 @@ mod tests {
                     candidates: vec![MixerLiveCandidateDto { input: "first-input".into(), stream_id: "100".into() }],
                 }],
                 categories: vec![MixerCategoryDto { name: "Sports".to_string(), channels: vec!["Sports".to_string()] }],
+                input_refs: Vec::new(),
             }],
             targets: vec![ConfigTargetDto {
                 name: "target".to_string(),
