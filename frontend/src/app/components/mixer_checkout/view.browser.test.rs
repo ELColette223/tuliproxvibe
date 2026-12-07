@@ -314,7 +314,7 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
         .query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?
         .length();
     assert_eq!(targets_before, 2, "both Targets render in the graph before checkout");
-    assert_eq!(outputs_before, 2, "both Target outputs render in the graph before checkout");
+    assert_eq!(outputs_before, 3, "both Target outputs and the Mixer Output render before checkout");
     for target in canvas.query_selector_all(".tp__source-editor__block-Target")?.to_array() {
         let target = target.dyn_into::<Element>()?;
         let target_id = target.id().replace("block-", "");
