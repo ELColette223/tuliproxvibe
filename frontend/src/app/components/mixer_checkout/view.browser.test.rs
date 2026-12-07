@@ -484,8 +484,10 @@ async fn new_canvas_mixer_accepts_inputs_from_multiple_sources_and_keeps_target_
         let mixer_port = mixer
             .query_selector(".tp__source-editor__block-port--left")?
             .ok_or_else(|| JsValue::from_str("missing Mixer input port"))?;
-        input_port.dispatch_event(&MouseEvent::new("mousedown")?)?;
-        mixer_port.dispatch_event(&MouseEvent::new("mouseup")?)?;
+        let input_press: Event = MouseEvent::new("mousedown")?.into();
+        let mixer_release: Event = MouseEvent::new("mouseup")?.into();
+        input_port.dispatch_event(&input_press)?;
+        mixer_port.dispatch_event(&mixer_release)?;
         settle().await;
         let wire = format!("path#conn-{}-{}", input.id().replace("block-", ""), mixer_id);
         wait_for(&canvas, &wire).await?;
