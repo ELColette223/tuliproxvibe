@@ -931,8 +931,11 @@ fn rebuild_protected_sources(
     Ok(protected)
 }
 
-fn mixer_owner_for_inputs(sources: &SourcesConfigDto, input_names: &[Arc<str>]) -> Option<(usize, &str)> {
-    let mut owner: Option<(usize, &str)> = None;
+fn mixer_owner_for_inputs<'a>(
+    sources: &'a SourcesConfigDto,
+    input_names: &[std::sync::Arc<str>],
+) -> Option<(usize, &'a str)> {
+    let mut owner: Option<(usize, &'a str)> = None;
     for input_name in input_names {
         let mut matches = sources.sources.iter().enumerate().filter(|(_, source)| source.inputs.contains(input_name));
         let (index, source) = matches.next()?;
