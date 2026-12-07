@@ -26,7 +26,7 @@ pub(crate) fn SourceMixerPanel() -> Html {
                 <div class="tp__mixer-checkout-content">
                     <MixerCheckoutView key={selection.draft_id.clone()} source_index={selection.source_index} mixer_index={None}
                         is_existing={selection.saved_mixer.is_some()} initial_mixer={selection.saved_mixer}
-                        connected_inputs={selection.connected_inputs} mixer_id={selection.draft_id} />
+                        connected_inputs={selection.connected_inputs} mixer_id={selection.draft_id.clone()} />
                 </div>
             </section>
         }
