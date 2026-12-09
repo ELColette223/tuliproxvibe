@@ -2915,10 +2915,8 @@ mod tests {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "source-one".into();
         sources.sources[1].source_key = "source-two".into();
-        let owned_output = TargetOutputDto::M3u(M3uTargetOutputDto {
-            filename: Some("mixer-owned.m3u".into()),
-            ..Default::default()
-        });
+        let owned_output =
+            TargetOutputDto::M3u(M3uTargetOutputDto { filename: Some("mixer-owned.m3u".into()), ..Default::default() });
         sources.sources[0].mixers[0].targets = vec!["plain".into(), "separate".into()];
         sources.sources[0].mixers[0].outputs = vec![owned_output.clone()];
         let target_snapshot = sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
@@ -2939,9 +2937,15 @@ mod tests {
             .map(|edge| state.get_block(edge.to).expect("Mixer edge endpoint"))
             .collect::<Vec<_>>();
 
-        assert!(outgoing.iter().any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "plain")));
-        assert!(outgoing.iter().any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "separate")));
-        assert!(outgoing.iter().any(|block| matches!(&block.instance, BlockInstance::Output(output) if output.as_ref() == &owned_output)));
+        assert!(outgoing
+            .iter()
+            .any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "plain")));
+        assert!(outgoing
+            .iter()
+            .any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "separate")));
+        assert!(outgoing
+            .iter()
+            .any(|block| matches!(&block.instance, BlockInstance::Output(output) if output.as_ref() == &owned_output)));
         assert_eq!(outgoing.len(), 3, "only saved Mixer egresses are reconstructed");
         assert_eq!(
             state
@@ -2963,10 +2967,8 @@ mod tests {
         sources.sources[0].source_key = "source-one".into();
         sources.sources[1].source_key = "source-two".into();
         let target_snapshot = sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
-        let owned_output = TargetOutputDto::M3u(M3uTargetOutputDto {
-            filename: Some("mixer-owned.m3u".into()),
-            ..Default::default()
-        });
+        let owned_output =
+            TargetOutputDto::M3u(M3uTargetOutputDto { filename: Some("mixer-owned.m3u".into()), ..Default::default() });
         let mut state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
         let mixer = state
             .blocks
@@ -3001,7 +3003,9 @@ mod tests {
             )
             .expect("saved Mixer block")
             .id;
-        assert!(reloaded.connections.contains(&Connection { from: reloaded_mixer, to: target_block_id(&reloaded, "plain") }));
+        assert!(reloaded
+            .connections
+            .contains(&Connection { from: reloaded_mixer, to: target_block_id(&reloaded, "plain") }));
         assert!(reloaded.connections.iter().any(|edge| {
             edge.from == reloaded_mixer
                 && matches!(reloaded.get_block(edge.to).map(|block| &block.instance), Some(BlockInstance::Output(output)) if output.as_ref() == &owned_output)
