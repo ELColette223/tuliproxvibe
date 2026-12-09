@@ -87,4 +87,31 @@ mod tests {
         assert_eq!(saved["input_refs"][1]["source_key"], "source-b-key");
         assert_eq!(saved["input_refs"][1]["input_name"], "NAX");
     }
+
+    #[test]
+    fn mixer_targets_and_outputs_round_trip_and_legacy_configs_stay_unchanged() {
+        use crate::model::config::target::{M3uTargetOutputDto, TargetOutputDto};
+
+        let legacy: MixerDto = serde_json::from_str(r#"{"name":"Legacy"}"#).unwrap();
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        assert!(legacy_json.get("targets").is_none());
+        assert!(legacy_json.get("outputs").is_none());
+
+        let mixer: MixerDto = serde_json::from_value(serde_json::json!({
+            "name": "Sports Mix",
+            "targets": ["tvonhdbr", "jellyf2"],
+            "outputs": [{"type": "m3u", "filename": "mix.m3u"}]
+        }))
+        .expect("Mixer must deserialize the Targets it feeds and the Outputs it owns");
+        let m3u = TargetOutputDto::M3u(M3uTargetOutputDto {
+            filename: Some("mix.m3u".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(mixer.targets, ["tvonhdbr", "jellyf2"]);
+        assert_eq!(mixer.outputs, [m3u]);
+        let saved = serde_json::to_value(mixer).unwrap();
+        assert_eq!(saved["targets"], serde_json::json!(["tvonhdbr", "jellyf2"]));
+        assert_eq!(saved["outputs"][0]["type"], "m3u");
+        assert_eq!(saved["outputs"][0]["filename"], "mix.m3u");
+    }
 }
