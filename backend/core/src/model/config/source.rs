@@ -718,6 +718,8 @@ mod tests {
                 }],
                 categories: vec![MixerCategoryDto { name: "Sports".to_string(), channels: vec!["Sports".to_string()] }],
                 input_refs: Vec::new(),
+                targets: Vec::new(),
+                outputs: Vec::new(),
             }],
             targets: vec![ConfigTargetDto {
                 name: "target".to_string(),

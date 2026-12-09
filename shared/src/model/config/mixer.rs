@@ -1,5 +1,6 @@
 use crate::{
     defaults::{default_as_true, is_true},
+    model::config::target::TargetOutputDto,
     utils::arc_str_serde,
 };
 use std::sync::Arc;
@@ -16,6 +17,12 @@ pub struct MixerDto {
     pub categories: Vec<MixerCategoryDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input_refs: Vec<MixerInputRefDto>,
+    /// Names of the Targets this Mixer feeds (Mixer -> Target wires from the Source Editor canvas).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
+    /// Outputs owned by this Mixer (Mixer -> Output wires from the Source Editor canvas).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<TargetOutputDto>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash)]
@@ -34,6 +41,8 @@ impl Default for MixerDto {
             live: Vec::new(),
             categories: Vec::new(),
             input_refs: Vec::new(),
+            targets: Vec::new(),
+            outputs: Vec::new(),
         }
     }
 }
