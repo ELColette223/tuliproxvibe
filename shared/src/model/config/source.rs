@@ -103,7 +103,7 @@ impl SourcesConfigDto {
         let provider_names = self.prepare_providers()?;
         self.prepare_sources(include_computed, hdhr_config, &provider_names, templates_to_use)?;
         self.check_unique_target_names()?;
-        Ok(())
+        self.prepare_mixer_targets()
     }
 
     fn prepare_providers(&mut self) -> Result<HashSet<String>, TuliproxError> {
@@ -230,6 +230,30 @@ impl SourcesConfigDto {
                     return Err(TuliproxError::ConfigSource(format!("target names should be unique: {target_name}")));
                 }
                 seen_names.insert(target_name);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_mixer_targets(&mut self) -> Result<(), TuliproxError> {
+        let mut target_names = HashSet::<&str>::new();
+        let mut mixers = Vec::new();
+        for source in &mut self.sources {
+            target_names.extend(source.targets.iter().map(|target| target.name.as_str()));
+            mixers.extend(&mut source.mixers);
+        }
+        for mixer in mixers {
+            for target in &mut mixer.targets {
+                let name = target.trim();
+                if !target_names.contains(name) {
+                    return Err(TuliproxError::ConfigSource(format!(
+                        "Mixer '{}' references unknown Target '{name}'",
+                        mixer.name
+                    )));
+                }
+                if name.len() != target.len() {
+                    *target = name.to_owned();
+                }
             }
         }
         Ok(())
