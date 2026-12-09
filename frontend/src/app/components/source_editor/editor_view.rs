@@ -3098,8 +3098,9 @@ mod tests {
             ]
         }))
         .unwrap();
-        let target_names =
-            |sources: &SourcesConfigDto| sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
+        let target_names = |sources: &SourcesConfigDto| {
+            sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>()
+        };
         let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: sources.clone(), ..Default::default() }));
         let mixer = state
             .blocks
@@ -3110,9 +3111,8 @@ mod tests {
         state.connections.push(Connection { from: mixer, to: target_block_id(&state, "Target one") });
 
         let saved = editor_state_to_sources_config(&state).expect("an egress edit of a saved Mixer must save");
-        let mixer_names = |index: usize| {
-            saved.sources[index].mixers.iter().map(|mixer| mixer.name.as_str()).collect::<Vec<_>>()
-        };
+        let mixer_names =
+            |index: usize| saved.sources[index].mixers.iter().map(|mixer| mixer.name.as_str()).collect::<Vec<_>>();
         assert_eq!(mixer_names(0), ["Legacy mix"], "the Mixer must not be copied into another Source");
         assert_eq!(saved.sources[0].mixers[0].targets, Vec::<String>::new());
         assert_eq!(mixer_names(1), ["Other mix"]);
