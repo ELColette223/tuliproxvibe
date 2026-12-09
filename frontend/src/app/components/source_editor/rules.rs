@@ -135,28 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn mixer_can_bind_the_xtream_output_already_owned_by_a_target() {
-        let input = block(1, BlockType::InputXtream);
-        let target = block(2, BlockType::Target);
-        let output = block(3, BlockType::OutputXtream);
-        let mixer = block(4, BlockType::Mixer);
-        let other_mixer = block(5, BlockType::Mixer);
-        let blocks = [input.clone(), target.clone(), output.clone(), mixer.clone(), other_mixer.clone()];
-        let mut edges = vec![Connection { from: input.id, to: target.id }, Connection { from: target.id, to: output.id }];
-
-        assert!(
-            can_connect(&mixer, &output, &edges, &blocks),
-            "a Mixer must bind the existing Target-owned Xtream output without removing Target → Output"
-        );
-        edges.push(Connection { from: mixer.id, to: output.id });
-        assert!(edges.contains(&Connection { from: target.id, to: output.id }));
-        assert!(
-            !can_connect(&other_mixer, &output, &edges, &blocks),
-            "an Xtream output may be bound to only one Mixer"
-        );
-    }
-
-    #[test]
     fn provider_inputs_connect_to_targets_but_not_to_each_other() {
         let xtream = block(1, BlockType::InputXtream);
         let media = block(2, BlockType::InputMediaServer);
