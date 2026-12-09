@@ -1043,7 +1043,8 @@ fn persist_mixer_wires(sources_config: &mut SourcesConfigDto, editor_state: &Edi
     for mixer_block in editor_state.blocks.iter().filter(|block| block.block_type.is_mixer()) {
         let BlockInstance::Mixer { draft_id } = &mixer_block.instance else { continue };
         let loaded = mixer_block.loaded_id.and_then(|id| editor_state.loaded_mixers.get(&id));
-        let ingress_unchanged = loaded.is_some_and(|mixer| mixer.ingress == mixer_ingress(editor_state, mixer_block.id));
+        let ingress_unchanged =
+            loaded.is_some_and(|mixer| mixer.ingress == mixer_ingress(editor_state, mixer_block.id));
         let (owner_key, mixer_name) = draft_id
             .split_once(':')
             .ok_or_else(|| "Cannot save Mixer wires until the Mixer has a stable Source key and name.".to_owned())?;
