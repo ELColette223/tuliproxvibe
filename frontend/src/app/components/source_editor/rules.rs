@@ -159,13 +159,8 @@ mod tests {
             block(9, BlockType::OutputStrm),
             block(10, BlockType::OutputPlugin),
         ];
-        let mut blocks = vec![
-            input.clone(),
-            mixer.clone(),
-            other_mixer.clone(),
-            first_target.clone(),
-            second_target.clone(),
-        ];
+        let mut blocks =
+            vec![input.clone(), mixer.clone(), other_mixer.clone(), first_target.clone(), second_target.clone()];
         blocks.extend(outputs.iter().cloned());
         let mut edges = vec![Connection { from: input.id, to: mixer.id }];
 
