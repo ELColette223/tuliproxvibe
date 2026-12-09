@@ -3081,6 +3081,46 @@ mod tests {
         assert_eq!(saved_mixer.input_refs, [qualified]);
     }
 
+    #[test]
+    fn mixer_egress_is_saved_into_the_source_that_holds_the_mixer() {
+        // Sources built in memory may share an empty key, so the key prefix of a Mixer
+        // identity does not name its owner; the saved definition does.
+        let sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [
+                {"name": "one", "id": 1, "type": "xtream", "url": "https://one.example"},
+                {"name": "two", "id": 2, "type": "xtream", "url": "https://two.example"}
+            ],
+            "sources": [
+                {"inputs": ["one"], "targets": [{"name": "Target one", "output": [{"type": "xtream"}]}],
+                 "mixers": [{"name": "Legacy mix"}]},
+                {"inputs": ["two"], "targets": [{"name": "Target two", "output": [{"type": "m3u", "filename": "two.m3u"}]}],
+                 "mixers": [{"name": "Other mix"}]}
+            ]
+        }))
+        .unwrap();
+        let target_names =
+            |sources: &SourcesConfigDto| sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: sources.clone(), ..Default::default() }));
+        let mixer = state
+            .blocks
+            .iter()
+            .find(|block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == ":Other mix"))
+            .expect("saved Mixer block")
+            .id;
+        state.connections.push(Connection { from: mixer, to: target_block_id(&state, "Target one") });
+
+        let saved = editor_state_to_sources_config(&state).expect("an egress edit of a saved Mixer must save");
+        let mixer_names = |index: usize| {
+            saved.sources[index].mixers.iter().map(|mixer| mixer.name.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(mixer_names(0), ["Legacy mix"], "the Mixer must not be copied into another Source");
+        assert_eq!(saved.sources[0].mixers[0].targets, Vec::<String>::new());
+        assert_eq!(mixer_names(1), ["Other mix"]);
+        assert_eq!(saved.sources[1].mixers[0].targets, ["Target one"]);
+        assert!(saved.sources[1].mixers[0].input_refs.is_empty(), "an untouched legacy ingress stays implicit");
+        assert_eq!(target_names(&saved), target_names(&sources), "Targets are not changed by Mixer egress");
+    }
+
     fn target_block_id(state: &EditorState, name: &str) -> BlockId {
         state
             .blocks
