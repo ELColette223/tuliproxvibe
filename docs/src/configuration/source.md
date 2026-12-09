@@ -1494,20 +1494,24 @@ extra link: wiring one never changes existing Input → Target → Output connec
 Saving the canvas writes the wires into the Mixer's own definition and nowhere else:
 
 * `input_refs` stores Input → Mixer wires as one `source_key` and `input_name` pair per connected Input.
-* `targets` stores Mixer → Target wires by Target `name`.
+* `targets` stores Mixer → Target wires by Target `name`. Names can refer to Targets in any Source, and more than one
+  Mixer can reference the same Target. Configuration validation trims surrounding whitespace and rejects an unknown
+  name with `Mixer '<mixer>' references unknown Target '<target>'`. When editing the YAML by hand, update or remove
+  the reference in the same edit that renames or deletes the Target. Validation lives in `SourcesConfigDto::prepare`
+  in `shared/src/model/config/source.rs`.
 * `outputs` stores Mixer → Output definitions in wire order, using the same format as `targets[].output`.
 
 Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
 legacy wiring. When `targets` and `outputs` are absent or empty, no outgoing wires are drawn. The editor does not
-create a default Output. A `targets` entry whose Target no longer exists draws no wire and is removed at the next save.
+create a default Output.
 
 A Mixer input that was not rewired keeps its saved `input_refs` exactly, so an Input name shared by several Sources is
 never resolved again. A rewired input is resolved by Input name: the save is blocked when that name is listed by more
 than one Source or by none (`Cannot save Mixer wire for Input '<name>': its Source ownership is ambiguous.`).
 
-`targets` and `outputs` are stored and reloaded by the editor only. Processing, publication and QoS do not read them
-yet, so wiring a Mixer to a Target or to a direct Output does not change what that Target publishes. Today only the
-Target `mixer` selection changes processing.
+Processing, publication, and QoS do not use `targets` or `outputs` yet. A Mixer → Target wire does not change what
+that Target publishes, and a Mixer → Output wire does not publish an output. The legacy Target `mixer` selection
+still controls Mixer processing for that Target.
 
 Current editor limits: auto-layout does not position Mixer blocks or the Outputs wired to them, so after every graph
 reload they sit stacked at the canvas origin and must be dragged apart by hand. Double-clicking a Mixer block opens its
