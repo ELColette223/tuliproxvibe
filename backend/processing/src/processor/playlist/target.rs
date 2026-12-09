@@ -130,8 +130,8 @@ pub(crate) fn replace_live_with_mixer_catalog(
 }
 
 /// Stable cross-input identity for Mixer VOD and Series candidates.
-/// A positive TMDB ID wins. Without it, the fallback keeps enough metadata to
-/// avoid combining different films or episodes with the same display title.
+/// Episodes include season and episode numbers even when the TMDB ID is present:
+/// Xtream episodes can inherit the same ID from their parent series.
 pub(crate) fn mixer_media_identity(item: &PlaylistItem) -> Option<String> {
     let normalized_name = || {
         let name = item.header.get_name();
@@ -146,10 +146,12 @@ pub(crate) fn mixer_media_identity(item: &PlaylistItem) -> Option<String> {
             normalized_name().map(|name| format!("vod:title:{name}:{}", video.effective_year().unwrap_or_default()))
         }
         Some(StreamProperties::Episode(episode)) => {
+            let season = episode.season;
+            let number = episode.episode;
             if let Some(tmdb) = episode.tmdb.filter(|id| *id > 0) {
-                return Some(format!("episode:tmdb:{tmdb}"));
+                return Some(format!("episode:tmdb:{tmdb}:s{season:02}:e{number:02}"));
             }
-            normalized_name().map(|name| format!("episode:title:{name}:s{:02}:e{:02}", episode.season, episode.episode))
+            normalized_name().map(|name| format!("episode:title:{name}:s{season:02}:e{number:02}"))
         }
         Some(StreamProperties::Series(series)) => {
             if let Some(tmdb) = series.tmdb.filter(|id| *id > 0) {
