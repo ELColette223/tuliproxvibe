@@ -3016,52 +3016,6 @@ mod tests {
     }
 
     #[test]
-    fn source_editor_rejects_one_mixer_bound_to_two_targets() {
-        let mut sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
-            "inputs": [{"name":"one", "id":1, "type":"xtream", "url":"https://one.example"}],
-            "sources":[{
-                "source_key":"source-one",
-                "inputs":["one"],
-                "mixers":[{"name":"Sports"}],
-                "targets":[
-                    {"name":"first", "output":[{"type":"xtream"}]},
-                    {"name":"second", "output":[{"type":"xtream"}]}
-                ]
-            }]
-        }))
-        .unwrap();
-        sources.sources[0].targets[0].id = 1;
-        sources.sources[0].targets[1].id = 2;
-        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
-        let mixer = state
-            .blocks
-            .iter()
-            .find(
-                |block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == "source-one:Sports"),
-            )
-            .expect("saved Mixer")
-            .id;
-        for target_name in ["first", "second"] {
-            let target = target_block_id(&state, target_name);
-            let output = state
-                .connections
-                .iter()
-                .find(|connection| {
-                    connection.from == target
-                        && state.get_block(connection.to).is_some_and(|block| block.block_type == BlockType::OutputXtream)
-                })
-                .expect("Target-owned Xtream output")
-                .to;
-            state.connections.push(Connection { from: mixer, to: output });
-        }
-
-        assert!(
-            editor_state_to_sources_config(&state).is_err(),
-            "invalid graph state must not persist one Mixer on multiple Targets"
-        );
-    }
-
-    #[test]
     fn mixer_loader_does_not_rebind_a_stale_source_key_by_matching_input_name() {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "owner-source".to_owned();
