@@ -2890,13 +2890,13 @@ mod tests {
     }
 
     #[test]
-    fn loaded_mixer_is_a_canvas_block_with_input_and_output_wires() {
+    fn loaded_mixer_is_a_canvas_block_with_input_wires_and_no_synthetic_output() {
         let state = loaded_mixer_graph();
         let mixer = state.blocks.iter().find(|block| block.block_type.is_mixer()).expect("Mixer canvas block");
         let incoming = state.connections.iter().filter(|edge| edge.to == mixer.id).count();
         let outgoing = state.connections.iter().filter(|edge| edge.from == mixer.id).count();
         assert_eq!(incoming, 2, "Mixer should connect to both configured inputs");
-        assert_eq!(outgoing, 1, "Mixer should feed an Output canvas block");
+        assert_eq!(outgoing, 0, "an empty Mixer must not fabricate an Xtream Output block");
         assert!(state
             .blocks
             .iter()
@@ -2908,6 +2908,104 @@ mod tests {
             }),
             "the existing Input → Target publication edge remains"
         );
+    }
+
+    #[test]
+    fn saved_mixer_hydrates_target_and_owned_output_wires_without_changing_targets() {
+        let mut sources = mixer_sources();
+        sources.sources[0].source_key = "source-one".into();
+        sources.sources[1].source_key = "source-two".into();
+        let owned_output = TargetOutputDto::M3u(M3uTargetOutputDto {
+            filename: Some("mixer-owned.m3u".into()),
+            ..Default::default()
+        });
+        sources.sources[0].mixers[0].targets = vec!["plain".into(), "separate".into()];
+        sources.sources[0].mixers[0].outputs = vec![owned_output.clone()];
+        let target_snapshot = sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
+
+        let state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+        let mixer = state
+            .blocks
+            .iter()
+            .find(
+                |block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == "source-one:Sports"),
+            )
+            .expect("saved Mixer block")
+            .id;
+        let outgoing = state
+            .connections
+            .iter()
+            .filter(|edge| edge.from == mixer)
+            .map(|edge| state.get_block(edge.to).expect("Mixer edge endpoint"))
+            .collect::<Vec<_>>();
+
+        assert!(outgoing.iter().any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "plain")));
+        assert!(outgoing.iter().any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "separate")));
+        assert!(outgoing.iter().any(|block| matches!(&block.instance, BlockInstance::Output(output) if output.as_ref() == &owned_output)));
+        assert_eq!(outgoing.len(), 3, "only saved Mixer egresses are reconstructed");
+        assert_eq!(
+            state
+                .blocks
+                .iter()
+                .filter_map(|block| match &block.instance {
+                    BlockInstance::Target(target) => Some(target.as_ref().clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            target_snapshot.into_iter().flatten().collect::<Vec<_>>(),
+            "Mixer hydration must not change Target DTOs"
+        );
+    }
+
+    #[test]
+    fn mixer_target_and_output_edges_persist_and_reload_without_changing_targets() {
+        let mut sources = mixer_sources();
+        sources.sources[0].source_key = "source-one".into();
+        sources.sources[1].source_key = "source-two".into();
+        let target_snapshot = sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
+        let owned_output = TargetOutputDto::M3u(M3uTargetOutputDto {
+            filename: Some("mixer-owned.m3u".into()),
+            ..Default::default()
+        });
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+        let mixer = state
+            .blocks
+            .iter()
+            .find(
+                |block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == "source-one:Sports"),
+            )
+            .expect("saved Mixer block")
+            .id;
+        let output_id = state.next_id;
+        state.next_id += 1;
+        state.blocks.push(create_block(
+            output_id,
+            BlockType::OutputM3u,
+            BlockInstance::Output(Rc::new(owned_output.clone())),
+        ));
+        state.connections.push(Connection { from: mixer, to: target_block_id(&state, "plain") });
+        state.connections.push(Connection { from: mixer, to: output_id });
+
+        let saved = editor_state_to_sources_config(&state).expect("Mixer egress save should succeed");
+        let saved_mixer = saved.sources[0].mixers.iter().find(|mixer| mixer.name == "Sports").expect("saved Mixer");
+        assert_eq!(saved_mixer.targets, ["plain"]);
+        assert_eq!(saved_mixer.outputs, [owned_output.clone()]);
+        assert_eq!(saved.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>(), target_snapshot);
+
+        let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved, ..Default::default() }));
+        let reloaded_mixer = reloaded
+            .blocks
+            .iter()
+            .find(
+                |block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == "source-one:Sports"),
+            )
+            .expect("saved Mixer block")
+            .id;
+        assert!(reloaded.connections.contains(&Connection { from: reloaded_mixer, to: target_block_id(&reloaded, "plain") }));
+        assert!(reloaded.connections.iter().any(|edge| {
+            edge.from == reloaded_mixer
+                && matches!(reloaded.get_block(edge.to).map(|block| &block.instance), Some(BlockInstance::Output(output)) if output.as_ref() == &owned_output)
+        }));
     }
 
     fn target_block_id(state: &EditorState, name: &str) -> BlockId {
