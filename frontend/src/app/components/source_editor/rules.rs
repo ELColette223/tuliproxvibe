@@ -24,8 +24,7 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
     let feeds_mixer = from_block.block_type == BlockType::InputXtream && to_is_mixer;
     // A Mixer is an extra link between a server and its destinations: it feeds
     // Targets and Outputs like an Input does and never takes a Target's place.
-    let feeds_target =
-        (from_block.block_type.is_input() || from_is_mixer) && to_block.block_type.is_target();
+    let feeds_target = (from_block.block_type.is_input() || from_is_mixer) && to_block.block_type.is_target();
     let feeds_output = (from_is_target || from_is_mixer) && to_is_output;
     if !(feeds_mixer || feeds_target || feeds_output) {
         return false;
