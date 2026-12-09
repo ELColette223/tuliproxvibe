@@ -3018,10 +3018,7 @@ mod tests {
         sources.sources[0].source_key = "source-one".into();
         sources.sources[1].source_key = "source-two".into();
         // Both Sources list "first"; the saved ingress names the one that owns it.
-        let qualified = shared::model::MixerInputRefDto {
-            source_key: "source-two".into(),
-            input_name: "first".into(),
-        };
+        let qualified = shared::model::MixerInputRefDto { source_key: "source-two".into(), input_name: "first".into() };
         sources.sources[0].mixers[0].input_refs = vec![qualified.clone()];
         let mut state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
         let mixer = state
@@ -3034,8 +3031,8 @@ mod tests {
             .id;
         state.connections.push(Connection { from: mixer, to: target_block_id(&state, "separate") });
 
-        let saved = editor_state_to_sources_config(&state)
-            .expect("an egress-only edit must save with shared Input names");
+        let saved =
+            editor_state_to_sources_config(&state).expect("an egress-only edit must save with shared Input names");
         let saved_mixer = &saved.sources[0].mixers[0];
         assert_eq!(saved_mixer.targets, ["separate"]);
         // The ingress was not edited, so its qualified reference is kept as saved.
