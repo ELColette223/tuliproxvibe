@@ -584,6 +584,8 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
     }
 
     // Allocate Mixer blocks after all publication paths so their presence does not renumber Targets.
+    // Mixer egress is hydrated only from its saved Targets and Outputs; no synthetic output is created.
+    let mut mixer_target_edges = Vec::<(BlockId, String)>::new();
     for (source_index, source) in base.sources.sources.iter().enumerate() {
         for mixer in &source.mixers {
             let mixer_id = current_id;
@@ -608,14 +610,21 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
                 mixer.input_refs.clone()
             };
             mixer_input_edges.extend(input_refs.into_iter().map(|input_ref| (mixer_id, input_ref)));
-            let output_id = current_id;
-            current_id += 1;
-            gen_blocks.push(create_block(
-                output_id,
-                BlockType::OutputXtream,
-                BlockInstance::Output(Rc::new(TargetOutputDto::Xtream(XtreamTargetOutputDto::default()))),
-            ));
-            gen_connections.push(Connection { from: mixer_id, to: output_id });
+            mixer_target_edges.extend(mixer.targets.iter().cloned().map(|target_name| (mixer_id, target_name)));
+            for output in &mixer.outputs {
+                let (block_instance, block_type) = create_output_instance(output);
+                let output_id = current_id;
+                current_id += 1;
+                gen_blocks.push(create_block(output_id, block_type, block_instance));
+                gen_connections.push(Connection { from: mixer_id, to: output_id });
+            }
+        }
+    }
+    for (mixer_id, target_name) in mixer_target_edges {
+        if let Some(target) = gen_blocks.iter().find(|block| {
+            matches!(&block.instance, BlockInstance::Target(target) if target.name == target_name)
+        }) {
+            gen_connections.push(Connection { from: mixer_id, to: target.id });
         }
     }
 
@@ -987,17 +996,50 @@ fn mixer_owner_and_name<'a>(
     })
 }
 
-fn persist_mixer_input_refs(sources_config: &mut SourcesConfigDto, editor_state: &EditorState) -> Result<(), String> {
+/// Resolve the Inputs a Mixer is wired to as qualified references. An Input name
+/// shared by several Sources is ambiguous and fails the save instead of guessing.
+fn mixer_input_refs_for_save(
+    sources_config: &SourcesConfigDto,
+    editor_state: &EditorState,
+    mixer: BlockId,
+) -> Result<Vec<shared::model::MixerInputRefDto>, String> {
+    let mut input_refs = Vec::new();
+    for connection in editor_state.connections.iter().filter(|connection| connection.to == mixer) {
+        let input_block = editor_state
+            .get_block(connection.from)
+            .ok_or_else(|| "Mixer wire has a missing Input block.".to_owned())?;
+        let BlockInstance::Input(input) = &input_block.instance else {
+            return Err("Mixer wires can only reference Input blocks.".to_owned());
+        };
+        let owners =
+            sources_config.sources.iter().filter(|source| source.inputs.contains(&input.name)).collect::<Vec<_>>();
+        if owners.len() != 1 {
+            return Err(format!(
+                "Cannot save Mixer wire for Input '{}': its Source ownership is ambiguous.",
+                input.name
+            ));
+        }
+        input_refs.push(shared::model::MixerInputRefDto {
+            source_key: owners[0].source_key.clone(),
+            input_name: input.name.clone(),
+        });
+    }
+    input_refs.sort_by(|left, right| {
+        left.source_key.cmp(&right.source_key).then_with(|| left.input_name.cmp(&right.input_name))
+    });
+    input_refs.dedup();
+    Ok(input_refs)
+}
+
+/// Save the canvas wires of every Mixer into its definition. Egress is always written;
+/// an ingress the user did not edit keeps the references exactly as they were loaded.
+fn persist_mixer_wires(sources_config: &mut SourcesConfigDto, editor_state: &EditorState) -> Result<(), String> {
     for mixer_block in editor_state.blocks.iter().filter(|block| block.block_type.is_mixer()) {
         let BlockInstance::Mixer { draft_id } = &mixer_block.instance else { continue };
-        if mixer_block
+        let ingress_unchanged = mixer_block
             .loaded_id
             .and_then(|id| editor_state.loaded_mixer_inputs.get(&id))
-            .is_some_and(|original| *original == mixer_ingress(editor_state, mixer_block.id))
-        {
-            // Legacy implicit wires and existing qualified refs retain their exact DTO representation.
-            continue;
-        }
+            .is_some_and(|original| *original == mixer_ingress(editor_state, mixer_block.id));
         let (owner_key, mixer_name) = draft_id
             .split_once(':')
             .ok_or_else(|| "Cannot save Mixer wires until the Mixer has a stable Source key and name.".to_owned())?;
@@ -1006,38 +1048,37 @@ fn persist_mixer_input_refs(sources_config: &mut SourcesConfigDto, editor_state:
             .iter()
             .position(|source| source.source_key == owner_key)
             .ok_or_else(|| format!("Cannot save Mixer '{mixer_name}': its owning Source key no longer exists."))?;
-        let mut input_refs = Vec::new();
-        for connection in editor_state.connections.iter().filter(|connection| connection.to == mixer_block.id) {
-            let input_block = editor_state
-                .get_block(connection.from)
-                .ok_or_else(|| "Mixer wire has a missing Input block.".to_owned())?;
-            let BlockInstance::Input(input) = &input_block.instance else {
-                return Err("Mixer wires can only reference Input blocks.".to_owned());
-            };
-            let owners =
-                sources_config.sources.iter().filter(|source| source.inputs.contains(&input.name)).collect::<Vec<_>>();
-            if owners.len() != 1 {
-                return Err(format!(
-                    "Cannot save Mixer wire for Input '{}': its Source ownership is ambiguous.",
-                    input.name
-                ));
+        let mut targets = Vec::new();
+        let mut outputs = Vec::new();
+        for connection in editor_state.connections.iter().filter(|connection| connection.from == mixer_block.id) {
+            match editor_state.get_block(connection.to).map(|block| &block.instance) {
+                Some(BlockInstance::Target(target)) => targets.push(target.name.clone()),
+                Some(BlockInstance::Output(output)) => outputs.push(output.as_ref().clone()),
+                _ => return Err("A Mixer may only feed Target or Output blocks.".to_owned()),
             }
-            input_refs.push(shared::model::MixerInputRefDto {
-                source_key: owners[0].source_key.clone(),
-                input_name: input.name.clone(),
-            });
         }
-        input_refs.sort_by(|left, right| {
-            left.source_key.cmp(&right.source_key).then_with(|| left.input_name.cmp(&right.input_name))
-        });
-        input_refs.dedup();
+        targets.sort();
+        targets.dedup();
+        let has_saved_mixer = sources_config.sources[owner_index].mixers.iter().any(|mixer| mixer.name == mixer_name);
+        let input_refs = if ingress_unchanged && has_saved_mixer {
+            // Legacy implicit wires and existing qualified refs retain their exact DTO representation.
+            None
+        } else {
+            Some(mixer_input_refs_for_save(sources_config, editor_state, mixer_block.id)?)
+        };
         let owner = &mut sources_config.sources[owner_index];
         if let Some(mixer) = owner.mixers.iter_mut().find(|mixer| mixer.name == mixer_name) {
-            mixer.input_refs = input_refs;
+            if let Some(input_refs) = input_refs {
+                mixer.input_refs = input_refs;
+            }
+            mixer.targets = targets;
+            mixer.outputs = outputs;
         } else {
             owner.mixers.push(shared::model::MixerDto {
                 name: mixer_name.to_owned(),
-                input_refs,
+                input_refs: input_refs.unwrap_or_default(),
+                targets,
+                outputs,
                 ..Default::default()
             });
         }
@@ -1047,7 +1088,7 @@ fn persist_mixer_input_refs(sources_config: &mut SourcesConfigDto, editor_state:
 
 fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesConfigDto, String> {
     let mut sources_config = editor_state.loaded_config.as_ref().map(|cfg| cfg.sources.clone()).unwrap_or_default();
-    persist_mixer_input_refs(&mut sources_config, editor_state)?;
+    persist_mixer_wires(&mut sources_config, editor_state)?;
     let mut gen_sources = Vec::new();
     let mut gen_inputs = Vec::new();
 
