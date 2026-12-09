@@ -382,6 +382,10 @@ pub struct ConfigMixer {
     pub enabled: bool,
     pub live: Vec<shared::model::MixerLiveChannelDto>,
     pub categories: Vec<shared::model::MixerCategoryDto>,
+    /// Qualified input wires from the canvas, in configuration order.
+    pub input_refs: Vec<shared::model::MixerInputRefDto>,
+    /// Target destinations from the canvas, independent of the legacy Target binding.
+    pub targets: Vec<String>,
 }
 
 impl From<&MixerDto> for ConfigMixer {
@@ -391,6 +395,8 @@ impl From<&MixerDto> for ConfigMixer {
             enabled: dto.enabled,
             live: dto.live.clone(),
             categories: dto.categories.clone(),
+            input_refs: dto.input_refs.clone(),
+            targets: dto.targets.clone(),
         }
     }
 }
