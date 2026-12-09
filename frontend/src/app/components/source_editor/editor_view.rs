@@ -188,6 +188,11 @@ struct ProtectedSource {
 
 type MixerIngress = (Option<BlockId>, std::sync::Arc<str>);
 
+struct LoadedMixer {
+    source_index: usize,
+    ingress: Vec<MixerIngress>,
+}
+
 struct EditorState {
     source_revision: Option<String>,
     // Accepted provider metadata advances with the revision; Mixer membership stays frozen.
@@ -195,7 +200,7 @@ struct EditorState {
     address_epoch: u64,
     loaded_config: Option<Rc<AppConfigDto>>,
     // Original canvas addresses are session-local; never serialize them as Mixer endpoints.
-    loaded_mixer_inputs: HashMap<BlockId, Vec<MixerIngress>>,
+    loaded_mixers: HashMap<BlockId, LoadedMixer>,
     protected_sources: Vec<ProtectedSource>,
     canvas_offset: Position,
     zoom_factor: f32,
@@ -221,7 +226,7 @@ impl Default for EditorState {
             accepted_providers: None,
             address_epoch: 0,
             loaded_config: None,
-            loaded_mixer_inputs: HashMap::new(),
+            loaded_mixers: HashMap::new(),
             protected_sources: Vec::new(),
             canvas_offset: (0.0f32, 0.0f32),
             zoom_factor: 1.0,
@@ -586,10 +591,12 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
     // Allocate Mixer blocks after all publication paths so their presence does not renumber Targets.
     // Mixer egress is hydrated only from its saved Targets and Outputs; no synthetic output is created.
     let mut mixer_target_edges = Vec::<(BlockId, String)>::new();
+    let mut mixer_owners = Vec::new();
     for (source_index, source) in base.sources.sources.iter().enumerate() {
         for mixer in &source.mixers {
             let mixer_id = current_id;
             current_id += 1;
+            mixer_owners.push((mixer_id, source_index));
             gen_blocks.push(create_block(
                 mixer_id,
                 BlockType::Mixer,
@@ -685,11 +692,9 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
         next_id: current_id,
         ..EditorState::default()
     };
-    state.loaded_mixer_inputs = state
-        .blocks
-        .iter()
-        .filter(|block| block.block_type.is_mixer())
-        .map(|block| (block.id, mixer_ingress(&state, block.id)))
+    state.loaded_mixers = mixer_owners
+        .into_iter()
+        .map(|(id, source_index)| (id, LoadedMixer { source_index, ingress: mixer_ingress(&state, id) }))
         .collect();
     state
 }
@@ -1037,17 +1042,16 @@ fn mixer_input_refs_for_save(
 fn persist_mixer_wires(sources_config: &mut SourcesConfigDto, editor_state: &EditorState) -> Result<(), String> {
     for mixer_block in editor_state.blocks.iter().filter(|block| block.block_type.is_mixer()) {
         let BlockInstance::Mixer { draft_id } = &mixer_block.instance else { continue };
-        let ingress_unchanged = mixer_block
-            .loaded_id
-            .and_then(|id| editor_state.loaded_mixer_inputs.get(&id))
-            .is_some_and(|original| *original == mixer_ingress(editor_state, mixer_block.id));
+        let loaded = mixer_block.loaded_id.and_then(|id| editor_state.loaded_mixers.get(&id));
+        let ingress_unchanged = loaded.is_some_and(|mixer| mixer.ingress == mixer_ingress(editor_state, mixer_block.id));
         let (owner_key, mixer_name) = draft_id
             .split_once(':')
             .ok_or_else(|| "Cannot save Mixer wires until the Mixer has a stable Source key and name.".to_owned())?;
-        let owner_index = sources_config
-            .sources
-            .iter()
-            .position(|source| source.source_key == owner_key)
+        // The saved block's owner comes from the original snapshot, not a key lookup:
+        // unprepared Sources may share an empty key.
+        let owner_index = loaded
+            .map(|mixer| mixer.source_index)
+            .or_else(|| sources_config.sources.iter().position(|source| source.source_key == owner_key))
             .ok_or_else(|| format!("Cannot save Mixer '{mixer_name}': its owning Source key no longer exists."))?;
         let mut targets = Vec::new();
         let mut outputs = Vec::new();
