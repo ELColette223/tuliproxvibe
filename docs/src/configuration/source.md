@@ -1373,9 +1373,10 @@ sources:
 ### 3.2 Mixer contract (`mixers`)
 
 `mixers` is a source-local `source.yml` setting. It records named live mixes, their ordered input/stream candidates,
-and custom categories without replacing a Target's output configuration. A Target selects a Mixer by name using `mixer`.
-The [Mixer checkout](../operator/mixer-checkout.md) previews a new local draft; it does not change these saved settings
-or run the internal probe.
+and custom categories without replacing a Target's output configuration. The legacy Target `mixer` setting selects a
+Mixer by name and is separate from [Mixer canvas wiring](#mixer-canvas-wiring).
+The [Mixer checkout](../operator/mixer-checkout.md) edits a local draft; only **Save** changes saved settings and only an
+explicit **Test candidate** action runs the probe.
 
 ```yaml
 sources:
@@ -1462,18 +1463,57 @@ The Source Editor keeps a Mixer-bearing Source together when you edit its Target
 input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A Source that
 already had no Targets stays in its original order. A separate Source with the same inputs stays separate. Sources
 without Mixers still save as one Source per Target. A Mixer checkout builds one Live catalog column for every Input
-connected to that Mixer, including Inputs owned by different Sources; an unconnected Input is not selectable. Existing
-Mixer wires are compared with the loaded graph so saving an unrelated Source setting does not serialize new Input references
-for an unchanged legacy Mixer.
+connected to that Mixer, including Inputs owned by different Sources. A candidate must name an Input connected to the
+Mixer. Checkout currently saves candidates only from Inputs also listed in the Mixer's owning Source. Saving unrelated
+Source settings does not rewrite unchanged Mixer input references.
 
 Save is blocked if you change a protected Target's input connections, rename or replace any of the Source's original
-input blocks, delete its last original Target, or duplicate a Mixer-bound Target. Reusing the original input name on a
-new block does not restore the original connection. Correct the graph before saving; use `source.yml` for deliberate
-changes to Mixer definitions or bindings.
+input blocks, or duplicate a legacy Mixer-bound Target. Reusing the original input name on a new block does not restore
+its connection. If no original Target remains on a protected Source, save retains the original Targets rather than
+reassigning them to another Source. Use `source.yml` for deliberate changes to legacy Target bindings.
 
 A graph reload or block deletion closes open edit forms; reopen the form on the current block. In Setup, the Sources
 step waits for the server draft before enabling editing or Next. A delivered empty draft is valid for a fresh install.
 An invalid edit blocks forward navigation until corrected or until you leave the Sources step and discard the invalid edit.
+
+#### Mixer canvas wiring
+
+> Findable terms: Mixer block, Mixer wire, canvas, `input_refs`, `targets`, `outputs`, Source Editor, Xtream input tile.
+
+The Source Editor draws every saved Mixer as a canvas block between servers and their destinations. The Mixer is an
+extra link: wiring one never changes existing Input → Target → Output connections, Target settings, or the Target
+`mixer` selection described above.
+
+- **Input port:** accepts only the Xtream input tile, which covers Xtream and Xtream Batch inputs. Jellyfin and Emby
+  inputs, Targets, Outputs, and other Mixers cannot feed a Mixer.
+- **Output port:** connects to Target blocks and to Output blocks of every type. One Mixer may feed several Targets and
+  several Outputs at once, as an Input feeds several Targets. An Output block keeps a single upstream, so it is fed
+  either by a Target or by a Mixer. A Mixer has the same per-type Output limits as a Target: one Xtream, one M3U, one
+  HDHomeRun, and up to four STRM.
+
+Saving the canvas writes the wires into the Mixer's own definition and nowhere else:
+
+| Mixer field  | Saved from           | Content                                                                      |
+| :----------- | :------------------- | :--------------------------------------------------------------------------- |
+| `input_refs` | Input → Mixer wires  | One `source_key` + `input_name` pair per connected Input.                    |
+| `targets`    | Mixer → Target wires | Names of the fed Targets, matched by Target `name`.                           |
+| `outputs`    | Mixer → Output wires | Output definitions in wire order, in the same format as `targets[].output`.  |
+
+Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
+legacy wiring. When `targets` and `outputs` are absent or empty, no outgoing wires are drawn. The editor does not
+create a default Output. A `targets` entry whose Target no longer exists draws no wire and is removed at the next save.
+
+A Mixer input that was not rewired keeps its saved `input_refs` exactly, so an Input name shared by several Sources is
+never resolved again. A rewired input is resolved by Input name: the save is blocked when that name is listed by more
+than one Source or by none (`Cannot save Mixer wire for Input '<name>': its Source ownership is ambiguous.`).
+
+`targets` and `outputs` are stored and reloaded by the editor only. Processing, publication and QoS do not read them
+yet, so wiring a Mixer to a Target or to a direct Output does not change what that Target publishes. Today only the
+Target `mixer` selection changes processing.
+
+Current editor limits: auto-layout does not position Mixer blocks or the Outputs wired to them, so after every graph
+reload they sit stacked at the canvas origin and must be dragged apart by hand. Double-clicking a Mixer block opens its
+checkout only while the canvas has no unsaved changes.
 
 ### 3.3 `targets`
 

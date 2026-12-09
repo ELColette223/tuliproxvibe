@@ -109,14 +109,16 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 ### Mixer checkout draft
 
-[Mixer checkout](operator/mixer-checkout.md) belongs to a panel separate from the Source Editor canvas, not the Home menu
-or a Target form. The panel lists every Source and its saved Mixers, and opens `MixerCheckoutView` with that Source's index
-and optional existing Mixer index. The in-memory `MixerCheckoutDraft` uses only the current Source's registered inputs.
-The Mixer is a new component between a Source and its inputs; it is not a Target or graph node. Target canvas blocks and
-their Input → Target → Output connections remain independent and untouched by opening or saving a Mixer. For a selected
-input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without
-Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view generation so stale responses and
-picker actions cannot replace the current catalog. Reviewing a draft does not write configuration.
+[Mixer checkout](operator/mixer-checkout.md) opens from a Mixer block on the Source Editor canvas, not from the Home menu
+or a Target form. `SourceMixerPanel` (`frontend/src/app/components/source_editor/mixer_panel.rs`) is an overlay keyed by
+the selected block's `draft_id`; it mounts `MixerCheckoutView` with the owning Source's index, the saved `MixerDto` when
+the Mixer already exists, and the names of the Inputs wired into the block. The in-memory `MixerCheckoutDraft` starts
+from that Source and DTO. The Mixer is a canvas node between servers and their destinations, never a Target: Target
+canvas blocks and their Input → Target → Output connections remain independent and untouched by opening or saving a
+Mixer. For a selected input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with
+`PlaylistRequest::Input`, without Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view
+generation so stale responses and picker actions cannot replace the current catalog. Reviewing a draft does not write
+configuration.
 
 * Start with the selected Source's identity and allowed input names plus a `MixerDto`. Existing Mixer edits retain their
   original name so Target bindings cannot be broken by renames; adding a Mixer starts with a blank name. The draft starts
@@ -148,11 +150,15 @@ picker actions cannot replace the current catalog. Reviewing a draft does not wr
   `Rc<AppConfigDto>`. `ConfigContext` must propagate a refreshed snapshot even if its values compare equal, so the
   view can check each revision against the right snapshot.
 
-The Source Editor Mixer panel in `frontend/src/app/components/source_editor/mixer_panel.rs` is separate from the Target
-graph and is keyed by the selected Source index. It contains no canvas node and creates no graph edge. Its checkout is
-mounted outside the canvas, so a Source's Target blocks remain visible, independently selectable/editable and wired
-Input → Target → Output while the Mixer panel opens or saves. Mixer configuration is saved only to that Source's Mixer
-list; Target DTOs, bindings and output edges are retained.
+Mixer canvas wiring is persisted by the same editor; the operator contract is
+[Mixer canvas wiring](configuration/source.md#mixer-canvas-wiring). `can_connect` in
+`frontend/src/app/components/source_editor/rules.rs` holds the connection rules (Xtream input tile → Mixer; Mixer → Target
+and every Output type). `load_editor_graph` in `editor_view.rs` rebuilds Mixer wires from `input_refs`, `targets` and
+`outputs` and creates no default Output. `persist_mixer_wires` writes them back on save: `targets` and `outputs` always,
+`input_refs` when the ingress changes, through `mixer_input_refs_for_save`. The `loaded_mixers` snapshot maps the
+original canvas ID to the owning Source index and original ingress, so neither reindexing blocks nor empty legacy
+Source keys redirect egress edits to another Source. The snapshot is not serialized. Mixer wires never write a
+Target DTO or the legacy Target `mixer` field. Checkout **Save** writes only that Source's Mixer list.
 
 The four-step checkout is `frontend/src/app/components/mixer_checkout/`; its per-input saved Live catalogs load lazily,
 cache per input for the draft, and cap rendered rows at 1,000. The model and unit tests are in

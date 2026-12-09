@@ -2,10 +2,11 @@
 
 > Findable terms: Mixer, Source, saved Live catalog, ordered candidates, stable stream ID, probe, TTFF, explicit save.
 
-Open **Sources** and find the Source by its inputs in the Mixer panel. Choose **Add Mixer** to create its first Mixer,
-or edit one of its saved Mixers. The Mixer is a new component between that Source and its inputs. The checkout uses only inputs belonging to that Source.
-You do not select a Target or connect anything on the canvas: the Input → Target → Output graph is for publication, not for
-configuring Mixers.
+In **Sources**, double-click a saved Mixer block to open its checkout. The checkout does not select a Target; the
+Source Editor saves the [Mixer canvas wiring](../configuration/source.md#mixer-canvas-wiring) separately.
+
+The canvas has a **Mixer** tile for adding blocks, but checkout currently requires a canvas with no unsaved changes.
+A newly placed and wired block cannot yet open checkout. Existing Mixers can be edited after loading a saved configuration.
 Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog. Only **Save** writes the Mixer draft.
 
 ## Review and save a draft in four steps
@@ -16,7 +17,8 @@ Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog
    load lazily and stay cached while the draft is open. Candidates are listed in the order added;
    the exact input and stable stream ID identify each one. Two inputs may carry the same ID without conflict. Remove
    an entry and add it again to change its position. An empty catalog and a failed read are shown separately; retry a
-   failed read without changing any playlist.
+   failed read without changing any playlist. Checkout currently saves candidates only from inputs that are also listed
+   in the Mixer's owning Source.
 2. **Categories**: Optionally name a category and assign channels from the draft. If you go back and rename or remove
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
 3. **Test**: No probe runs automatically. To measure one candidate, select **Test candidate**. This requires web
