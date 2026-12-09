@@ -81,6 +81,88 @@ async fn ordinary_update_fixture(root: &Path, target: &Arc<ConfigTarget>) -> Pla
     ctx
 }
 
+#[tokio::test]
+async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_input() {
+    use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
+    use tuliprox_core::model::ConfigMixer;
+    use tuliprox_repository::load_m3u_target_storage;
+
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = processing_context(temp.path());
+    let mut inputs = Vec::new();
+    for (id, name, stream_id) in [(1, "direct", 100), (2, "remote", 200)] {
+        let mut input = test_input(
+            "http://127.0.0.1:0",
+            ConfigInputUpdateQualityDto::default(),
+            3600,
+            &[XtreamCluster::Video, XtreamCluster::Series],
+        );
+        let configured = Arc::make_mut(&mut input);
+        configured.id = id;
+        configured.name = name.intern();
+        let mut group = baseline_group_with_count(XtreamCluster::Live, 1, name, stream_id, 1);
+        let header = &mut group.channels[0].header;
+        header.input_name = Arc::clone(&input.name);
+        header.gen_uuid();
+        let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+        assert!(error.is_none(), "could not seed {name}: {error:?}");
+        seed_valid_cluster_cache(&ctx, &input).await;
+        inputs.push(input);
+    }
+
+    let target = |id, name: &str| {
+        let mut target = xtream_target(false);
+        let dto = Arc::make_mut(&mut target);
+        dto.id = id;
+        dto.name = name.into();
+        dto.output = vec![TargetOutput::M3u(M3uTargetOutput {
+            filename: Some(format!("{name}.m3u")),
+            include_type_in_url: false,
+            mask_redirect_url: false,
+            filter: None,
+        })];
+        target
+    };
+    let mixed = target(1, "mixed");
+    let plain = target(2, "plain");
+    let mixer = ConfigMixer::from(&MixerDto {
+        name: "Remote Mix".into(),
+        live: vec![MixerLiveChannelDto {
+            name: "Mixed channel".into(),
+            candidates: vec![MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() }],
+        }],
+        input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: "remote".into() }],
+        targets: vec![mixed.name.clone()],
+        ..Default::default()
+    });
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        inputs,
+        sources: vec![
+            ConfigSource { inputs: vec!["direct".into()], targets: vec![mixed.clone(), plain.clone()] },
+            ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() },
+        ],
+        mixers: vec![Vec::new(), vec![mixer]],
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "fixture inputs and Targets should process: {errors:?}");
+    let direct_item = ("direct-0", "direct", "100");
+    for (target, expected) in [
+        (&plain, vec![direct_item]),
+        (&mixed, vec![("Mixed channel", "remote", "200"), direct_item]),
+    ] {
+        let stored = load_m3u_target_storage(&ctx.config, target).await.unwrap();
+        let mut items = stored
+            .iter()
+            .map(|(_, item)| (item.name.as_ref(), item.input_name.as_ref(), item.input_stream_id.as_ref()))
+            .collect::<Vec<_>>();
+        items.sort_unstable();
+        assert_eq!(items, expected, "{} output", target.name);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn ordinary_update_timeout_drains_the_m3u_cache_publication() {
     use tuliprox_repository::{get_target_id_mapping_file, get_target_storage_path, load_m3u_target_storage};
