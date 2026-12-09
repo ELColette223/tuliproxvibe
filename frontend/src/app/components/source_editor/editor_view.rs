@@ -3038,7 +3038,7 @@ mod tests {
         let saved = editor_state_to_sources_config(&state).expect("Mixer egress save should succeed");
         let saved_mixer = saved.sources[0].mixers.iter().find(|mixer| mixer.name == "Sports").expect("saved Mixer");
         assert_eq!(saved_mixer.targets, ["plain"]);
-        assert_eq!(saved_mixer.outputs, [owned_output.clone()]);
+        assert_eq!(saved_mixer.outputs.as_slice(), std::slice::from_ref(&owned_output));
         assert_eq!(saved.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>(), target_snapshot);
 
         let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved, ..Default::default() }));
