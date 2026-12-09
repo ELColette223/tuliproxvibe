@@ -149,10 +149,9 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
     let (_, errors) = process_sources(&ctx).await;
     assert!(errors.is_empty(), "fixture inputs and Targets should process: {errors:?}");
     let direct_item = ("direct-0", "direct", "100");
-    for (target, expected) in [
-        (&plain, vec![direct_item]),
-        (&mixed, vec![("Mixed channel", "remote", "200"), direct_item]),
-    ] {
+    for (target, expected) in
+        [(&plain, vec![direct_item]), (&mixed, vec![("Mixed channel", "remote", "200"), direct_item])]
+    {
         let stored = load_m3u_target_storage(&ctx.config, target).await.unwrap();
         let mut items = stored
             .iter()
