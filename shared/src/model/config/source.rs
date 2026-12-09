@@ -298,6 +298,36 @@ sources:
     }
 
     #[test]
+    fn mixer_target_wires_must_reference_existing_targets_across_sources() {
+        let mut sources: SourcesConfigDto = serde_saphyr::from_str(
+            r"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: https://provider.example
+    username: fixture-user
+    password: fixture-password
+sources:
+  - inputs: [provider-a]
+    targets: [{name: Local TV, output: [{type: xtream}]}]
+    mixers: [{name: Sports Mix, targets: [Local TV, ' Remote TV ']}]
+  - inputs: [provider-a]
+    targets: [{name: Remote TV, output: [{type: m3u}]}]
+    mixers: [{name: Second Mix, targets: [Remote TV]}]
+",
+        )
+        .unwrap();
+        sources.prepare(false, None, None).expect("Mixers can feed multiple Targets and share a destination");
+        assert!(sources.sources.iter().flat_map(|source| &source.targets).all(|target| target.mixer.is_none()));
+        let target_refs = sources.sources[0].mixers[0].targets.clone();
+
+        sources.sources[0].mixers[0].targets.push("Missing TV".to_owned());
+        let error = sources.prepare(false, None, None).expect_err("a Mixer wire cannot point to a missing Target");
+        assert!(error.to_string().contains("Mixer 'Sports Mix' references unknown Target 'Missing TV'"), "{error}");
+        assert_eq!(target_refs, ["Local TV", "Remote TV"], "trim wire endpoints the same way as Target names");
+    }
+
+    #[test]
     fn mixer_source_yaml_round_trips_without_replacing_target_output() {
         let yaml = r#"
 inputs:
