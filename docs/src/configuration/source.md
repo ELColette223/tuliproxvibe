@@ -1484,20 +1484,18 @@ The Source Editor draws every saved Mixer as a canvas block between servers and 
 extra link: wiring one never changes existing Input → Target → Output connections, Target settings, or the Target
 `mixer` selection described above.
 
-- **Input port:** accepts only the Xtream input tile, which covers Xtream and Xtream Batch inputs. Jellyfin and Emby
+* **Input port:** accepts only the Xtream input tile, which covers Xtream and Xtream Batch inputs. Jellyfin and Emby
   inputs, Targets, Outputs, and other Mixers cannot feed a Mixer.
-- **Output port:** connects to Target blocks and to Output blocks of every type. One Mixer may feed several Targets and
+* **Output port:** connects to Target blocks and to Output blocks of every type. One Mixer may feed several Targets and
   several Outputs at once, as an Input feeds several Targets. An Output block keeps a single upstream, so it is fed
   either by a Target or by a Mixer. A Mixer has the same per-type Output limits as a Target: one Xtream, one M3U, one
   HDHomeRun, and up to four STRM.
 
 Saving the canvas writes the wires into the Mixer's own definition and nowhere else:
 
-| Mixer field  | Saved from           | Content                                                                      |
-| :----------- | :------------------- | :--------------------------------------------------------------------------- |
-| `input_refs` | Input → Mixer wires  | One `source_key` + `input_name` pair per connected Input.                    |
-| `targets`    | Mixer → Target wires | Names of the fed Targets, matched by Target `name`.                           |
-| `outputs`    | Mixer → Output wires | Output definitions in wire order, in the same format as `targets[].output`.  |
+* `input_refs` stores Input → Mixer wires as one `source_key` and `input_name` pair per connected Input.
+* `targets` stores Mixer → Target wires by Target `name`.
+* `outputs` stores Mixer → Output definitions in wire order, using the same format as `targets[].output`.
 
 Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
 legacy wiring. When `targets` and `outputs` are absent or empty, no outgoing wires are drawn. The editor does not
