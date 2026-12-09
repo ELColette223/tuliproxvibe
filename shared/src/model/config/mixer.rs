@@ -103,10 +103,8 @@ mod tests {
             "outputs": [{"type": "m3u", "filename": "mix.m3u"}]
         }))
         .expect("Mixer must deserialize the Targets it feeds and the Outputs it owns");
-        let m3u = TargetOutputDto::M3u(M3uTargetOutputDto {
-            filename: Some("mix.m3u".to_string()),
-            ..Default::default()
-        });
+        let m3u =
+            TargetOutputDto::M3u(M3uTargetOutputDto { filename: Some("mix.m3u".to_string()), ..Default::default() });
         assert_eq!(mixer.targets, ["tvonhdbr", "jellyf2"]);
         assert_eq!(mixer.outputs, [m3u]);
         let saved = serde_json::to_value(mixer).unwrap();
