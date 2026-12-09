@@ -1,10 +1,11 @@
 use crate::app::components::{Block, BlockType, Connection};
 
 /// Determines whether two blocks can be connected based on explicit editor rules.
-/// Allowed: Input -> Target, Target -> Output.
+/// Allowed: Xtream Input -> Mixer, Input -> Target, Target -> Output, Mixer -> Target,
+/// Mixer -> Output (every output type).
 /// Target can have multiple Inputs.
-/// Output can only have one Target.
-/// Target can connect to:
+/// Output can only have one incoming connection.
+/// Target and Mixer can connect to:
 ///   - 1x `OutputM3u`
 ///   - 1x `OutputXtream`
 ///   - 1x `OutputHdhomerun`
@@ -19,11 +20,14 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
     let from_is_mixer = from_block.block_type.is_mixer();
     let to_is_output = to_block.block_type.is_output();
     let to_is_mixer = to_block.block_type.is_mixer();
-    if !((from_block.block_type.is_input() && to_is_mixer)
-        || (from_block.block_type.is_input() && to_block.block_type.is_target())
-        || (from_is_target && to_is_output)
-        || (from_is_mixer && to_is_output))
-    {
+    // Only the Xtream input tile (Xtream and Xtream Batch) feeds a Mixer.
+    let feeds_mixer = from_block.block_type == BlockType::InputXtream && to_is_mixer;
+    // A Mixer is an extra link between a server and its destinations: it feeds
+    // Targets and Outputs like an Input does and never takes a Target's place.
+    let feeds_target =
+        (from_block.block_type.is_input() || from_is_mixer) && to_block.block_type.is_target();
+    let feeds_output = (from_is_target || from_is_mixer) && to_is_output;
+    if !(feeds_mixer || feeds_target || feeds_output) {
         return false;
     }
 
@@ -40,11 +44,11 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
         }
     }
 
-    // Per-target output type limits
+    // Per-upstream output type limits
     if to_is_output {
         let from_id = from_block.id;
 
-        // Count how many connections this Target already has to each output type
+        // Count how many connections this Target or Mixer already has to each output type
         let mut count_m3u = 0;
         let mut count_xtream = 0;
         let mut count_hdhomerun = 0;
