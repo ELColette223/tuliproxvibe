@@ -127,11 +127,64 @@ mod tests {
         assert!(!can_connect(&source_one_input, &mixer, &edges, &blocks), "duplicate Mixer wire");
         edges.push(Connection { from: source_two_input.id, to: mixer.id });
         assert!(can_connect(&mixer, &mixer_output, &edges, &blocks));
-        assert!(!can_connect(&mixer, &target, &edges, &blocks), "Mixer cannot connect to a Target");
+        assert!(can_connect(&mixer, &target, &edges, &blocks), "a Mixer feeds a Target");
         assert!(!can_connect(&target, &mixer, &edges, &blocks), "only Inputs feed a Mixer");
         assert!(!can_connect(&target_output, &mixer, &edges, &blocks), "Outputs cannot feed the Mixer");
         assert!(edges.contains(&publication), "original Input → Target publication remains");
         assert!(edges.contains(&target_delivery), "original Target → Output publication remains");
+    }
+
+    #[test]
+    fn only_xtream_inputs_feed_a_mixer() {
+        let xtream = block(1, BlockType::InputXtream);
+        let media_server = block(2, BlockType::InputMediaServer);
+        let mixer = block(3, BlockType::Mixer);
+        let blocks = [xtream.clone(), media_server.clone(), mixer.clone()];
+
+        assert!(can_connect(&xtream, &mixer, &[], &blocks));
+        assert!(!can_connect(&media_server, &mixer, &[], &blocks), "only Xtream inputs feed a Mixer");
+    }
+
+    #[test]
+    fn mixer_feeds_targets_and_every_output_type() {
+        let input = block(1, BlockType::InputXtream);
+        let mixer = block(2, BlockType::Mixer);
+        let other_mixer = block(3, BlockType::Mixer);
+        let first_target = block(4, BlockType::Target);
+        let second_target = block(5, BlockType::Target);
+        let outputs = [
+            block(6, BlockType::OutputXtream),
+            block(7, BlockType::OutputM3u),
+            block(8, BlockType::OutputHdHomeRun),
+            block(9, BlockType::OutputStrm),
+            block(10, BlockType::OutputPlugin),
+        ];
+        let mut blocks = vec![
+            input.clone(),
+            mixer.clone(),
+            other_mixer.clone(),
+            first_target.clone(),
+            second_target.clone(),
+        ];
+        blocks.extend(outputs.iter().cloned());
+        let mut edges = vec![Connection { from: input.id, to: mixer.id }];
+
+        assert!(can_connect(&mixer, &first_target, &edges, &blocks), "a Mixer feeds a Target");
+        edges.push(Connection { from: mixer.id, to: first_target.id });
+        assert!(!can_connect(&mixer, &first_target, &edges, &blocks), "duplicate Mixer wire");
+        assert!(can_connect(&mixer, &second_target, &edges, &blocks), "one Mixer feeds several Targets");
+        edges.push(Connection { from: mixer.id, to: second_target.id });
+        for output in &outputs {
+            assert!(
+                can_connect(&mixer, output, &edges, &blocks),
+                "a Mixer feeds every output type: {:?}",
+                output.block_type
+            );
+            edges.push(Connection { from: mixer.id, to: output.id });
+        }
+        assert!(!can_connect(&first_target, &mixer, &edges, &blocks), "Targets never feed a Mixer");
+        assert!(!can_connect(&outputs[0], &mixer, &edges, &blocks), "Outputs never feed a Mixer");
+        assert!(!can_connect(&other_mixer, &mixer, &edges, &blocks), "Mixers never feed each other");
     }
 
     #[test]
