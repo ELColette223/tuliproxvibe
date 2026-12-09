@@ -2873,6 +2873,65 @@ mod tests {
     }
 
     #[test]
+    fn mixer_output_binding_round_trips_through_its_target_without_changing_target_output() {
+        let mut sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [{"name":"one", "id":1, "type":"xtream", "url":"https://one.example"}],
+            "sources": [{
+                "source_key":"source-one",
+                "inputs":["one"],
+                "mixers":[{"name":"Sports"}],
+                "targets":[
+                    {"name":"Xtream target", "output":[{"type":"xtream"}]},
+                    {"name":"M3U target", "output":[{"type":"m3u", "filename":"channels.m3u"}]}
+                ]
+            }]
+        }))
+        .unwrap();
+        sources.sources[0].targets[0].id = 1;
+        sources.sources[0].targets[1].id = 2;
+        let target_outputs = sources.sources[0].targets.iter().map(|target| target.output.clone()).collect::<Vec<_>>();
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: sources.clone(), ..Default::default() }));
+        let mixer = state
+            .blocks
+            .iter()
+            .find(|block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == "source-one:Sports"))
+            .expect("saved Mixer block")
+            .id;
+        let xtream_target = target_block_id(&state, "Xtream target");
+        let xtream_output = state
+            .connections
+            .iter()
+            .find(|connection| connection.from == xtream_target)
+            .expect("Target-owned Xtream output")
+            .to;
+        state.connections.push(Connection { from: mixer, to: xtream_output });
+
+        let saved = editor_state_to_sources_config(&state).expect("Mixer output binding should save");
+        assert_eq!(saved.sources[0].targets[0].mixer.as_deref(), Some("Sports"));
+        assert_eq!(
+            saved.sources[0].targets.iter().map(|target| target.output.clone()).collect::<Vec<_>>(),
+            target_outputs,
+            "binding a Mixer must not replace any Target-owned output"
+        );
+        let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved, ..Default::default() }));
+        let reloaded_mixer = reloaded
+            .blocks
+            .iter()
+            .find(|block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == "source-one:Sports"))
+            .expect("Mixer reloads")
+            .id;
+        let reloaded_target = target_block_id(&reloaded, "Xtream target");
+        let reloaded_output = reloaded
+            .connections
+            .iter()
+            .find(|connection| connection.from == reloaded_target)
+            .expect("Target output reloads")
+            .to;
+        assert!(reloaded.connections.contains(&Connection { from: reloaded_mixer, to: reloaded_output }));
+        assert!(reloaded.connections.contains(&Connection { from: reloaded_target, to: reloaded_output }));
+    }
+
+    #[test]
     fn mixer_loader_does_not_rebind_a_stale_source_key_by_matching_input_name() {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "owner-source".to_owned();
