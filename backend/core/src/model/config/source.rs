@@ -736,6 +736,60 @@ mod tests {
     }
 
     #[test]
+    fn source_runtime_keeps_mixer_canvas_wires_separate_from_legacy_target_bindings() {
+        use shared::model::{M3uTargetOutputDto, MixerInputRefDto, TargetOutputDto};
+
+        let mut dto = sources_dto();
+        dto.inputs.push(ConfigInputDto {
+            name: "second-input".into(),
+            url: "https://second.example".into(),
+            username: Some("other-fixture".into()),
+            password: Some("fixture".into()),
+            ..ConfigInputDto::default()
+        });
+        let target = |name: &str| ConfigTargetDto {
+            name: name.to_owned(),
+            output: vec![TargetOutputDto::M3u(M3uTargetOutputDto::default())],
+            ..Default::default()
+        };
+        let input_ref = |key: &str, name: &str| MixerInputRefDto { source_key: key.into(), input_name: name.into() };
+        dto.sources = vec![
+            ConfigSourceDto {
+                source_key: "source-a".into(),
+                inputs: vec!["first-input".into()],
+                mixers: vec![MixerDto {
+                    name: "Sports Mix".into(),
+                    input_refs: vec![input_ref("source-b", "second-input"), input_ref("source-a", "first-input")],
+                    targets: vec!["Remote TV".into(), "Local TV".into()],
+                    ..Default::default()
+                }],
+                targets: vec![target("Local TV")],
+            },
+            ConfigSourceDto {
+                source_key: "source-b".into(),
+                inputs: vec!["second-input".into()],
+                mixers: vec![MixerDto {
+                    name: "Second Mix".into(),
+                    input_refs: vec![input_ref("source-b", "second-input")],
+                    targets: vec!["Remote TV".into()],
+                    ..Default::default()
+                }],
+                targets: vec![target("Remote TV")],
+            },
+        ];
+        dto.prepare(false, None, None).expect("cross-Source Mixer wires should be valid");
+        let sources = SourcesConfig::try_from(&dto).expect("sources load");
+
+        for (index, source) in dto.sources.iter().enumerate() {
+            assert_eq!(sources.mixers[index][0].input_refs, source.mixers[0].input_refs);
+            assert_eq!(sources.mixers[index][0].targets, source.mixers[0].targets);
+            assert_eq!(sources.sources[index].inputs, source.inputs);
+            assert_eq!(sources.sources[index].targets[0].id, source.targets[0].id);
+        }
+        assert!(sources.target_mixers.is_empty(), "canvas wires must not create legacy Target bindings");
+    }
+
+    #[test]
     fn get_target_by_name_finds_targets_of_every_source() {
         let mut dto = sources_dto();
         let target = |id: u16, name: &str| ConfigTargetDto { id, name: name.to_string(), ..ConfigTargetDto::default() };
