@@ -1404,8 +1404,9 @@ order is retained. It replaces ordinary live groups with one `Mixer` live catego
 named channel from the first available candidate, while retaining that candidate's input and stream identity for normal
 Target-owned Xtream delivery. A target without `mixer` continues processing every input in its Source. Mixer does not
 create a new output type or a new public Xtream endpoint. Mixer media identity prioritizes a positive TMDB ID; when
-absent, VOD falls back to normalized title plus year and episodes fall back to normalized series title plus season and
-episode. Equivalent VOD and Series candidates collapse to the first source item after identity matching, so existing
+absent, VOD falls back to normalized title plus year. Episodes match by TMDB ID or normalized title, always combined
+with season and episode numbers so distinct episodes can share an inherited series TMDB ID without merging.
+Equivalent VOD and Series candidates collapse to the first source item after identity matching, so existing
 Target-owned Xtream publication and playback retain the selected candidate's stream identity. The internal Mixer probe
 contract can now measure a bounded HTTP(S) candidate sample with enforced manual redirect tracking, an identity-coded
 byte-range request, time-to-first-payload, sampled-byte throughput, and an in-memory TTL result cache keyed by input,
