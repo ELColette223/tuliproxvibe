@@ -126,7 +126,7 @@ mod tests {
         edges.push(Connection { from: source_one_input.id, to: mixer.id });
         assert!(!can_connect(&source_one_input, &mixer, &edges, &blocks), "duplicate Mixer wire");
         edges.push(Connection { from: source_two_input.id, to: mixer.id });
-        assert!(can_connect(&mixer, &mixer_output, &edges, &blocks));
+        assert!(!can_connect(&mixer, &mixer_output, &edges, &blocks), "Mixer output must be Xtream");
         assert!(!can_connect(&mixer, &target, &edges, &blocks), "Mixer cannot connect to a Target");
         assert!(!can_connect(&target, &mixer, &edges, &blocks), "only Inputs feed a Mixer");
         assert!(!can_connect(&target_output, &mixer, &edges, &blocks), "Outputs cannot feed the Mixer");
@@ -154,6 +154,39 @@ mod tests {
             !can_connect(&other_mixer, &output, &edges, &blocks),
             "an Xtream output may be bound to only one Mixer"
         );
+    }
+
+    #[test]
+    fn mixer_can_bind_only_one_target_owned_xtream_output() {
+        let input = block(1, BlockType::InputXtream);
+        let first_target = block(2, BlockType::Target);
+        let first_output = block(3, BlockType::OutputXtream);
+        let second_target = block(4, BlockType::Target);
+        let second_output = block(5, BlockType::OutputXtream);
+        let mixer = block(6, BlockType::Mixer);
+        let blocks = [
+            input.clone(),
+            first_target.clone(),
+            first_output.clone(),
+            second_target.clone(),
+            second_output.clone(),
+            mixer.clone(),
+        ];
+        let mut edges = vec![
+            Connection { from: input.id, to: first_target.id },
+            Connection { from: first_target.id, to: first_output.id },
+            Connection { from: input.id, to: second_target.id },
+            Connection { from: second_target.id, to: second_output.id },
+        ];
+
+        assert!(can_connect(&mixer, &first_output, &edges, &blocks));
+        edges.push(Connection { from: mixer.id, to: first_output.id });
+        assert!(
+            !can_connect(&mixer, &second_output, &edges, &blocks),
+            "a Mixer may bind exactly one Target-owned Xtream output"
+        );
+        assert!(edges.contains(&Connection { from: first_target.id, to: first_output.id }));
+        assert!(edges.contains(&Connection { from: second_target.id, to: second_output.id }));
     }
 
     #[test]

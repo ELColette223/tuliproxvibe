@@ -2932,6 +2932,90 @@ mod tests {
     }
 
     #[test]
+    fn source_editor_clears_mixer_binding_when_last_xtream_output_is_removed() {
+        let mut state = loaded_mixer_graph();
+        let bound = target_block_id(&state, "bound");
+        let xtream_output = state
+            .connections
+            .iter()
+            .find(|connection| {
+                connection.from == bound
+                    && state.get_block(connection.to).is_some_and(|block| block.block_type == BlockType::OutputXtream)
+            })
+            .expect("bound Target-owned Xtream output")
+            .to;
+        assert!(state.remove_block(xtream_output));
+
+        let saved = editor_state_to_sources_config(&state).expect("removing a Mixer output should save");
+        let bound = saved.sources[0]
+            .targets
+            .iter()
+            .find(|target| target.name == "bound")
+            .expect("bound Target");
+        assert_eq!(bound.mixer, None, "removing the last Xtream output clears the Mixer binding");
+        assert_eq!(bound.output.len(), 1, "the M3U output remains");
+        assert!(matches!(
+            &bound.output[0],
+            TargetOutputDto::M3u(output) if output.filename.as_deref() == Some("original.m3u")
+        ));
+    }
+
+    #[test]
+    fn source_editor_binds_mixer_when_existing_source_key_contains_colon() {
+        let mut sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [
+                {"name":"one", "id":1, "type":"xtream", "url":"https://one.example"},
+                {"name":"two", "id":2, "type":"xtream", "url":"https://two.example"}
+            ],
+            "sources": [{
+                "source_key":"owner:group",
+                "inputs":["one", "two"],
+                "mixers":[{
+                    "name":"Sports",
+                    "input_refs":[{"source_key":"owner:group", "input_name":"one"}]
+                }],
+                "targets":[{"name":"target", "output":[{"type":"xtream"}, {"type":"m3u", "filename":"keep.m3u"}]}]
+            }]
+        }))
+        .unwrap();
+        sources.sources[0].targets[0].id = 1;
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: sources.clone(), ..Default::default() }));
+        let mixer = state
+            .blocks
+            .iter()
+            .find(
+                |block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == "owner:group:Sports"),
+            )
+            .expect("saved Mixer")
+            .id;
+        let one = input_block_id(&state, "one");
+        let two = input_block_id(&state, "two");
+        let target = target_block_id(&state, "target");
+        let output = state
+            .connections
+            .iter()
+            .find(|connection| {
+                connection.from == target
+                    && state.get_block(connection.to).is_some_and(|block| block.block_type == BlockType::OutputXtream)
+            })
+            .expect("Target-owned Xtream output")
+            .to;
+        state.connections.retain(|connection| (connection.from, connection.to) != (one, mixer));
+        state.connections.push(Connection { from: two, to: mixer });
+        state.connections.push(Connection { from: mixer, to: output });
+
+        let saved = editor_state_to_sources_config(&state).expect("colon-containing Source key should save");
+        let source = &saved.sources[0];
+        assert_eq!(source.source_key, "owner:group");
+        assert_eq!(source.targets[0].mixer.as_deref(), Some("Sports"));
+        assert_eq!(source.targets[0].output, sources.sources[0].targets[0].output);
+        assert_eq!(
+            source.mixers[0].input_refs,
+            [shared::model::MixerInputRefDto { source_key: "owner:group".into(), input_name: "two".into() }]
+        );
+    }
+
+    #[test]
     fn mixer_loader_does_not_rebind_a_stale_source_key_by_matching_input_name() {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "owner-source".to_owned();
