@@ -621,9 +621,10 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
         }
     }
     for (mixer_id, target_name) in mixer_target_edges {
-        if let Some(target) = gen_blocks.iter().find(|block| {
-            matches!(&block.instance, BlockInstance::Target(target) if target.name == target_name)
-        }) {
+        if let Some(target) = gen_blocks
+            .iter()
+            .find(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == target_name))
+        {
             gen_connections.push(Connection { from: mixer_id, to: target.id });
         }
     }
