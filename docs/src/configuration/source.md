@@ -1537,21 +1537,22 @@ Target keeps its own inputs and runs the delivery through its ordinary filter, m
 * **Replace Target Contents:** if a Target uses a Mixer feed from outside its Source and an enabled feed Input has no
   usable saved playlist (missing, unreadable, or empty), that Target's replacement fails and its published playlist
   stays in place. The error names the unavailable Input. Unrelated Targets can still be replaced.
-* **Result:** the Target publishes its direct inputs unchanged, plus what the feed Inputs deliver. Live groups of a
-  feed Input become one `Mixer` category with one channel per configured MIX, taken from the first available candidate
-  and keeping that candidate's Input and stream identity. The feed's VOD and Series groups stay, with equivalent items
-  collapsed. A Mixer without live channels passes the feed's live groups through unchanged.
-* **Scope:** Targets of the same Source that the Mixer does not wire receive none of the feed. An Input that is both a
-  Mixer Input and a direct Input of the Target's Source is not loaded twice: its direct groups stay and its items still
-  supply the `Mixer` category. Several Mixers wired to one Target share one `Mixer` category.
+* **Live projection:** before Target processing, the Mixer selects the first available feed candidate per configured
+  channel and assigns the configured name and the `Mixer` category, keeping the Input and stream identity. The Target's
+  regular filters, mapping, and rename rules then act on those rows. The feed's VOD and Series path is unchanged, with
+  equivalent items collapsed after Target processing. When there are no configured live channels, the feed's live groups
+  pass through without projection.
+* **Scope:** Targets of the same Source that the Mixer does not wire receive none of the feed. An Input already connected
+  directly is not loaded again or copied into the `Mixer` category: the Target keeps its direct rows and their existing
+  identities. Several Mixers wired to one Target contribute Live rows to the same initial `Mixer` category.
 * **Legacy:** a Target with the legacy `mixer` selection keeps that exclusive behavior and receives no canvas feed.
 
 Not delivered yet: an Input whose own Source has no Target is never downloaded by an update, so its feed uses the last
 persisted playlist. A feed carries no Input EPG guide.
 
-Source map: `mixer_feed_input_names`, `wired_mixer_feed_for_target` and `merge_wired_mixer_catalog` in
-`backend/processing/src/processor/playlist/target.rs`; feed loading in `process_source` in
-`backend/processing/src/processor/playlist/ingest/jobs.rs`.
+Source map: `mixer_feed_input_names`, `wired_mixer_feed_for_target`, `project_wired_mixer_live`, and
+`merge_wired_mixer_media` in `backend/processing/src/processor/playlist/target.rs`; feed loading in `process_source`
+in `backend/processing/src/processor/playlist/ingest/jobs.rs`.
 
 ### 3.3 `targets`
 

@@ -164,8 +164,9 @@ A Mixer → Target wire is delivered at runtime, under the contract
 [Mixer feed delivery](configuration/source.md#mixer-feed-delivery). `process_source` in
 `backend/processing/src/processor/playlist/ingest/jobs.rs` loads the wired Mixers' Inputs from their persisted
 playlists (`mixer_feed_input_names` in `target.rs`). `prepare_playlist_for_target` in `target.rs` skips feeds a Target
-does not consume (`wired_mixer_feed_for_target`, `excluded_mixer_feeds`) and merges the `Mixer` category after the
-pipeline (`merge_wired_mixer_catalog`).
+does not consume (`wired_mixer_feed_for_target`, `excluded_mixer_feeds`). `project_wired_mixer_live` selects and names
+Live rows before the pipeline; `execute_pipe_with_insertions` in `transform.rs` substitutes them for the feed's raw
+Live rows. `merge_wired_mixer_media` continues to group equivalent VOD and Series items after processing.
 
 The four-step checkout is `frontend/src/app/components/mixer_checkout/`; its per-input saved Live catalogs load lazily,
 cache per input for the draft, and cap rendered rows at 1,000. The model and unit tests are in
