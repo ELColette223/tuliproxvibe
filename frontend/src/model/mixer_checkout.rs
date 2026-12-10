@@ -183,12 +183,15 @@ impl MixerCheckoutDraft {
             return Err(MixerCheckoutSaveError::StaleRevision);
         }
         let source = sources.sources.get(selected_source).ok_or(MixerCheckoutSaveError::InvalidSource)?;
-        if self.source_id.parse::<usize>().ok() != Some(selected_source)
-            || self.mixer.live.iter().flat_map(|channel| &channel.candidates).any(|candidate| {
-                !source.inputs.contains(&candidate.input)
-                    || !sources.inputs.iter().any(|input| input.name == candidate.input)
-            })
-        {
+        // A candidate names a registered Input wired into the Mixer, which may belong to another Source.
+        // Which Inputs are wired is enforced by the draft's allowed inputs.
+        let unregistered_input = self
+            .mixer
+            .live
+            .iter()
+            .flat_map(|channel| &channel.candidates)
+            .any(|candidate| !sources.inputs.iter().any(|input| input.name == candidate.input));
+        if self.source_id.parse::<usize>().ok() != Some(selected_source) || unregistered_input {
             return Err(MixerCheckoutSaveError::InvalidSource);
         }
         if self.mixer.name.trim().is_empty() {
