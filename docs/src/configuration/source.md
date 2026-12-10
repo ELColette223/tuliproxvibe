@@ -1503,6 +1503,11 @@ Saving the canvas writes the wires into the Mixer's own definition and nowhere e
 Deleting a Target from the **Playlists** table also removes wires to that Target from every Mixer, including Mixers
 in other Sources. It does not remove the Mixers or change their other wires.
 
+Deleting a saved Mixer block in the Source Editor makes the next canvas save fail with an error naming the Mixer.
+Reload **Sources** to restore the block from the saved configuration; reloading discards unsaved canvas edits.
+Discarding a new, unsaved Mixer block does not block save. To remove a Mixer permanently, edit `source.yml` and
+check for any legacy `targets[].mixer` references to it. The editor does not change those references automatically.
+
 Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
 legacy wiring. It only draws a wire for a registered Xtream or Xtream Batch Input. When `targets` is absent or empty,
 the Mixer has no outgoing wires. The editor does not create a default Output for a Mixer.

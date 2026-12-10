@@ -167,9 +167,10 @@ changes. It refuses any Mixer edge to a non-Target block and leaves the obsolete
 `new_mixer_draft_id` gives every Mixer block without a saved definition, a palette block or a duplicate alike, an
 identity of its own; `persist_mixer_wires` resolves wires by that identity, so a duplicate can never overwrite the saved
 Mixer and blocks the save until it is removed. The `loaded_mixers` snapshot maps the
-original canvas ID to the owning Source index and original ingress, so neither reindexing blocks nor empty legacy
-Source keys redirect egress edits to another Source. The snapshot is not serialized. Mixer wires never write a
-Target DTO or the legacy Target `mixer` field. Checkout **Save** writes only that Source's Mixer list.
+original canvas ID to the owning Source index, Mixer name, and original ingress. `editor_state_to_sources_config`
+refuses to save if any loaded Mixer is missing, even when another block reuses its current canvas ID. Empty legacy
+Source keys do not redirect egress edits to another Source. The snapshot is not serialized. Mixer wires never write
+a Target DTO or the legacy Target `mixer` field. Checkout **Save** writes only that Source's Mixer list.
 
 A Mixer → Target wire is delivered at runtime, under the contract
 [Mixer feed delivery](configuration/source.md#mixer-feed-delivery). `process_source` in
