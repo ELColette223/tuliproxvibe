@@ -1554,9 +1554,13 @@ Target keeps its own inputs and runs the delivery through its ordinary filter, m
   stays in place. The error names the unavailable Input. Unrelated Targets can still be replaced.
 * **Live projection:** before Target processing, the Mixer selects the first available feed candidate per configured
   channel and assigns the configured name and the `Mixer` category, keeping the Input and stream identity. The Target's
-  regular filters, mapping, and rename rules then act on those rows. The feed's VOD and Series path is unchanged, with
-  equivalent items collapsed after Target processing. When there are no configured live channels, the feed's live groups
-  pass through without projection.
+  regular filters, mapping, and rename rules then act on those rows. When there are no configured live channels, the
+  feed's live groups pass through without projection.
+* **Movie cards:** after Target processing, equivalent feed movies from one Mixer with explicit `input_refs` keep the
+  row from the first Input in the saved wire order that still has the movie. Download and cache loading order do not
+  decide this priority. If a movie's rows span more than one Mixer, a contributing Input is shared by Mixers, or the
+  order is implicit, the previous first-processed-row rule still applies. Direct Target rows are not part of the
+  collapse. Series handling, version validation, VOD review, and playback alternatives are not changed by this step.
 * **Scope:** Targets of the same Source that the Mixer does not wire receive none of the feed. An Input already connected
   directly is not loaded again or copied into the `Mixer` category: the Target keeps its direct rows and their existing
   identities. Several Mixers wired to one Target contribute Live rows to the same initial `Mixer` category.

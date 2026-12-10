@@ -125,13 +125,24 @@ pub(crate) fn mixer_feed_input_names(
     names
 }
 
-/// A Mixer wired to a Target on the Source Editor canvas.
+#[derive(Clone, Copy)]
+struct MovieInputPriority {
+    mixer: usize,
+    position: usize,
+}
+
+type MovieInputPriorities = HashMap<Arc<str>, Option<MovieInputPriority>>;
+
+/// Mixers wired to a Target on the Source Editor canvas.
+#[derive(Default)]
 struct WiredMixerFeed {
     definitions: Vec<shared::model::MixerLiveChannelDto>,
     /// Every Input the wired Mixers receive, whether or not the Target also consumes it directly.
     inputs: HashSet<Arc<str>>,
     /// Inputs of the Source that declares the Target.
     direct_inputs: HashSet<Arc<str>>,
+    /// Only Inputs of a single wired Mixer with explicit ingress have a movie-card priority.
+    movie_priorities: MovieInputPriorities,
 }
 
 fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
@@ -139,8 +150,8 @@ fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHos
     target: &ConfigTarget,
 ) -> Option<WiredMixerFeed> {
     let sources = ctx.config.sources.load();
-    let mut feed = WiredMixerFeed { definitions: Vec::new(), inputs: HashSet::new(), direct_inputs: HashSet::new() };
-    for mixer in sources.mixers.iter().flatten() {
+    let mut feed = WiredMixerFeed::default();
+    for (mixer_index, mixer) in sources.mixers.iter().flatten().enumerate() {
         if mixer.enabled && mixer.targets.iter().any(|name| name == &target.name) {
             let input_names = mixer_input_names(mixer);
             // Restrict each Mixer before combining feeds: the Target's direct Inputs and other
@@ -149,7 +160,19 @@ fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHos
                 channel.candidates.retain(|candidate| input_names.contains(&candidate.input));
                 channel
             }));
-            feed.inputs.extend(input_names);
+            for (position, name) in input_names.into_iter().enumerate() {
+                feed.inputs.insert(Arc::clone(&name));
+                let priority =
+                    (!mixer.input_refs.is_empty()).then_some(MovieInputPriority { mixer: mixer_index, position });
+                feed.movie_priorities
+                    .entry(name)
+                    .and_modify(|previous| {
+                        if priority.is_none() || previous.is_some_and(|previous| previous.mixer != mixer_index) {
+                            *previous = None;
+                        }
+                    })
+                    .or_insert(priority);
+            }
         }
     }
     for source in &sources.sources {
@@ -276,10 +299,46 @@ fn project_wired_mixer_live(
 
 /// Only equivalent VOD and Series in the feed are collapsed after Target transforms.
 fn merge_wired_mixer_media(playlist: Vec<PlaylistGroup>, feed: &WiredMixerFeed) -> Vec<PlaylistGroup> {
-    let (feed_groups, mut direct): (Vec<_>, Vec<_>) =
+    let (mut feed_groups, mut direct): (Vec<_>, Vec<_>) =
         playlist.into_iter().partition(|group| is_feed_group(group, feed));
+    retain_preferred_movie_cards(&mut feed_groups, &feed.movie_priorities);
     direct.extend(mixer_media_catalog(feed_groups));
     direct
+}
+
+/// Override the existing first-row collapse only for duplicate movie rows of a single
+/// explicitly wired Mixer. If the work spans Mixers, their orders are not comparable.
+fn retain_preferred_movie_cards(groups: &mut [PlaylistGroup], priorities: &MovieInputPriorities) {
+    let mut preferred: HashMap<String, Option<MovieInputPriority>> = HashMap::new();
+    for group in groups.iter().filter(|group| group.xtream_cluster == XtreamCluster::Video) {
+        for item in &group.channels {
+            let Some(identity) = mixer_media_identity(item) else { continue };
+            let priority = priorities.get(&item.header.input_name).copied().flatten();
+            preferred
+                .entry(identity)
+                .and_modify(|best| {
+                    *best = match (*best, priority) {
+                        (Some(previous), Some(next)) if previous.mixer == next.mixer => {
+                            Some(if previous.position <= next.position { previous } else { next })
+                        }
+                        _ => None,
+                    };
+                })
+                .or_insert(priority);
+        }
+    }
+    for group in groups.iter_mut().filter(|group| group.xtream_cluster == XtreamCluster::Video) {
+        group.channels.retain(|item| {
+            let best = mixer_media_identity(item).and_then(|identity| preferred.get(&identity).copied().flatten());
+            best.is_none_or(|best| {
+                priorities
+                    .get(&item.header.input_name)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|priority| priority.mixer == best.mixer && priority.position == best.position)
+            })
+        });
+    }
 }
 
 /// Lazily resolve configured candidates in order, borrowing the first matching
