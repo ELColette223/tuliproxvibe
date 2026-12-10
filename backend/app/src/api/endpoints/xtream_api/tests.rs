@@ -2338,6 +2338,51 @@ mod recording_vod {
     }
 
     #[tokio::test]
+    async fn active_mixer_vod_wire_supplies_movies_when_direct_input_skips_vod() {
+        use shared::model::{MixerDto, MixerInputRefDto, VideoStreamDetailProperties};
+        use tuliprox_core::model::{ConfigMixer, ConfigSource};
+
+        let env = env_inner(PlayerRecordingLevel::None, None, true).await;
+        let mut sources = (*env.app_state.app_config.sources.load_full()).clone();
+        sources.inputs.push(Arc::new(ConfigInput {
+            name: "feed".into(),
+            input_type: InputType::Xtream,
+            enabled: true,
+            ..Default::default()
+        }));
+        sources.sources.push(ConfigSource { inputs: vec!["feed".into()], targets: Vec::new() });
+        sources.mixers = vec![
+            Vec::new(),
+            vec![ConfigMixer::from(&MixerDto {
+                name: "Movie Mix".into(),
+                targets: vec![env.target.name.clone()],
+                input_refs: vec![MixerInputRefDto { source_key: "feed-source".into(), input_name: "feed".into() }],
+                ..Default::default()
+            })],
+        ];
+        env.app_state.app_config.sources.store(Arc::new(sources.clone()));
+
+        let mut movie = create_test_vod_item("http://127.0.0.1:0/movie/test/77.mp4", "mp4", PlaylistItemType::Video);
+        movie.virtual_id = VirtualId::new(77);
+        movie.input_name = "feed".into();
+        if let Some(StreamProperties::Video(video)) = movie.additional_properties.as_mut() {
+            // Embedded details make the info request independent of any live provider.
+            video.details = Some(VideoStreamDetailProperties::default());
+        }
+        cache_vod_item(&env.app_state, &env.target, movie).await;
+
+        let visible = vod_streams(&env, "alice", None).await;
+        assert_eq!(visible.iter().map(|entry| entry["stream_id"].as_u64()).collect::<Vec<_>>(), [Some(77)]);
+        assert_eq!(vod_info(&env, "alice", 77).await["info"]["name"], serde_json::json!("Test"));
+
+        sources.mixers[1][0].enabled = false;
+        env.app_state.app_config.sources.store(Arc::new(sources));
+        assert!(vod_streams(&env, "alice", None).await.is_empty(), "disabled Mixer must hide its cached movie");
+        let info = vod_info(&env, "alice", 77).await;
+        assert_eq!(info, serde_json::json!([]), "direct-only SkipVod applies again after disabling the Mixer");
+    }
+
+    #[tokio::test]
     async fn skip_vod_input_flag_returns_empty_list_for_non_recording_vod_info() {
         let env = env_inner(PlayerRecordingLevel::Read, None, true).await;
         let mut playlist_item =
