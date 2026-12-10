@@ -129,7 +129,11 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
         name: "Remote Mix".into(),
         live: vec![MixerLiveChannelDto {
             name: "Mixed channel".into(),
-            candidates: vec![MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() }],
+            candidates: vec![
+                // This Input is available to the Target, but is not wired to the Mixer.
+                MixerLiveCandidateDto { input: "direct".into(), stream_id: "100".into() },
+                MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() },
+            ],
         }],
         input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: "remote".into() }],
         targets: vec![mixed.name.clone()],
