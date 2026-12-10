@@ -112,7 +112,7 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 [Mixer checkout](operator/mixer-checkout.md) opens from a Mixer block on the Source Editor canvas, not from the Home menu
 or a Target form. `SourceMixerPanel` (`frontend/src/app/components/source_editor/mixer_panel.rs`) is an overlay keyed by
 the selected block's `draft_id`; it mounts `MixerCheckoutView` with the owning Source's index, the saved `MixerDto` when
-the Mixer already exists, and the names of the Inputs wired into the block. The in-memory `MixerCheckoutDraft` starts
+the Mixer already exists, and the Input names available to the checkout. The in-memory `MixerCheckoutDraft` starts
 from that Source and DTO. The Mixer is a canvas node between servers and their destinations, never a Target: Target
 canvas blocks and their Input → Target → Output connections remain independent and untouched by opening or saving a
 Mixer. For a selected input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with
@@ -125,9 +125,9 @@ configuration.
   at Channels.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
   title or a target-side ID. Candidates stay in insertion order; the exact `(input, stream_id)` pair must be unique
-  within its channel. The input must be registered and wired into the Mixer block, so it may belong to another Source.
-  The stream ID must not be blank. `prepare_save` checks registration again; connectivity is enforced by the draft's
-  allowed inputs.
+  within its channel. The stream ID must not be blank, and `prepare_save` checks Input registration. The draft's allowed
+  Inputs come from `mixer_checkout_inputs` in `editor_view.rs`: canvas connections first, then eligible Inputs of saved
+  candidates when the Mixer has no `input_refs`. This changes checkout columns, not the canvas graph.
 * `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.

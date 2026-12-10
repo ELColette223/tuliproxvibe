@@ -17,16 +17,20 @@ Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog
    load lazily and stay cached while the draft is open. Candidates are listed in the order added;
    the exact input and stable stream ID identify each one. Two inputs may carry the same ID without conflict. Remove
    an entry and add it again to change its position. An empty catalog and a failed read are shown separately; retry a
-   failed read without changing any playlist. A candidate may come from any connected input, including an input owned
-   by another Source; the Mixer is saved into its owning Source and keeps its canvas wiring unchanged.
+   failed read without changing any playlist. A candidate may come from another Source. When a saved Mixer has no
+   `input_refs`, checkout also offers the registered Xtream or Xtream Batch Inputs referenced by its saved candidates,
+   as long as a Source still lists those Inputs. These extra columns do not add canvas wires. The Mixer is saved into
+   its owning Source with its wiring unchanged.
 2. **Categories**: Optionally name a category and assign channels from the draft. If you go back and rename or remove
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
 3. **Test**: No probe runs automatically. To measure one candidate, select **Test candidate**. This requires web
    authentication, `SourceWrite`, and a current playlist scope revision. Results show measured bandwidth, required
    bitrate (or **Unknown**), and time to first byte (TTFF). **Cached HTTP sample** means the server reused the bandwidth
    and TTFF measurements, not the bitrate probe. Use **Retry** to repeat a probe; reload configuration if the scope is
-   stale. A change to the web credential invalidates in-flight results. Select **Review draft** with or without a probe:
-   it does not save the draft or change candidate priority. Leaving Test discards its results.
+   stale. A change to the web credential invalidates in-flight results. The probe currently requires the candidate's
+   Input to be listed in the Mixer's owning Source. A connected candidate listed only by another Source can still be
+   reviewed and saved without a probe. **Review draft** does not save the draft or change candidate priority. Leaving
+   Test discards its results.
 4. **Confirmation**: Review the Mixer name, channels, candidate priority, and categories. With `SourceWrite`, select
    **Save** to append a new Mixer to the selected Source or replace the existing Mixer with its original name. Saving
    does not bind a Target, update a playlist, or change a published stream ID. **Back** retains the draft. **Close**,
