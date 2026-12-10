@@ -126,8 +126,9 @@ configuration.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
   title or a target-side ID. Candidates stay in insertion order; the exact `(input, stream_id)` pair must be unique
   within its channel. The stream ID must not be blank, and `prepare_save` checks Input registration. The draft's allowed
-  Inputs come from `mixer_checkout_inputs` in `editor_view.rs`: canvas connections first, then eligible Inputs of saved
-  candidates when the Mixer has no `input_refs`. This changes checkout columns, not the canvas graph.
+  Inputs come from `mixer_checkout_inputs` in `editor_view.rs`: canvas connections first, then the Inputs of saved
+  candidates when the Mixer has no `input_refs`. Only a registered Xtream or Xtream Batch Input listed by a Source is
+  offered, so a media-server Input never reaches the checkout. This changes checkout columns, not the canvas graph.
 * `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.
@@ -160,8 +161,12 @@ Mixer canvas wiring is persisted by the same editor; the operator contract is
 [Mixer canvas wiring](configuration/source.md#mixer-canvas-wiring). `can_connect` in
 `frontend/src/app/components/source_editor/rules.rs` holds the connection rules (Xtream input tile → Mixer; Mixer → Target
 and every Output type). `load_editor_graph` in `editor_view.rs` rebuilds Mixer wires from `input_refs`, `targets` and
-`outputs` and creates no default Output. `persist_mixer_wires` writes them back on save: `targets` and `outputs` always,
-`input_refs` when the ingress changes, through `mixer_input_refs_for_save`. The `loaded_mixers` snapshot maps the
+`outputs` and creates no default Output. It draws an Input → Mixer wire only for a registered Xtream or Xtream Batch
+Input, so legacy wiring never connects a media-server Input. `persist_mixer_wires` writes the wires back on save:
+`targets` and `outputs` always, `input_refs` when the ingress changes, through `mixer_input_refs_for_save`.
+`new_mixer_draft_id` gives every Mixer block without a saved definition, a palette block or a duplicate alike, an
+identity of its own; `persist_mixer_wires` resolves wires by that identity, so a duplicate can never overwrite the saved
+Mixer and blocks the save until it is removed. The `loaded_mixers` snapshot maps the
 original canvas ID to the owning Source index and original ingress, so neither reindexing blocks nor empty legacy
 Source keys redirect egress edits to another Source. The snapshot is not serialized. Mixer wires never write a
 Target DTO or the legacy Target `mixer` field. Checkout **Save** writes only that Source's Mixer list.

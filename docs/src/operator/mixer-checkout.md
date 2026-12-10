@@ -12,15 +12,15 @@ Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog
 ## Review and save a draft in four steps
 
 1. **Channels**: In the current Source, name a new Mixer (existing Mixer names stay fixed to preserve Target bindings)
-   and add a named channel. Each connected input has its own column and saved Live catalog; open an input's list and pick
-   a row to select the exact input and stream ID, then select **Add selected candidate** on the draft channel. Catalogs
-   load lazily and stay cached while the draft is open. Candidates are listed in the order added;
-   the exact input and stable stream ID identify each one. Two inputs may carry the same ID without conflict. Remove
-   an entry and add it again to change its position. An empty catalog and a failed read are shown separately; retry a
-   failed read without changing any playlist. A candidate may come from another Source. When a saved Mixer has no
-   `input_refs`, checkout also offers the registered Xtream or Xtream Batch Inputs referenced by its saved candidates,
-   as long as a Source still lists those Inputs. These extra columns do not add canvas wires. The Mixer is saved into
-   its owning Source with its wiring unchanged.
+   and add a named channel. Only Xtream and Xtream Batch inputs are offered. Each connected input has its own column and
+   saved Live catalog; open an input's list and pick a row to select the exact input and stream ID, then select
+   **Add selected candidate** on the draft channel. Catalogs load lazily and stay cached while the draft is open.
+   Candidates are listed in the order added; the exact input and stable stream ID identify each one. Two inputs may
+   carry the same ID without conflict. Remove an entry and add it again to change its position. An empty catalog and a
+   failed read are shown separately; retry a failed read without changing any playlist. A candidate may come from
+   another Source. When a saved Mixer has no `input_refs`, checkout also offers the registered Xtream or Xtream Batch
+   Inputs referenced by its saved candidates, as long as a Source still lists those Inputs. These extra columns do not
+   add canvas wires. The Mixer is saved into its owning Source with its wiring unchanged.
 2. **Categories**: Optionally name a category and assign channels from the draft. If you go back and rename or remove
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
 3. **Test**: No probe runs automatically. To measure one candidate, select **Test candidate**. This requires web

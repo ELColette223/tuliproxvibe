@@ -1506,8 +1506,9 @@ Deleting a Target from the **Playlists** table also removes wires to that Target
 in other Sources. It does not remove the Mixers or change their other wires or direct Outputs.
 
 Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
-legacy wiring. When `targets` and `outputs` are absent or empty, no outgoing wires are drawn. The editor does not
-create a default Output.
+legacy wiring. A wire is drawn only for a registered Xtream or Xtream Batch Input, whether it comes from legacy wiring
+or from a saved reference: a media-server Input never feeds a Mixer. When `targets` and `outputs` are absent or empty,
+no outgoing wires are drawn. The editor does not create a default Output.
 
 A Mixer input that was not rewired keeps its saved `input_refs` exactly, so an Input name shared by several Sources is
 never resolved again. A rewired input is resolved by Input name: the save is blocked when that name is listed by more
@@ -1518,7 +1519,10 @@ Output wire does not publish an output: Processing, publication and QoS do not r
 
 Current editor limits: auto-layout does not position Mixer blocks or the Outputs wired to them, so after every graph
 reload they sit stacked at the canvas origin and must be dragged apart by hand. Double-clicking a Mixer block opens its
-checkout only while the canvas has no unsaved changes.
+checkout only while the canvas has no unsaved changes. Duplicating a Mixer block creates a new Mixer with its own
+identity, so the saved Mixer keeps its wires. The copy is wired only to the copies of the selected neighbours. It has no
+saved definition and no name, so the canvas cannot be saved until it is removed (`Cannot save Mixer '<id>': its owning
+Source key no longer exists.`).
 
 #### Mixer feed delivery
 
