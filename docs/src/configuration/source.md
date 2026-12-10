@@ -1441,7 +1441,9 @@ or credential. The shared cache keys a private digest of input, stream ID, and p
 HTTP was measured by this call and `Cached` means its raw sample was reused; both still run ffprobe separately. A failed
 or cancelled HTTP read is not cached. A successful, still-current sample is published before ffprobe, so enrichment
 failure or cancellation does not erase it. The authenticated [Mixer candidate test](../rest-api-cookbook.md#test-a-mixer-live-candidate)
-uses the shared path after provider admission. Target behavior is unchanged.
+uses the shared path after provider admission. It opts into `MixerHttpProbe::with_sample_window`: `timeout` bounds
+connection through first payload, then a separate deadline ends the throughput sample. The default core mode without a
+window still uses one total deadline and accepts EOF or the byte cap as the end of a sample. Target behavior is unchanged.
 
 The internal Mixer QoS ranker, `rank_mixer_candidates` in `backend/core/src/mixer_qos_ranking.rs`, accepts fresh probe
 measurements for one live mix in declared candidate order. Callers pass `None` for missing, expired, or failed results.

@@ -25,8 +25,10 @@ Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
 3. **Test**: No probe runs automatically. To measure one candidate, select **Test candidate**. This requires web
    authentication, `SourceWrite`, and a current playlist scope revision. Results show measured bandwidth, required
-   bitrate (or **Unknown**), and time to first byte (TTFF). **Cached HTTP sample** means the server reused the bandwidth
-   and TTFF measurements, not the bitrate probe. Use **Retry** to repeat a probe; reload configuration if the scope is
+   bitrate (or **Unknown**), and time to first byte (TTFF). A fresh test measures bandwidth for 15 seconds after the first
+   byte, with a 40 MiB limit for the bandwidth read. A stream that ends or reaches that limit too soon yields no
+   measurement. **Cached HTTP sample** means the server reused the bandwidth and TTFF, not the bitrate probe.
+   Use **Retry** to repeat a probe; reload configuration if the scope is
    stale. A change to the web credential invalidates in-flight results. If the Mixer's owning Source does not list the
    candidate's Input, checkout uses the Source named by the candidate's saved Input wire (`input_refs`). Without one
    unambiguous saved wire, checkout does not search other Sources for the probe; the candidate can still be reviewed and

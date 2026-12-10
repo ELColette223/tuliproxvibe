@@ -316,6 +316,11 @@ Replace `my-xtream` with the configured input name. Update the input before prev
 zero-based `source_index`, exact `input` name, and frozen `stream_id` string from the stored Live catalog. The Source at
 that index must list the Input. The endpoint does not accept an upstream URL.
 
+On a cache miss, the HTTP measurement allows up to 5 seconds for the first payload byte, then measures throughput over
+15 seconds, including stalls. It requests and counts at most 40 MiB. If the response ends or reaches the cap before the
+window completes, the endpoint returns `502` and neither caches nor records that incomplete measurement. The separate
+ffprobe read has its own 2 MiB budget.
+
 A successful response includes `cached`, `measured_at_ms` (Unix milliseconds), `throughput_bps`, `ttff_ms`
 (time to first payload in milliseconds), and `required_bitrate_bps` (nullable). A cache hit preserves the original HTTP
 measurement and timestamp for up to 60 seconds. It still reserves a provider slot and opens a separate read for
