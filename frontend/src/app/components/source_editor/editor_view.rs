@@ -2961,6 +2961,69 @@ mod tests {
         assert_eq!(save.sources, sources, "reopening and saving does not change candidates or canvas wiring");
     }
 
+    fn mixer_wired_inputs(state: &EditorState, mixer: BlockId) -> Vec<String> {
+        state
+            .connections
+            .iter()
+            .filter(|connection| connection.to == mixer)
+            .filter_map(|connection| match state.get_block(connection.from).map(|block| &block.instance) {
+                Some(BlockInstance::Input(input)) => Some(input.name.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn legacy_mixer_wires_connect_only_xtream_inputs_of_its_source() {
+        let mut sources = checkout_sources();
+        sources.sources[0].inputs.push("jelly".into());
+        let state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+        let mixer = state.blocks.iter().find(|block| block.block_type.is_mixer()).expect("Mixer canvas block");
+
+        assert_eq!(mixer_wired_inputs(&state, mixer.id), ["one"], "a media-server Input never feeds a Mixer");
+    }
+
+    #[test]
+    fn mixer_checkout_offers_only_xtream_inputs() {
+        let mut sources = checkout_sources();
+        sources.sources[0].inputs.push("jelly".into());
+        sources.sources[0].mixers[0].input_refs = vec![
+            shared::model::MixerInputRefDto { source_key: "source-one".into(), input_name: "jelly".into() },
+            shared::model::MixerInputRefDto { source_key: "source-one".into(), input_name: "one".into() },
+        ];
+
+        let inputs = checkout_inputs_of_saved_mixer(sources);
+        assert_eq!(inputs, ["one"], "a media-server Input is not offered even when a saved wire names it");
+    }
+
+    #[test]
+    fn duplicating_a_mixer_block_never_aliases_the_saved_mixer() {
+        let mut sources = checkout_sources();
+        sources.sources[0].mixers[0].input_refs =
+            vec![shared::model::MixerInputRefDto { source_key: "source-one".into(), input_name: "one".into() }];
+        sources.sources[0].mixers[0].targets = vec!["Kept Target".into()];
+        sources.sources[0].targets = vec![ConfigTargetDto { name: "Kept Target".into(), ..Default::default() }];
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+        let mixer_id = state.blocks.iter().find(|block| block.block_type.is_mixer()).expect("Mixer canvas block").id;
+        state.selection.selected_blocks = [mixer_id].into_iter().collect();
+
+        assert!(duplicate_selected_blocks(&mut state));
+        let identities: Vec<&str> = state
+            .blocks
+            .iter()
+            .filter(|block| block.block_type.is_mixer())
+            .filter_map(|block| match &block.instance {
+                BlockInstance::Mixer { draft_id } => Some(draft_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(identities.len(), 2);
+        assert_ne!(identities[0], identities[1], "a copy must not share the identity of the saved Mixer");
+        assert_eq!(mixer_wired_inputs(&state, mixer_id), ["one"], "the saved Mixer keeps its wires");
+        let error = editor_state_to_sources_config(&state).expect_err("an unnamed copy must block the save");
+        assert!(error.contains("Cannot save Mixer"), "{error}");
+    }
+
     #[test]
     fn mixer_checkout_offers_only_wired_inputs_when_the_mixer_has_saved_wires() {
         let mut sources = checkout_sources();
