@@ -262,6 +262,134 @@ async fn wired_mixer_movie_card_uses_saved_input_priority_not_cache_load_order()
     assert_eq!(movies, [("Direct film-0", "direct", "100"), ("Preferred title-0", "zeta", "300")]);
 }
 
+async fn seed_wired_series(
+    ctx: &PlaylistProcessingContext<shared::model::NoopSink>,
+    id: u16,
+    input_name: &str,
+    title: &str,
+    episodes: &[(u32, u32)],
+) -> Arc<ConfigInput> {
+    use shared::model::StreamProperties;
+
+    let mut input = test_input(
+        "http://127.0.0.1:0",
+        ConfigInputUpdateQualityDto::default(),
+        3600,
+        &[XtreamCluster::Live, XtreamCluster::Video],
+    );
+    let configured = Arc::make_mut(&mut input);
+    configured.id = id;
+    configured.name = input_name.intern();
+    let mut group = baseline_group_with_count(XtreamCluster::Series, id.into(), title, u32::from(id) * 100, 1);
+    let header = &mut group.channels[0].header;
+    header.input_name = Arc::clone(&input.name);
+    header.name = title.intern();
+    header.title = Arc::clone(&header.name);
+    header.additional_properties = Some(StreamProperties::Series(Box::new(SeriesStreamProperties {
+        name: Arc::clone(&header.name),
+        tmdb: Some(42),
+        details: Some(SeriesStreamDetailProperties {
+            year: None,
+            seasons: None,
+            episodes: Some(
+                episodes
+                    .iter()
+                    .map(|&(provider_id, number)| SeriesStreamDetailEpisodeProperties {
+                        id: provider_id,
+                        season: 1,
+                        episode_num: number,
+                        title: format!("Episode {number}").into(),
+                        container_extension: "mp4".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ),
+        }),
+        ..Default::default()
+    })));
+    header.gen_uuid();
+    let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+    assert!(error.is_none(), "could not seed {input_name}: {error:?}");
+    input
+}
+
+#[tokio::test]
+async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() {
+    use shared::model::{MixerDto, MixerInputRefDto, StreamProperties};
+    use tuliprox_core::model::ConfigMixer;
+    use tuliprox_repository::{get_target_id_mapping_file, BPlusTreeQuery, VirtualIdRecord};
+
+    let temp = tempfile::tempdir().unwrap();
+    let destination = xtream_target(false);
+    let ctx = ordinary_update_fixture(temp.path(), &destination).await;
+    let direct = Arc::clone(&ctx.config.sources.load().inputs[0]);
+    // Provider episode IDs are not globally unique: 101 names E01 on alpha and E03 on zeta.
+    let alpha = seed_wired_series(&ctx, 2, "alpha", "Alternate show", &[(101, 1), (102, 2)]).await;
+    let zeta = seed_wired_series(&ctx, 3, "zeta", "Preferred show", &[(202, 2), (101, 3)]).await;
+    let inputs = vec![direct, alpha, zeta];
+    let feed = ConfigMixer::from(&MixerDto {
+        name: "Series Mix".into(),
+        input_refs: ["zeta", "alpha"]
+            .map(|name| MixerInputRefDto { source_key: format!("{name}-source"), input_name: name.into() })
+            .to_vec(),
+        targets: vec![destination.name.clone()],
+        ..Default::default()
+    });
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        sources: vec![
+            ConfigSource { inputs: vec![Arc::clone(&inputs[0].name)], targets: vec![Arc::clone(&destination)] },
+            ConfigSource { inputs: vec!["alpha".into()], targets: Vec::new() },
+            ConfigSource { inputs: vec!["zeta".into()], targets: Vec::new() },
+        ],
+        inputs,
+        mixers: vec![Vec::new(), vec![feed], Vec::new()],
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "fixture Inputs and Target should process: {errors:?}");
+    let stored = load_xtream_target_storage(&ctx.config, &destination).await.unwrap();
+    let mut cards = stored.series.iter().filter(|(_, item)| item.item_type == PlaylistItemType::SeriesInfo);
+    let (_, card) = cards.next().expect("the merged series must have a card");
+    assert!(cards.next().is_none(), "one card for the shared series TMDB ID");
+    let storage = PlaylistStorageState::new();
+    let card = xtream_get_item_for_stream_id(
+        card.virtual_id.get(),
+        &ctx.config,
+        &storage,
+        &destination,
+        Some(XtreamCluster::Series),
+    )
+    .await
+    .expect("full series card");
+    let Some(StreamProperties::Series(series)) = &card.additional_properties else { panic!("missing series metadata") };
+    let episodes = series.details.as_ref().and_then(|details| details.episodes.as_ref()).expect("published episodes");
+    assert_eq!(
+        episodes.iter().map(|episode| (episode.season, episode.episode_num)).collect::<Vec<_>>(),
+        [(1, 1), (1, 2), (1, 3)]
+    );
+    assert_eq!(card.name.as_ref(), "Preferred show");
+    assert_eq!(card.input_name.as_ref(), "zeta");
+
+    let target_path = xtream_get_storage_path(&ctx.config.config.load(), &destination.name).expect("Target storage");
+    let mut mapping = BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&get_target_id_mapping_file(&target_path)).unwrap();
+    let mut seen_ids = HashSet::new();
+    for (episode, (origin, stream_id)) in episodes.iter().zip([("alpha", "101"), ("zeta", "202"), ("zeta", "101")]) {
+        assert!(episode.id > 0 && seen_ids.insert(episode.id), "every episode has its own nonzero Target ID");
+        let row = stored.series.query(&episode.id).expect("published episode ID must resolve");
+        assert_eq!(row.item_type, PlaylistItemType::Series);
+        assert_eq!((row.input_name.as_ref(), row.input_stream_id.as_ref()), (origin, stream_id));
+        let Some(StreamProperties::Episode(properties)) = &row.additional_properties else {
+            panic!("missing episode properties");
+        };
+        assert_eq!((properties.season, properties.episode), (episode.season, episode.episode_num));
+        let record = mapping.query_zero_copy(&episode.id).unwrap().expect("episode ID mapping");
+        assert_eq!(record.parent_virtual_id, card.virtual_id);
+    }
+    assert_eq!(stored.series.len(), 4, "one series card and three playable episodes");
+}
+
 #[tokio::test]
 async fn unreadable_mixer_feed_blocks_replacement_like_a_failed_input() {
     use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
