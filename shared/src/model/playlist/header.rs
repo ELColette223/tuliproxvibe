@@ -65,6 +65,9 @@ pub struct PlaylistItemHeader {
     /// Set on group items by the grouping stage; copies (favourites) inherit it.
     #[serde(default)]
     pub failover_group_uuid: Option<UUIDType>,
+    /// Set on reconciled Mixer series cards so their episode IDs can be resolved per output.
+    #[serde(skip)]
+    pub mixer_series_union: bool,
 }
 
 impl Default for PlaylistItemHeader {
@@ -96,6 +99,7 @@ impl Default for PlaylistItemHeader {
             input_url: "".intern(),
             failover_group: None,
             failover_group_uuid: None,
+            mixer_series_union: false,
         }
     }
 }

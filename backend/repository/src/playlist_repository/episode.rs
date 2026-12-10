@@ -348,13 +348,65 @@ pub(super) fn rewrite_series_info_episode_virtual_id(
     for group in playlist.iter_mut() {
         for channel in &mut group.channels {
             let item_type = channel.header.item_type;
-            if item_type == PlaylistItemType::SeriesInfo {
+            if item_type == PlaylistItemType::SeriesInfo && !channel.header.mixer_series_union {
                 rewrite_provider_playlist_item_series_info_episode_virtual_id(channel, provider_series);
             } else if item_type == PlaylistItemType::LocalSeriesInfo {
                 rewrite_local_series_info_episode_virtual_id(channel, local_library_series);
             } else if item_type == PlaylistItemType::LocalSeries {
                 channel.header.parent_code = "".intern();
             }
+        }
+    }
+}
+
+type EpisodeSlot = (u32, u32);
+
+/// Resolve a merged card against its actual output view, after IDs have been assigned
+/// and output filters have run. Provider IDs are not unique across the joined inputs.
+pub(crate) fn resolve_mixer_series_episode_ids(playlist: &mut [PlaylistGroup]) {
+    let mut children = HashMap::<Arc<str>, HashMap<EpisodeSlot, VirtualId>>::new();
+    for item in playlist.iter().flat_map(|group| &group.channels) {
+        if item.header.mixer_series_union {
+            children.entry(item.get_uuid().intern()).or_default();
+        }
+    }
+    if children.is_empty() {
+        return;
+    }
+    for item in playlist.iter().flat_map(|group| &group.channels) {
+        let header = &item.header;
+        if header.item_type != PlaylistItemType::Series || header.virtual_id.get() == 0 {
+            continue;
+        }
+        if let (Some(episodes), Some(StreamProperties::Episode(episode))) =
+            (children.get_mut(&header.parent_code), &header.additional_properties)
+        {
+            episodes.entry((episode.season, episode.episode)).or_insert(header.virtual_id);
+        }
+    }
+    for item in playlist.iter_mut().flat_map(|group| &mut group.channels) {
+        if !item.header.mixer_series_union {
+            continue;
+        }
+        let visible = children.get(&item.get_uuid().intern());
+        let Some(StreamProperties::Series(series)) = item.header.additional_properties.as_mut() else { continue };
+        let Some(details) = series.details.as_mut() else { continue };
+        let Some(episodes) = details.episodes.as_mut() else { continue };
+        let mut season_counts = HashMap::<u32, u32>::new();
+        episodes.retain_mut(|episode| {
+            let Some(id) = visible.and_then(|visible| visible.get(&(episode.season, episode.episode_num))) else {
+                return false;
+            };
+            episode.id = id.get();
+            *season_counts.entry(episode.season).or_default() += 1;
+            true
+        });
+        if let Some(seasons) = details.seasons.as_mut() {
+            seasons.retain_mut(|season| {
+                let Some(count) = season_counts.get(&season.season_number) else { return false };
+                season.episode_count = *count;
+                true
+            });
         }
     }
 }

@@ -126,12 +126,12 @@ pub(crate) fn mixer_feed_input_names(
 }
 
 #[derive(Clone, Copy)]
-struct MovieInputPriority {
-    mixer: usize,
-    position: usize,
+pub(super) struct MediaInputPriority {
+    pub(super) mixer: usize,
+    pub(super) position: usize,
 }
 
-type MovieInputPriorities = HashMap<Arc<str>, Option<MovieInputPriority>>;
+pub(super) type MediaInputPriorities = HashMap<Arc<str>, Option<MediaInputPriority>>;
 
 /// Mixers wired to a Target on the Source Editor canvas.
 #[derive(Default)]
@@ -141,8 +141,8 @@ struct WiredMixerFeed {
     inputs: HashSet<Arc<str>>,
     /// Inputs of the Source that declares the Target.
     direct_inputs: HashSet<Arc<str>>,
-    /// Only Inputs of a single wired Mixer with explicit ingress have a movie-card priority.
-    movie_priorities: MovieInputPriorities,
+    /// Only Inputs of a single wired Mixer with explicit ingress have a media-card priority.
+    media_priorities: MediaInputPriorities,
 }
 
 fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
@@ -163,8 +163,8 @@ fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHos
             for (position, name) in input_names.into_iter().enumerate() {
                 feed.inputs.insert(Arc::clone(&name));
                 let priority =
-                    (!mixer.input_refs.is_empty()).then_some(MovieInputPriority { mixer: mixer_index, position });
-                feed.movie_priorities
+                    (!mixer.input_refs.is_empty()).then_some(MediaInputPriority { mixer: mixer_index, position });
+                feed.media_priorities
                     .entry(name)
                     .and_modify(|previous| {
                         if priority.is_none() || previous.is_some_and(|previous| previous.mixer != mixer_index) {
@@ -301,15 +301,16 @@ fn project_wired_mixer_live(
 fn merge_wired_mixer_media(playlist: Vec<PlaylistGroup>, feed: &WiredMixerFeed) -> Vec<PlaylistGroup> {
     let (mut feed_groups, mut direct): (Vec<_>, Vec<_>) =
         playlist.into_iter().partition(|group| is_feed_group(group, feed));
-    retain_preferred_movie_cards(&mut feed_groups, &feed.movie_priorities);
+    retain_preferred_movie_cards(&mut feed_groups, &feed.media_priorities);
+    super::mixer_series::merge_series(&mut feed_groups, &feed.media_priorities);
     direct.extend(mixer_media_catalog(feed_groups));
     direct
 }
 
 /// Override the existing first-row collapse only for duplicate movie rows of a single
 /// explicitly wired Mixer. If the work spans Mixers, their orders are not comparable.
-fn retain_preferred_movie_cards(groups: &mut [PlaylistGroup], priorities: &MovieInputPriorities) {
-    let mut preferred: HashMap<String, Option<MovieInputPriority>> = HashMap::new();
+fn retain_preferred_movie_cards(groups: &mut [PlaylistGroup], priorities: &MediaInputPriorities) {
+    let mut preferred: HashMap<String, Option<MediaInputPriority>> = HashMap::new();
     for group in groups.iter().filter(|group| group.xtream_cluster == XtreamCluster::Video) {
         for item in &group.channels {
             let Some(identity) = mixer_media_identity(item) else { continue };
@@ -433,12 +434,22 @@ pub(crate) fn mixer_media_identity(item: &PlaylistItem) -> Option<String> {
 /// Collapse equivalent VOD and Series candidates in a Mixer target while
 /// preserving the first source's item as the target-owned playback candidate.
 pub(crate) fn mixer_media_catalog(mut playlist: Vec<PlaylistGroup>) -> Vec<PlaylistGroup> {
+    let merged_parents: HashSet<_> = playlist
+        .iter()
+        .flat_map(|group| &group.channels)
+        .filter(|item| item.header.mixer_series_union)
+        .map(|item| item.get_uuid().intern())
+        .collect();
     let mut identities = HashSet::new();
     for group in &mut playlist {
         if group.xtream_cluster == XtreamCluster::Live {
             continue;
         }
-        group.channels.retain(|item| mixer_media_identity(item).is_none_or(|identity| identities.insert(identity)));
+        group.channels.retain(|item| {
+            // Reconciled episodes already have unique positions under this parent.
+            (item.header.item_type == PlaylistItemType::Series && merged_parents.contains(&item.header.parent_code))
+                || mixer_media_identity(item).is_none_or(|identity| identities.insert(identity))
+        });
     }
     playlist.retain(|group| group.xtream_cluster == XtreamCluster::Live || !group.channels.is_empty());
     playlist
