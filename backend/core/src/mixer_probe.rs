@@ -689,6 +689,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn windowed_mixer_probe_counts_a_stall_in_the_full_sampling_window() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 2048];
+            assert_ne!(socket.read(&mut request).await.unwrap(), 0);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16384\r\n\r\n").await.unwrap();
+            socket.write_all(&[0_u8; 8192]).await.unwrap();
+            // Keep the response open with no further payload. The sample window, not EOF,
+            // must end the read and include the time without data in the measured rate.
+            std::future::pending::<()>().await;
+        });
+        let probe = MixerHttpProbe::new(client_builder(), limits(32_768, 0))
+            .unwrap()
+            .with_sample_window(Duration::from_millis(250));
+        let result = probe.measure(format!("http://{address}/live").parse().unwrap(), Some(1_000_000), 42).await;
+        server.abort();
+
+        let result = result.expect("a live response below the byte cap still yields a sample at the deadline");
+        assert_eq!(result.bytes_sampled, 8192);
+        assert_eq!(result.measurement.throughput_bps, 262_144);
+        assert_eq!(result.measurement.classify(), MixerQosClass::Insufficient);
+    }
+
+    #[tokio::test]
+    async fn windowed_mixer_probe_rejects_a_burst_at_the_byte_cap() {
+        let (address, _, task) = start_http_fixture(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n123456789".to_vec(),
+        ])
+        .await;
+        let probe =
+            MixerHttpProbe::new(client_builder(), limits(8, 0)).unwrap().with_sample_window(Duration::from_secs(1));
+        let result = probe.measure(format!("http://{address}/live").parse().unwrap(), Some(1), 42).await;
+        task.abort();
+
+        assert_eq!(result.unwrap_err(), super::MixerProbeError::IncompleteSample);
+    }
+
+    #[tokio::test]
     async fn mixer_http_probe_reuses_fresh_cached_measurement() {
         let (address, requests, task) =
             start_http_fixture(

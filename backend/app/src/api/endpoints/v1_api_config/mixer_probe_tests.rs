@@ -230,7 +230,8 @@ async fn mixer_probe_rejects_direct_source_without_reading_the_standard_path() {
 async fn mixer_probe_failed_http_sample_releases_its_provider_slot() {
     let mut fixture = ProbeFixture::start(StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(fixture.probe().await.status(), StatusCode::BAD_GATEWAY);
-    assert!(matches!(fixture.requests.try_recv(), Ok(Some(_))));
+    let range = fixture.requests.try_recv().unwrap().unwrap();
+    assert_eq!(range, "bytes=0-41943039", "the bandwidth probe requests at most 40 MiB");
     assert!(fixture.requests.try_recv().is_err());
     assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
 }
