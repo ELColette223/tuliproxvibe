@@ -71,8 +71,8 @@ fn canvas_mixer_checkout_reviews_a_foreign_source_candidate_up_to_confirmation()
     assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Categories);
     assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Test);
     assert_eq!(state.navigate(Navigation::ContinueWithoutTest).unwrap(), MixerCheckoutStep::Confirmation);
-    let candidate = &state.draft().unwrap().mixer().live[0].candidates[0];
-    assert_eq!((candidate.input.as_ref(), candidate.stream_id.as_ref()), ("other", "007"));
+    let added = &state.draft().unwrap().mixer().live[0].candidates[0];
+    assert_eq!((added.input.as_ref(), added.stream_id.as_ref()), ("other", "007"));
 }
 
 #[test]

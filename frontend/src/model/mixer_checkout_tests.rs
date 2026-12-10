@@ -68,7 +68,7 @@ fn saved_sources() -> SourcesConfigDto {
 fn draft_on_source(allowed: [&str; 2]) -> MixerCheckoutDraft {
     MixerCheckoutDraft::new(
         Arc::from("1"),
-        allowed.map(|name| Arc::from(name)),
+        allowed.map(Arc::from),
         MixerDto {
             name: "Sports Mix".to_owned(),
             live: vec![MixerLiveChannelDto { name: "Sports".to_owned(), candidates: vec![] }],
