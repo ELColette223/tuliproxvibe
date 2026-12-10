@@ -142,8 +142,14 @@ fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHos
     let mut feed = WiredMixerFeed { definitions: Vec::new(), inputs: HashSet::new(), direct_inputs: HashSet::new() };
     for mixer in sources.mixers.iter().flatten() {
         if mixer.enabled && mixer.targets.iter().any(|name| name == &target.name) {
-            feed.definitions.extend(mixer.live.iter().cloned());
-            feed.inputs.extend(mixer_input_names(mixer));
+            let input_names = mixer_input_names(mixer);
+            // Restrict each Mixer before combining feeds: the Target's direct Inputs and other
+            // Mixers' Inputs must not become candidates through their presence in the playlist.
+            feed.definitions.extend(mixer.live.iter().cloned().map(|mut channel| {
+                channel.candidates.retain(|candidate| input_names.contains(&candidate.input));
+                channel
+            }));
+            feed.inputs.extend(input_names);
         }
     }
     for source in &sources.sources {
