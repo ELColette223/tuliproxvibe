@@ -315,12 +315,27 @@ async fn seed_wired_series(
 
 #[tokio::test]
 async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() {
+    assert_wired_mixer_series_publication(false).await;
+}
+
+#[tokio::test]
+async fn wired_mixer_series_card_hides_episodes_excluded_by_xtream_output_filter() {
+    assert_wired_mixer_series_publication(true).await;
+}
+
+async fn assert_wired_mixer_series_publication(filter_episode: bool) {
     use shared::model::{MixerDto, MixerInputRefDto, StreamProperties};
     use tuliprox_core::model::ConfigMixer;
     use tuliprox_repository::{get_target_id_mapping_file, BPlusTreeQuery, VirtualIdRecord};
 
     let temp = tempfile::tempdir().unwrap();
-    let destination = xtream_target(false);
+    let mut destination = xtream_target(false);
+    if filter_episode {
+        let TargetOutput::Xtream(output) = &mut Arc::make_mut(&mut destination).output[0] else {
+            panic!("Xtream test output");
+        };
+        output.filter = Some(get_filter(r#"Title != "Episode 2""#, None).expect("output filter"));
+    }
     let ctx = ordinary_update_fixture(temp.path(), &destination).await;
     let direct = Arc::clone(&ctx.config.sources.load().inputs[0]);
     // Provider episode IDs are not globally unique: 101 names E01 on alpha and E03 on zeta.
@@ -365,9 +380,13 @@ async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() 
     .expect("full series card");
     let Some(StreamProperties::Series(series)) = &card.additional_properties else { panic!("missing series metadata") };
     let episodes = series.details.as_ref().and_then(|details| details.episodes.as_ref()).expect("published episodes");
+    let expected = [(1, "alpha", "101"), (2, "zeta", "202"), (3, "zeta", "101")]
+        .into_iter()
+        .filter(|(number, _, _)| !filter_episode || *number != 2)
+        .collect::<Vec<_>>();
     assert_eq!(
         episodes.iter().map(|episode| (episode.season, episode.episode_num)).collect::<Vec<_>>(),
-        [(1, 1), (1, 2), (1, 3)]
+        expected.iter().map(|(number, _, _)| (1, *number)).collect::<Vec<_>>()
     );
     assert_eq!(card.name.as_ref(), "Preferred show");
     assert_eq!(card.input_name.as_ref(), "zeta");
@@ -376,7 +395,7 @@ async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() 
     let mut mapping =
         BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&get_target_id_mapping_file(&target_path)).unwrap();
     let mut seen_ids = HashSet::new();
-    for (episode, (origin, stream_id)) in episodes.iter().zip([("alpha", "101"), ("zeta", "202"), ("zeta", "101")]) {
+    for (episode, &(_, origin, stream_id)) in episodes.iter().zip(&expected) {
         assert!(episode.id > 0 && seen_ids.insert(episode.id), "every episode has its own nonzero Target ID");
         let row = stored.series.query(&episode.id).expect("published episode ID must resolve");
         assert_eq!(row.item_type, PlaylistItemType::Series);
@@ -388,7 +407,7 @@ async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() 
         let record = mapping.query_zero_copy(&episode.id).unwrap().expect("episode ID mapping");
         assert_eq!(record.parent_virtual_id, card.virtual_id);
     }
-    assert_eq!(stored.series.len(), 4, "one series card and three playable episodes");
+    assert_eq!(stored.series.len(), 1 + expected.len(), "one card and only its published episodes");
 }
 
 #[tokio::test]
