@@ -1,9 +1,9 @@
 use super::*;
-use shared::model::{ConfigInputDto, ConfigSourceDto};
+use shared::model::{ConfigInputDto, ConfigSourceDto, MixerInputRefDto};
 
 fn fixture() -> Vec<SourceChoice> {
-    let configured = |names: &[&str]| ConfigSourceDto {
-        source_key: String::new(),
+    let configured = |key: &str, names: &[&str]| ConfigSourceDto {
+        source_key: key.to_owned(),
         inputs: names.iter().copied().map(Arc::from).collect(),
         targets: vec![],
         mixers: vec![],
@@ -12,7 +12,10 @@ fn fixture() -> Vec<SourceChoice> {
         inputs: ["input-a", "input-b", "other"]
             .map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() })
             .to_vec(),
-        sources: vec![configured(&["input-a", "input-b", "unregistered"]), configured(&["input-a", "other"])],
+        sources: vec![
+            configured("owner", &["input-a", "input-b", "unregistered"]),
+            configured("remote", &["input-a", "other"]),
+        ],
         ..Default::default()
     })
 }
@@ -265,6 +268,29 @@ fn mixer_checkout_probe_uses_exact_saved_candidate_and_scope_revision() {
     assert_eq!(attempt.candidate.input.as_ref(), "input-b");
     assert_eq!(attempt.candidate.stream_id.as_ref(), "007");
     assert_eq!(attempt.revision, "scope-r1");
+}
+
+#[test]
+fn mixer_checkout_probes_a_wired_foreign_candidate_in_its_source() {
+    let sources = fixture();
+    let selected = candidate("other", "007");
+    let mixer = MixerDto {
+        name: "Connected Mixer".into(),
+        input_refs: vec![MixerInputRefDto { source_key: "remote".into(), input_name: "other".into() }],
+        live: vec![MixerLiveChannelDto { name: "News".into(), candidates: vec![selected.clone()] }],
+        ..Default::default()
+    };
+    let mut state = CheckoutState::start_with_mixer(0, true, &sources, Some(mixer), vec!["other".into()]);
+    state.navigate(Navigation::Next).unwrap();
+    assert_eq!(state.navigate(Navigation::Next), Ok(MixerCheckoutStep::Test));
+
+    let attempt = state.begin_probe(&selected, Some("scope-r1")).unwrap();
+    assert_eq!(attempt.source_index, 1, "measure the provider from the Input's saved Source wire");
+    assert_eq!(state.source, Some(0), "probing does not move the Mixer to the Input's Source");
+    assert_eq!(attempt.candidate, selected);
+    assert_eq!(attempt.revision, "scope-r1");
+    assert!(state.complete_probe(&attempt, Ok(probe_metrics(false))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Ready(probe_metrics(false)));
 }
 
 #[test]
