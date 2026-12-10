@@ -243,6 +243,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let run_probe = {
         let state = state.clone();
         let changed = changed.clone();
+        let sources = sources.clone();
         let services = services.clone();
         let snapshot = props.config.clone();
         let revision = props.playlist_scope.clone();
@@ -257,7 +258,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
             let token = crate::services::get_token()
                 .filter(|token| services.auth.token_is_current_authenticated_identity(token));
             let Some(token) = token else { return };
-            let attempt = state.borrow_mut().begin_probe(&candidate, revision.as_deref());
+            let attempt = state.borrow_mut().begin_probe(&candidate, revision.as_deref(), &sources);
             if let Some(attempt) = attempt {
                 changed.force_update();
                 let state = state.clone();

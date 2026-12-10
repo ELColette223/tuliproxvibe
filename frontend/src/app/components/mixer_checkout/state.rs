@@ -14,6 +14,7 @@ use std::{
 
 #[derive(Clone, PartialEq)]
 pub(super) struct SourceChoice {
+    source_key: String,
     pub inputs: Vec<Arc<str>>,
     pub targets: Vec<String>,
     pub mixers: Vec<MixerDto>,
@@ -27,6 +28,7 @@ pub(super) fn source_choices(config: &SourcesConfigDto) -> Vec<SourceChoice> {
         .map(|source| {
             let mut seen = HashSet::new();
             SourceChoice {
+                source_key: source.source_key.clone(),
                 inputs: source
                     .inputs
                     .iter()
@@ -269,7 +271,12 @@ impl CheckoutState {
         }
     }
 
-    pub fn begin_probe(&mut self, candidate: &MixerLiveCandidateDto, revision: Option<&str>) -> Option<ProbeAttempt> {
+    pub fn begin_probe(
+        &mut self,
+        candidate: &MixerLiveCandidateDto,
+        revision: Option<&str>,
+        sources: &[SourceChoice],
+    ) -> Option<ProbeAttempt> {
         let revision = revision.filter(|value| !value.is_empty())?;
         let draft = self.draft.as_ref()?;
         if self.probe_running()
@@ -278,10 +285,12 @@ impl CheckoutState {
         {
             return None;
         }
+        let owner = self.source?;
+        let source_index = probe_source_index(sources, owner, draft.mixer(), &candidate.input)?;
         self.generation += 1;
         let attempt = ProbeAttempt {
             generation: self.generation,
-            source_index: self.source?,
+            source_index,
             candidate: candidate.clone(),
             revision: revision.to_owned(),
         };
@@ -410,6 +419,26 @@ impl CheckoutState {
             self.clear_probes();
         }
         Ok(next)
+    }
+}
+
+/// Preserve the original measurement scope for Source-local Inputs. A foreign Input can use the
+/// existing probe endpoint only when one saved canvas wire identifies its Source unambiguously.
+fn probe_source_index(sources: &[SourceChoice], owner: usize, mixer: &MixerDto, input: &Arc<str>) -> Option<usize> {
+    if sources.get(owner)?.inputs.contains(input) {
+        return Some(owner);
+    }
+    let mut wires = mixer.input_refs.iter().filter(|wire| &wire.input_name == input);
+    let Some(wire) = wires.next().filter(|wire| !wire.source_key.is_empty()) else { return Some(owner) };
+    if wires.next().is_some() {
+        return Some(owner);
+    }
+    let mut matching = sources.iter().enumerate().filter(|(_, source)| source.source_key == wire.source_key);
+    let Some((index, source)) = matching.next() else { return Some(owner) };
+    if matching.next().is_none() && source.inputs.contains(input) {
+        Some(index)
+    } else {
+        Some(owner)
     }
 }
 
