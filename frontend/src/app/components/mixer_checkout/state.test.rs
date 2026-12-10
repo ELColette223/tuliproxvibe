@@ -59,6 +59,23 @@ fn canvas_mixer_checkout_loads_connected_input_from_another_source() {
 }
 
 #[test]
+fn canvas_mixer_checkout_reviews_a_foreign_source_candidate_up_to_confirmation() {
+    let sources = fixture();
+    let mut state = CheckoutState::start_with_mixer(0, false, &sources, None, vec![Arc::from("other")]);
+    state.edit(Edit::MixerName("Local Mix".into())).unwrap();
+    state.edit(Edit::AddChannel).unwrap();
+    state.edit(Edit::ChannelName(0, "News".into())).unwrap();
+    let request = select_row(&mut state, &sources, "other", "007");
+    state.edit(Edit::AddCandidate(0, request.generation)).unwrap();
+
+    assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Categories);
+    assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Test);
+    assert_eq!(state.navigate(Navigation::ContinueWithoutTest).unwrap(), MixerCheckoutStep::Confirmation);
+    let candidate = &state.draft().unwrap().mixer().live[0].candidates[0];
+    assert_eq!((candidate.input.as_ref(), candidate.stream_id.as_ref()), ("other", "007"));
+}
+
+#[test]
 fn mixer_checkout_catalog_accepts_only_exact_live_rows_of_the_selected_registered_input() {
     let sources = fixture();
     let mut state = with_channel(&sources);

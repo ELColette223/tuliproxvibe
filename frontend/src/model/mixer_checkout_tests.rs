@@ -64,6 +64,40 @@ fn saved_sources() -> SourcesConfigDto {
     }
 }
 
+/// A new "Sports Mix" draft on Source 1 whose connected Inputs are `allowed`.
+fn draft_on_source(allowed: [&str; 2]) -> MixerCheckoutDraft {
+    MixerCheckoutDraft::new(
+        Arc::from("1"),
+        allowed.map(|name| Arc::from(name)),
+        MixerDto {
+            name: "Sports Mix".to_owned(),
+            live: vec![MixerLiveChannelDto { name: "Sports".to_owned(), candidates: vec![] }],
+            ..MixerDto::default()
+        },
+    )
+}
+
+fn candidate_pairs(mixer: &MixerDto) -> Vec<(&str, &str)> {
+    mixer.live[0].candidates.iter().map(|candidate| (candidate.input.as_ref(), candidate.stream_id.as_ref())).collect()
+}
+
+/// `saved_sources()` with stable Source keys and canvas wires on the existing Mixer: `input-a`
+/// belongs to the Mixer's Source, `input-c` to the other Source.
+fn wired_sources() -> SourcesConfigDto {
+    use shared::model::MixerInputRefDto;
+
+    let mut sources = saved_sources();
+    sources.sources[0].source_key = "source-other".to_owned();
+    sources.sources[1].source_key = "source-owner".to_owned();
+    let existing = &mut sources.sources[1].mixers[0];
+    existing.input_refs = vec![
+        MixerInputRefDto { source_key: "source-owner".to_owned(), input_name: Arc::from("input-a") },
+        MixerInputRefDto { source_key: "source-other".to_owned(), input_name: Arc::from("input-c") },
+    ];
+    existing.targets = vec!["Published Target".to_owned()];
+    sources
+}
+
 fn draft_for_save() -> MixerCheckoutDraft {
     // The checkout represents the selected zero-based Source position as its draft identity.
     MixerCheckoutDraft::new(Arc::from("1"), [Arc::from("input-a"), Arc::from("input-b")], ready_draft().mixer().clone())
@@ -214,6 +248,63 @@ fn existing_mixer_save_fails_closed_when_original_is_missing_or_ambiguous() {
         draft.prepare_save(&ambiguous, 1, Some("sources-r1"), Some("sources-r1")),
         Err(MixerCheckoutSaveError::InvalidMixerName)
     ));
+}
+
+#[test]
+fn save_command_accepts_a_candidate_from_a_connected_input_owned_by_another_source() {
+    let mut draft = draft_on_source(["input-a", "input-c"]);
+    draft.add_candidate(0, "input-a", "abc").unwrap();
+    draft.add_candidate(0, "input-c", "xyz").unwrap();
+    confirm(&mut draft);
+
+    let sources = saved_sources();
+    let save = draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")).unwrap();
+    let mut expected = sources.clone();
+    expected.sources[1].mixers.push(draft.mixer().clone());
+    assert!(save.sources == expected, "a connected Input of another Source is saved with the Mixer");
+    let stored_mixer = save.sources.sources[1].mixers.last().unwrap();
+    assert_eq!(candidate_pairs(stored_mixer), [("input-a", "abc"), ("input-c", "xyz")], "candidate order is kept");
+    assert!(stored_mixer.input_refs.is_empty(), "the checkout does not write canvas wires");
+    assert_eq!(sources.sources[1].mixers.len(), 1, "preparing the save cannot modify the loaded snapshot");
+}
+
+#[test]
+fn existing_mixer_save_keeps_saved_wires_and_targets_when_adding_a_foreign_candidate() {
+    let sources = wired_sources();
+    let original = sources.sources[1].mixers[0].clone();
+    let mut draft = MixerCheckoutDraft::for_existing(
+        Arc::from("1"),
+        [Arc::from("input-a"), Arc::from("input-c")],
+        original.clone(),
+    );
+    draft.add_candidate(0, "input-c", "xyz").unwrap();
+    confirm(&mut draft);
+
+    let save = draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")).unwrap();
+    let stored_mixer = &save.sources.sources[1].mixers[0];
+    assert_eq!(candidate_pairs(stored_mixer), [("input-a", "abc"), ("input-c", "xyz")]);
+    assert_eq!(stored_mixer.input_refs, original.input_refs, "canvas wires are saved exactly as loaded");
+    assert_eq!(stored_mixer.targets, original.targets);
+    assert_eq!(save.sources.sources[1].mixers.len(), 1);
+    assert_eq!(save.sources.sources[1].targets, sources.sources[1].targets);
+    assert_eq!(save.sources.sources[0], sources.sources[0], "the Source of the foreign Input is untouched");
+    assert_eq!(save.sources.inputs, sources.inputs);
+    assert_eq!(candidate_pairs(&sources.sources[1].mixers[0]), [("input-a", "abc")]);
+}
+
+#[test]
+fn prepare_save_rejects_a_connected_input_that_is_not_registered() {
+    let mut draft = draft_on_source(["input-a", "ghost"]);
+    draft.add_candidate(0, "input-a", "abc").unwrap();
+    draft.add_candidate(0, "ghost", "g1").unwrap();
+    confirm(&mut draft);
+
+    let sources = saved_sources();
+    assert!(matches!(
+        draft.prepare_save(&sources, 1, Some("sources-r1"), Some("sources-r1")),
+        Err(MixerCheckoutSaveError::InvalidSource)
+    ));
+    assert_eq!(sources.sources[1].mixers.len(), 1, "preparing the save cannot modify the loaded snapshot");
 }
 
 #[test]
