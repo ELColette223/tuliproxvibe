@@ -276,7 +276,8 @@ fn project_wired_mixer_live(
 
 /// Only equivalent VOD and Series in the feed are collapsed after Target transforms.
 fn merge_wired_mixer_media(playlist: Vec<PlaylistGroup>, feed: &WiredMixerFeed) -> Vec<PlaylistGroup> {
-    let (feed_groups, mut direct): (Vec<_>, Vec<_>) = playlist.into_iter().partition(|group| is_feed_group(group, feed));
+    let (feed_groups, mut direct): (Vec<_>, Vec<_>) =
+        playlist.into_iter().partition(|group| is_feed_group(group, feed));
     direct.extend(mixer_media_catalog(feed_groups));
     direct
 }
