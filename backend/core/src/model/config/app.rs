@@ -1,7 +1,7 @@
 use crate::{
     model::{
         ApiProxyConfig, ApiProxyServerInfo, CompiledMappings, CompiledTargetMappings, Config, ConfigInput,
-        ConfigInputFlags, ConfigInputOptions, ConfigTarget, CustomStreamResponse, FailoverOverrides,
+        ConfigInputFlags, ConfigInputOptions, ConfigMixer, ConfigTarget, CustomStreamResponse, FailoverOverrides,
         GracePeriodOptions, HdHomeRunConfig, HdHomeRunFlags, MediaToolCapabilities, PluginsConfig,
         ProxyUserCredentials, ReverseProxyDisabledHeaderConfig, SourcesConfig, TargetOutput, TargetOverridesEntry,
         VodCatalogueSources,
@@ -266,25 +266,63 @@ impl AppConfig {
         None
     }
 
-    /// A cluster explicitly skipped by every target input is not served, even if its last
+    /// A cluster explicitly skipped by all of its suppliers is not served, even if its last
     /// database is still on disk. With no input configuration there is no explicit skip.
     pub fn skipped_playlist_clusters(&self, target_name: &str) -> ClusterFlags {
-        let Some(inputs) = self.get_inputs_for_target(target_name) else { return ClusterFlags::empty() };
+        let sources = self.sources.load();
+        let Some(names) = sources.get_source_inputs_by_target_by_name(target_name) else {
+            return ClusterFlags::empty();
+        };
+        let direct: Vec<_> =
+            sources.inputs.iter().filter(|input| names.contains(&input.name)).map(Arc::as_ref).collect();
         let mut skipped = ClusterFlags::empty();
-        for (cluster, flag) in [
-            (ClusterFlags::Live, ConfigInputFlags::SkipLive),
-            (ClusterFlags::Vod, ConfigInputFlags::SkipVod),
-            (ClusterFlags::Series, ConfigInputFlags::SkipSeries),
-        ] {
-            if inputs.iter().all(|input| input.has_flag(flag)) {
-                skipped.insert(cluster);
+        if !direct.is_empty() {
+            for (cluster, flag) in
+                [(ClusterFlags::Live, ConfigInputFlags::SkipLive), (ClusterFlags::Series, ConfigInputFlags::SkipSeries)]
+            {
+                if direct.iter().all(|input| input.has_flag(flag)) {
+                    skipped.insert(cluster);
+                }
             }
+        }
+        let mut vod_inputs = Self::target_vod_inputs(&sources, target_name, names).peekable();
+        if vod_inputs.peek().is_some() && vod_inputs.all(|input| input.has_flag(ConfigInputFlags::SkipVod)) {
+            skipped.insert(ClusterFlags::Vod);
         }
         skipped
     }
 
     pub fn vod_catalogue_sources(&self, target_name: &str) -> VodCatalogueSources {
-        VodCatalogueSources::from_target_inputs(self.get_inputs_for_target(target_name).as_deref().unwrap_or_default())
+        let sources = self.sources.load();
+        let Some(names) = sources.get_source_inputs_by_target_by_name(target_name) else {
+            return VodCatalogueSources::from_target_inputs(&[]);
+        };
+        VodCatalogueSources::from_target_inputs(Self::target_vod_inputs(&sources, target_name, names))
+    }
+
+    fn target_vod_inputs<'a>(
+        sources: &'a SourcesConfig,
+        target_name: &str,
+        direct_names: Vec<Arc<str>>,
+    ) -> impl Iterator<Item = &'a Arc<ConfigInput>> {
+        // The legacy binding continues to use the Source's own suppliers. Canvas feeds only
+        // add named Xtream Inputs to the existing Target catalogue; they do not add any rows.
+        let mixer_names: HashSet<_> = if !sources.target_mixers.contains_key(target_name)
+            && sources.get_target_by_name(target_name).is_some_and(|target| target.enabled)
+        {
+            sources
+                .mixers
+                .iter()
+                .flatten()
+                .filter(|mixer| mixer.feeds_target(target_name))
+                .flat_map(ConfigMixer::feed_input_names)
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        sources.inputs.iter().filter(move |input| {
+            direct_names.contains(&input.name) || (input.input_type.is_xtream() && mixer_names.contains(&input.name))
+        })
     }
 
     pub fn get_target_for_username(&self, username: &str) -> Option<(Arc<ProxyUserCredentials>, Arc<ConfigTarget>)> {

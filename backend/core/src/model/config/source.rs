@@ -388,6 +388,26 @@ pub struct ConfigMixer {
     pub targets: Vec<String>,
 }
 
+impl ConfigMixer {
+    /// An enabled canvas feed can only reach its configured destinations.
+    pub fn feeds_target(&self, target_name: &str) -> bool {
+        self.enabled && self.targets.iter().any(|name| name == target_name)
+    }
+
+    /// Explicit wire order, falling back to the candidate Inputs of older Mixers.
+    pub fn feed_input_names(&self) -> Vec<Arc<str>> {
+        if self.input_refs.is_empty() {
+            self.live
+                .iter()
+                .flat_map(|channel| &channel.candidates)
+                .map(|candidate| Arc::clone(&candidate.input))
+                .collect()
+        } else {
+            self.input_refs.iter().map(|reference| Arc::clone(&reference.input_name)).collect()
+        }
+    }
+}
+
 impl From<&MixerDto> for ConfigMixer {
     fn from(dto: &MixerDto) -> Self {
         Self {

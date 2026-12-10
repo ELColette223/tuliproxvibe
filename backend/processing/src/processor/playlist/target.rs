@@ -74,32 +74,13 @@ fn clone_mixer_playlists<'a>(
         .collect()
 }
 
-/// Input names a Mixer receives: its canvas wires, or the Inputs of its live
-/// candidates when it has no saved wire.
-fn mixer_input_names(mixer: &tuliprox_core::model::ConfigMixer) -> Vec<Arc<str>> {
-    let mut names = Vec::new();
-    if mixer.input_refs.is_empty() {
-        for channel in &mixer.live {
-            for candidate in &channel.candidates {
-                names.push(Arc::clone(&candidate.input));
-            }
-        }
-    } else {
-        for input_ref in &mixer.input_refs {
-            names.push(Arc::clone(&input_ref.input_name));
-        }
-    }
-    names
-}
-
 fn mixer_feeds_source(
     mixer: &tuliprox_core::model::ConfigMixer,
     source: &tuliprox_core::model::ConfigSource,
     user_targets: &ProcessTargets,
 ) -> bool {
     for target in &source.targets {
-        let wired = mixer.targets.iter().any(|name| name == &target.name);
-        if wired && is_target_enabled(target, user_targets) {
+        if mixer.feeds_target(&target.name) && is_target_enabled(target, user_targets) {
             return true;
         }
     }
@@ -115,8 +96,8 @@ pub(crate) fn mixer_feed_input_names(
 ) -> Vec<Arc<str>> {
     let mut names = Vec::new();
     for mixer in sources.mixers.iter().flatten() {
-        if mixer.enabled && mixer_feeds_source(mixer, source, user_targets) {
-            names.extend(mixer_input_names(mixer));
+        if mixer_feeds_source(mixer, source, user_targets) {
+            names.extend(mixer.feed_input_names());
         }
     }
     names.retain(|name| !source.inputs.contains(name));
@@ -152,8 +133,8 @@ fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHos
     let sources = ctx.config.sources.load();
     let mut feed = WiredMixerFeed::default();
     for (mixer_index, mixer) in sources.mixers.iter().flatten().enumerate() {
-        if mixer.enabled && mixer.targets.iter().any(|name| name == &target.name) {
-            let input_names = mixer_input_names(mixer);
+        if mixer.feeds_target(&target.name) {
+            let input_names = mixer.feed_input_names();
             // Restrict each Mixer before combining feeds: the Target's direct Inputs and other
             // Mixers' Inputs must not become candidates through their presence in the playlist.
             feed.definitions.extend(mixer.live.iter().cloned().map(|mut channel| {

@@ -9,7 +9,7 @@ pub struct VodCatalogueSources {
 }
 
 impl VodCatalogueSources {
-    pub(super) fn from_target_inputs(inputs: &[Arc<ConfigInput>]) -> Self {
+    pub(super) fn from_target_inputs<'a>(inputs: impl IntoIterator<Item = &'a Arc<ConfigInput>>) -> Self {
         let mut by_member = HashMap::new();
         let mut excluded_any = false;
         for input in inputs {
