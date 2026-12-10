@@ -3064,7 +3064,7 @@ mod tests {
     }
 
     #[test]
-    fn mixer_save_persists_input_references_by_source_key_without_changing_targets() {
+    fn mixer_save_preserves_input_wire_order_across_sources_without_changing_targets() {
         let sources: SourcesConfigDto = serde_json::from_value(serde_json::json!({
             "inputs": [
                 {"name":"one", "id":1, "type":"xtream", "url":"https://one.example"},
@@ -3083,8 +3083,9 @@ mod tests {
             BlockType::Mixer,
             BlockInstance::Mixer { draft_id: "source-one:New Mix".into() },
         ));
-        state.connections.push(Connection { from: input_block_id(&state, "one"), to: mixer_id });
-        state.connections.push(Connection { from: input_block_id(&state, "two"), to: mixer_id });
+        for name in ["two", "one"] {
+            state.connections.push(Connection { from: input_block_id(&state, name), to: mixer_id });
+        }
 
         let saved = editor_state_to_sources_config(&state).expect("Mixer edge save should succeed");
         assert_eq!(saved.sources[0].source_key, "source-one");
@@ -3092,15 +3093,14 @@ mod tests {
         let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved.clone(), ..Default::default() }));
         let reloaded_mixer =
             reloaded.blocks.iter().find(|block| block.block_type.is_mixer()).expect("saved Mixer reloads");
-        let reloaded_inputs = reloaded.connections.iter().filter(|edge| edge.to == reloaded_mixer.id).count();
-        assert_eq!(reloaded_inputs, 2, "saved Mixer must reconnect to Inputs owned by both Sources");
+        assert_eq!(mixer_wired_inputs(&reloaded, reloaded_mixer.id), ["two", "one"]);
         let mixer =
             saved.sources[0].mixers.iter().find(|mixer| mixer.name == "New Mix").expect("Mixer should be persisted");
         assert_eq!(
             mixer.input_refs,
             vec![
-                shared::model::MixerInputRefDto { source_key: "source-one".into(), input_name: "one".into() },
                 shared::model::MixerInputRefDto { source_key: "source-two".into(), input_name: "two".into() },
+                shared::model::MixerInputRefDto { source_key: "source-one".into(), input_name: "one".into() },
             ]
         );
         assert_eq!(saved.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>(), target_snapshot);

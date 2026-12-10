@@ -198,6 +198,71 @@ async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::Con
 }
 
 #[tokio::test]
+async fn wired_mixer_movie_card_uses_saved_input_priority_not_cache_load_order() {
+    use shared::model::{MixerDto, MixerInputRefDto, StreamProperties, VideoStreamProperties};
+    use tuliprox_core::model::ConfigMixer;
+
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = processing_context(temp.path());
+    let mut inputs = Vec::new();
+    for (id, name, title, stream_id) in
+        [(1, "direct", "Direct film", 100), (2, "alpha", "Alternate title", 200), (3, "zeta", "Preferred title", 300)]
+    {
+        let mut input = test_input(
+            "http://127.0.0.1:0",
+            ConfigInputUpdateQualityDto::default(),
+            3600,
+            &[XtreamCluster::Live, XtreamCluster::Series],
+        );
+        let configured = Arc::make_mut(&mut input);
+        configured.id = id;
+        configured.name = name.intern();
+        let mut group = baseline_group_with_count(XtreamCluster::Video, id.into(), title, stream_id, 1);
+        let header = &mut group.channels[0].header;
+        header.input_name = Arc::clone(&input.name);
+        header.additional_properties =
+            Some(StreamProperties::Video(Box::new(VideoStreamProperties { tmdb: Some(42), ..Default::default() })));
+        header.gen_uuid();
+        let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+        assert!(error.is_none(), "could not seed {name}: {error:?}");
+        seed_valid_cluster_cache(&ctx, &input).await;
+        inputs.push(input);
+    }
+
+    let destination = xtream_target(false);
+    let feed = ConfigMixer::from(&MixerDto {
+        name: "Movie Mix".into(),
+        input_refs: ["zeta", "alpha"]
+            .map(|name| MixerInputRefDto { source_key: format!("{name}-source"), input_name: name.into() })
+            .to_vec(),
+        targets: vec![destination.name.clone()],
+        ..Default::default()
+    });
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        inputs,
+        sources: vec![
+            ConfigSource { inputs: vec!["direct".into()], targets: vec![Arc::clone(&destination)] },
+            ConfigSource { inputs: vec!["alpha".into()], targets: Vec::new() },
+            ConfigSource { inputs: vec!["zeta".into()], targets: Vec::new() },
+        ],
+        mixers: vec![Vec::new(), vec![feed], Vec::new()],
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "fixture Inputs and Target should process: {errors:?}");
+    let stored = load_xtream_target_storage(&ctx.config, &destination).await.unwrap();
+    let mut movies: Vec<_> = stored
+        .vod
+        .iter()
+        .map(|(_, item)| (item.name.as_ref(), item.input_name.as_ref(), item.input_stream_id.as_ref()))
+        .collect();
+    movies.sort_unstable();
+    assert_eq!(movies, [("Direct film-0", "direct", "100"), ("Preferred title-0", "zeta", "300")]);
+}
+
+#[tokio::test]
 async fn unreadable_mixer_feed_blocks_replacement_like_a_failed_input() {
     use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
     use tuliprox_core::model::ConfigMixer;
