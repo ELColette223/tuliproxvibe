@@ -125,7 +125,7 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
     };
     let mixed = target(1, "mixed");
     let plain = target(2, "plain");
-    let mixer = ConfigMixer::from(&MixerDto {
+    let wired_feed = ConfigMixer::from(&MixerDto {
         name: "Remote Mix".into(),
         live: vec![MixerLiveChannelDto {
             name: "Mixed channel".into(),
@@ -142,7 +142,7 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
             ConfigSource { inputs: vec!["direct".into()], targets: vec![mixed.clone(), plain.clone()] },
             ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() },
         ],
-        mixers: vec![Vec::new(), vec![mixer]],
+        mixers: vec![Vec::new(), vec![wired_feed]],
         ..Default::default()
     }));
 
