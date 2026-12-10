@@ -190,6 +190,7 @@ type MixerIngress = (Option<BlockId>, std::sync::Arc<str>);
 
 struct LoadedMixer {
     source_index: usize,
+    name: String,
     ingress: Vec<MixerIngress>,
 }
 
@@ -599,7 +600,7 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
         for mixer in &source.mixers {
             let mixer_id = current_id;
             current_id += 1;
-            mixer_owners.push((mixer_id, source_index));
+            mixer_owners.push((mixer_id, source_index, mixer.name.clone()));
             gen_blocks.push(create_block(
                 mixer_id,
                 BlockType::Mixer,
@@ -694,7 +695,7 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
     };
     state.loaded_mixers = mixer_owners
         .into_iter()
-        .map(|(id, source_index)| (id, LoadedMixer { source_index, ingress: mixer_ingress(&state, id) }))
+        .map(|(id, source_index, name)| (id, LoadedMixer { source_index, name, ingress: mixer_ingress(&state, id) }))
         .collect();
     state
 }
@@ -1131,6 +1132,20 @@ fn persist_mixer_wires(sources_config: &mut SourcesConfigDto, editor_state: &Edi
 }
 
 fn editor_state_to_sources_config(editor_state: &EditorState) -> Result<SourcesConfigDto, String> {
+    let present_mixers: HashSet<_> = editor_state
+        .blocks
+        .iter()
+        .filter(|block| block.block_type.is_mixer())
+        .filter_map(|block| block.loaded_id)
+        .collect();
+    if let Some((_, missing)) =
+        editor_state.loaded_mixers.iter().filter(|(id, _)| !present_mixers.contains(*id)).min_by_key(|(id, _)| **id)
+    {
+        return Err(format!(
+            "Cannot save after deleting Mixer '{}': reload Sources to restore the block. To remove the Mixer, edit source.yml.",
+            missing.name
+        ));
+    }
     let mut sources_config = editor_state.loaded_config.as_ref().map(|cfg| cfg.sources.clone()).unwrap_or_default();
     persist_mixer_wires(&mut sources_config, editor_state)?;
     let mut gen_sources = Vec::new();
