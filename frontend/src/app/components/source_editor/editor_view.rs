@@ -592,7 +592,7 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
     }
 
     // Allocate Mixer blocks after all publication paths so their presence does not renumber Targets.
-    // Mixer egress is hydrated only from its saved Targets and Outputs; no synthetic output is created.
+    // A Mixer feeds only saved Targets. Output blocks are built from their Target above.
     let mut mixer_target_edges = Vec::<(BlockId, String)>::new();
     let mut mixer_owners = Vec::new();
     for (source_index, source) in base.sources.sources.iter().enumerate() {
@@ -621,13 +621,6 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
             };
             mixer_input_edges.extend(input_refs.into_iter().map(|input_ref| (mixer_id, input_ref)));
             mixer_target_edges.extend(mixer.targets.iter().cloned().map(|target_name| (mixer_id, target_name)));
-            for output in &mixer.outputs {
-                let (block_instance, block_type) = create_output_instance(output);
-                let output_id = current_id;
-                current_id += 1;
-                gen_blocks.push(create_block(output_id, block_type, block_instance));
-                gen_connections.push(Connection { from: mixer_id, to: output_id });
-            }
         }
     }
     for (mixer_id, target_name) in mixer_target_edges {
@@ -1104,12 +1097,10 @@ fn persist_mixer_wires(sources_config: &mut SourcesConfigDto, editor_state: &Edi
             .or_else(|| sources_config.sources.iter().position(|source| source.source_key == owner_key))
             .ok_or_else(|| format!("Cannot save Mixer '{mixer_name}': its owning Source key no longer exists."))?;
         let mut targets = Vec::new();
-        let mut outputs = Vec::new();
         for connection in editor_state.connections.iter().filter(|connection| connection.from == mixer_block.id) {
             match editor_state.get_block(connection.to).map(|block| &block.instance) {
                 Some(BlockInstance::Target(target)) => targets.push(target.name.clone()),
-                Some(BlockInstance::Output(output)) => outputs.push(output.as_ref().clone()),
-                _ => return Err("A Mixer may only feed Target or Output blocks.".to_owned()),
+                _ => return Err("A Mixer may only feed Target blocks.".to_owned()),
             }
         }
         targets.sort();
@@ -1127,13 +1118,11 @@ fn persist_mixer_wires(sources_config: &mut SourcesConfigDto, editor_state: &Edi
                 mixer.input_refs = input_refs;
             }
             mixer.targets = targets;
-            mixer.outputs = outputs;
         } else {
             owner.mixers.push(shared::model::MixerDto {
                 name: mixer_name.to_owned(),
                 input_refs: input_refs.unwrap_or_default(),
                 targets,
-                outputs,
                 ..Default::default()
             });
         }
@@ -3192,6 +3181,9 @@ mod tests {
             target_snapshot.into_iter().flatten().collect::<Vec<_>>(),
             "Mixer hydration must not change Target DTOs"
         );
+        let saved = editor_state_to_sources_config(&state).expect("existing experimental settings must not block save");
+        assert_eq!(saved.sources[0].mixers[0].targets, ["plain", "separate"]);
+        assert_eq!(saved.sources[0].mixers[0].outputs.as_slice(), std::slice::from_ref(&owned_output));
     }
 
     #[test]

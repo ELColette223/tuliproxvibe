@@ -8,7 +8,7 @@ use crate::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shared::model::{
-    permission::Permission, AppConfigDto, Claims, ConfigInputDto, ConfigSourceDto, RoleSet, UserId,
+    permission::Permission, AppConfigDto, Claims, ConfigInputDto, ConfigSourceDto, RoleSet, TargetOutputDto, UserId,
     CURRENT_PERMISSION_SCHEMA_VERSION,
 };
 use std::{collections::HashMap, rc::Rc, sync::Arc};
@@ -197,7 +197,11 @@ fn fixture_config() -> AppConfigDto {
             }],
             ..Default::default()
         }],
-        targets: vec![shared::model::ConfigTargetDto { name: "Keep this Target".into(), ..Default::default() }],
+        targets: vec![shared::model::ConfigTargetDto {
+            name: "Keep this Target".into(),
+            output: vec![TargetOutputDto::Xtream(Default::default())],
+            ..Default::default()
+        }],
     });
     config.sources.sources.push(ConfigSourceDto {
         source_key: "source-input-b".into(),
@@ -205,6 +209,7 @@ fn fixture_config() -> AppConfigDto {
         mixers: vec![],
         targets: vec![shared::model::ConfigTargetDto {
             name: "Preserve this other Target".into(),
+            output: vec![TargetOutputDto::M3u(Default::default())],
             ..Default::default()
         }],
     });
@@ -360,7 +365,7 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
         .query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?
         .length();
     assert_eq!(targets_before, 2, "both Targets render in the graph before checkout");
-    assert_eq!(outputs_before, 3, "both Target outputs and the Mixer Output render before checkout");
+    assert_eq!(outputs_before, 2, "only Target-owned Outputs render before checkout");
     let target_nodes = canvas.query_selector_all(".tp__source-editor__block-Target")?;
     for index in 0..target_nodes.length() {
         let target =

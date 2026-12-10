@@ -20,7 +20,8 @@ pub struct MixerDto {
     /// Names of the Targets this Mixer feeds (Mixer -> Target wires from the Source Editor canvas).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<String>,
-    /// Outputs owned by this Mixer (Mixer -> Output wires from the Source Editor canvas).
+    /// Obsolete experimental field, preserved when reading and saving older files.
+    /// It does not create canvas wires or affect publication; only Targets own Outputs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<TargetOutputDto>,
 }
@@ -98,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn mixer_targets_and_outputs_round_trip_and_legacy_configs_stay_unchanged() {
+    fn mixer_targets_and_obsolete_output_settings_round_trip() {
         use crate::model::config::target::{M3uTargetOutputDto, TargetOutputDto};
 
         let legacy: MixerDto = serde_json::from_str(r#"{"name":"Legacy"}"#).unwrap();
@@ -111,7 +112,7 @@ mod tests {
             "targets": ["tvonhdbr", "jellyf2"],
             "outputs": [{"type": "m3u", "filename": "mix.m3u"}]
         }))
-        .expect("Mixer must deserialize the Targets it feeds and the Outputs it owns");
+        .expect("Mixer can still read older experimental output settings");
         let m3u =
             TargetOutputDto::M3u(M3uTargetOutputDto { filename: Some("mix.m3u".to_string()), ..Default::default() });
         assert_eq!(mixer.targets, ["tvonhdbr", "jellyf2"]);
