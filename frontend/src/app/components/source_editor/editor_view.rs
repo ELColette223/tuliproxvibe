@@ -3534,6 +3534,40 @@ mod tests {
     }
 
     #[test]
+    fn source_editor_refuses_to_save_after_a_saved_mixer_is_deleted() {
+        let mut state = loaded_mixer_graph();
+        let saved_id = state
+            .blocks
+            .iter()
+            .find(|block| matches!(&block.instance, BlockInstance::Mixer { draft_id } if draft_id == ":Sports"))
+            .expect("saved Mixer")
+            .id;
+        assert!(state.remove_block(saved_id));
+        assert!(
+            matches!(
+                &state.get_block(saved_id).unwrap().instance,
+                BlockInstance::Mixer { draft_id } if draft_id == ":Unbound"
+            ),
+            "a different Mixer takes the deleted block's canvas address"
+        );
+
+        let error = editor_state_to_sources_config(&state).expect_err("a missing saved Mixer blocks the save");
+        assert!(error.contains("Mixer 'Sports'") && error.contains("restore"), "{error}");
+    }
+
+    #[test]
+    fn source_editor_can_save_after_discarding_a_new_mixer_block() {
+        let mut state = loaded_mixer_graph();
+        let id = state.next_id;
+        let spec = BlockSpec::of(BlockType::Mixer);
+        state.blocks.push(create_block(id, BlockType::Mixer, create_instance(&spec)));
+        state.next_id += 1;
+        assert!(state.remove_block(id));
+        let saved = editor_state_to_sources_config(&state).expect("discarding an unsaved block must not block save");
+        assert_eq!(saved.sources, mixer_sources().sources);
+    }
+
+    #[test]
     fn source_editor_does_not_rebind_recycled_target_id_after_mixer_targets_are_deleted() {
         let mut state = loaded_mixer_graph();
         let bound = target_block_id(&state, "bound");
