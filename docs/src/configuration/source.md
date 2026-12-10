@@ -1481,16 +1481,15 @@ An invalid edit blocks forward navigation until corrected or until you leave the
 
 > Findable terms: Mixer block, Mixer wire, canvas, `input_refs`, `targets`, `outputs`, Source Editor, Xtream input tile.
 
-The Source Editor draws every saved Mixer as a canvas block between servers and their destinations. The Mixer is an
-extra link: wiring one never changes existing Input → Target → Output connections, Target settings, or the Target
-`mixer` selection described above.
+The canvas flow is **Input → optional Mixer → Target → Outputs**. An Input can feed a Target directly. Adding a Mixer
+feed does not change existing Input → Target → Output connections, Target settings, or the legacy Target `mixer`
+selection described above.
 
-* **Input port:** accepts only the Xtream input tile, which covers Xtream and Xtream Batch inputs. Jellyfin and Emby
+* **Mixer input port:** accepts only the Xtream input tile, which covers Xtream and Xtream Batch. Jellyfin and Emby
   inputs, Targets, Outputs, and other Mixers cannot feed a Mixer.
-* **Output port:** connects to Target blocks and to Output blocks of every type. One Mixer may feed several Targets and
-  several Outputs at once, as an Input feeds several Targets. An Output block keeps a single upstream, so it is fed
-  either by a Target or by a Mixer. A Mixer has the same per-type Output limits as a Target: one Xtream, one M3U, one
-  HDHomeRun, and up to four STRM.
+* **Mixer output port:** connects only to Targets. One Mixer may feed several Targets.
+* **Output blocks:** Xtream, M3U, HDHomeRun, STRM, and Plugin Outputs are terminal. Each has a single upstream Target;
+  a Mixer cannot connect directly to an Output.
 
 Saving the canvas writes the wires into the Mixer's own definition and nowhere else:
 
@@ -1500,25 +1499,25 @@ Saving the canvas writes the wires into the Mixer's own definition and nowhere e
   name with `Mixer '<mixer>' references unknown Target '<target>'`. When editing the YAML by hand, update or remove
   the reference in the same edit that renames or deletes the Target. Validation lives in `SourcesConfigDto::prepare`
   in `shared/src/model/config/source.rs`.
-* `outputs` stores Mixer → Output definitions in wire order, using the same format as `targets[].output`.
 
 Deleting a Target from the **Playlists** table also removes wires to that Target from every Mixer, including Mixers
-in other Sources. It does not remove the Mixers or change their other wires or direct Outputs.
+in other Sources. It does not remove the Mixers or change their other wires.
 
 Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
-legacy wiring. A wire is drawn only for a registered Xtream or Xtream Batch Input, whether it comes from legacy wiring
-or from a saved reference: a media-server Input never feeds a Mixer. When `targets` and `outputs` are absent or empty,
-no outgoing wires are drawn. The editor does not create a default Output.
+legacy wiring. It only draws a wire for a registered Xtream or Xtream Batch Input. When `targets` is absent or empty,
+the Mixer has no outgoing wires. The editor does not create a default Output for a Mixer.
+
+Existing files may contain the obsolete experimental `mixers[].outputs` field. It is preserved for compatibility but
+does not create canvas blocks, publish anything, or move its entries into a Target. Configure Outputs in `targets[].output`.
 
 A Mixer input that was not rewired keeps its saved `input_refs` exactly, so an Input name shared by several Sources is
 never resolved again. A rewired input is resolved by Input name: the save is blocked when that name is listed by more
 than one Source or by none (`Cannot save Mixer wire for Input '<name>': its Source ownership is ambiguous.`).
 
-A Mixer → Target wire delivers the Mixer feed described in [Mixer feed delivery](#mixer-feed-delivery). A Mixer →
-Output wire does not publish an output: Processing, publication and QoS do not read `outputs` yet.
+A Mixer → Target wire delivers the Mixer feed described in [Mixer feed delivery](#mixer-feed-delivery).
 
-Current editor limits: auto-layout does not position Mixer blocks or the Outputs wired to them, so after every graph
-reload they sit stacked at the canvas origin and must be dragged apart by hand. Double-clicking a Mixer block opens its
+Current editor limits: auto-layout does not position Mixer blocks, so they appear at the canvas origin after reload
+and must be dragged apart by hand. Double-clicking a Mixer block opens its
 checkout only while the canvas has no unsaved changes. Duplicating a Mixer block creates a new Mixer with its own
 identity, so the saved Mixer keeps its wires. The copy is wired only to the copies of the selected neighbours. It has no
 saved definition and no name, so the canvas cannot be saved until it is removed (`Cannot save Mixer '<id>': its owning
