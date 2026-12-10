@@ -3879,6 +3879,40 @@ mod tests {
     }
 
     #[test]
+    fn layout_places_mixers_between_inputs_and_targets_without_moving_existing_blocks() {
+        let mut sources = mixer_sources();
+        for mixer in &mut sources.sources[0].mixers {
+            mixer.targets = vec!["bound".into()];
+        }
+        let mut baseline = sources.clone();
+        baseline.sources[0].mixers.clear();
+        let arrange = |sources| {
+            let mut graph = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+            layout(&mut graph.blocks, &graph.connections);
+            graph
+        };
+        let baseline = arrange(baseline);
+        let graph = arrange(sources);
+        for block in &baseline.blocks {
+            assert_eq!(graph.get_block(block.id).unwrap().position, block.position);
+        }
+
+        let input_x = graph.get_block(input_block_id(&graph, "first")).unwrap().position.0;
+        let target_x = graph.get_block(target_block_id(&graph, "bound")).unwrap().position.0;
+        let positions: Vec<_> =
+            graph.blocks.iter().filter(|block| block.block_type.is_mixer()).map(|block| block.position).collect();
+        assert_eq!(positions.len(), 2);
+        for (x, y) in &positions {
+            assert!(*x >= input_x + BLOCK_WIDTH && *x + BLOCK_WIDTH <= target_x, "Mixer fits between both columns");
+            assert!(*y > 0.0, "Mixer is positioned on the canvas instead of at the origin");
+        }
+        assert!(
+            (positions[0].1 - positions[1].1).abs() >= BLOCK_HEIGHT + BLOCK_HEADER_HEIGHT + BLOCK_PORT_HEIGHT,
+            "Mixers wired to the same Target do not overlap"
+        );
+    }
+
+    #[test]
     fn initial_layout_view_matches_manual_layout_origin() {
         assert_eq!(initial_layout_view_transform(), ((0.0, 0.0), 1.0));
     }
