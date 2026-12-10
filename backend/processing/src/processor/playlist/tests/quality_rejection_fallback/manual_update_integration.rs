@@ -162,6 +162,64 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
     }
 }
 
+#[tokio::test]
+async fn unreadable_mixer_feed_blocks_replacement_like_a_failed_input() {
+    use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
+    use tuliprox_core::model::ConfigMixer;
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut ctx = processing_context(temp.path());
+    ctx.replace_target_contents = true;
+    let direct = test_input(
+        "http://127.0.0.1:0",
+        ConfigInputUpdateQualityDto::default(),
+        3600,
+        &[XtreamCluster::Video, XtreamCluster::Series],
+    );
+    let mut remote = direct.clone();
+    let configured = Arc::make_mut(&mut remote);
+    configured.id = 2;
+    configured.name = "remote".intern();
+    let group = baseline_group_with_count(XtreamCluster::Live, 1, "direct", 100, 1);
+    let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &direct, vec![group]).await;
+    assert!(error.is_none(), "could not seed the direct Input: {error:?}");
+    seed_valid_cluster_cache(&ctx, &direct).await;
+
+    let destination = xtream_target(true);
+    let cache = Arc::new(PlaylistStorageState::new());
+    ctx.playlist_state = Some(cache.clone());
+    seed_xtream_target(&ctx, &destination, &cache).await;
+    install_source(&ctx, &direct, &destination);
+    let mut sources = (*ctx.config.sources.load_full()).clone();
+    sources.inputs.push(remote.clone());
+    sources.sources.push(ConfigSource { inputs: vec![remote.name.clone()], targets: Vec::new() });
+    sources.mixers = vec![
+        Vec::new(),
+        vec![ConfigMixer::from(&MixerDto {
+            name: "Remote Mix".into(),
+            live: vec![MixerLiveChannelDto {
+                name: "Mixed channel".into(),
+                candidates: vec![MixerLiveCandidateDto { input: remote.name.clone(), stream_id: "200".into() }],
+            }],
+            input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: remote.name.clone() }],
+            targets: vec![destination.name.clone()],
+            ..Default::default()
+        })],
+    ];
+    // No playlist has been persisted for the Mixer's Input.
+    ctx.config.sources.store(Arc::new(sources));
+    let config = Arc::clone(&ctx.config);
+    let (_, stats, errors) = process_source(0, Arc::new(ctx)).await;
+    assert_eq!(stats.len(), 1);
+    assert!(!stats[0].success, "replacement must not drop the missing feed's content");
+    let explains_failure = errors.iter().any(|error| {
+        let message = error.message();
+        message.contains(&destination.name) && message.contains("remote")
+    });
+    assert!(explains_failure, "{errors:?}");
+    assert_target_counts(&config, &destination, [2, 2, 2]).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn ordinary_update_timeout_drains_the_m3u_cache_publication() {
     use tuliprox_repository::{get_target_id_mapping_file, get_target_storage_path, load_m3u_target_storage};
