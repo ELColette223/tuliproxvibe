@@ -157,6 +157,32 @@ fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHos
     Some(feed)
 }
 
+/// A cached feed with no usable items has no accepted-empty result from this run.
+fn require_mixer_feed_for_replacement<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
+    ctx: &PlaylistProcessingContext<E, M, P>,
+    feed: &WiredMixerFeed,
+    playlists: &mut [FetchedPlaylist<'_>],
+) -> Result<(), Vec<TuliproxError>> {
+    let sources = ctx.config.sources.load();
+    let mut missing: Vec<&str> = feed
+        .inputs
+        .difference(&feed.direct_inputs)
+        .filter(|name| sources.get_input_by_name(name).is_none_or(|input| is_input_enabled(input, &ctx.user_targets)))
+        .map(AsRef::as_ref)
+        .collect();
+    missing.retain(|name| {
+        !playlists.iter_mut().any(|playlist| playlist.input.name.as_ref() == *name && playlist.get_channel_count() != 0)
+    });
+    if missing.is_empty() {
+        return Ok(());
+    }
+    missing.sort_unstable();
+    Err(vec![TuliproxError::RepositoryPlaylist(format!(
+        "no usable cached playlist for Mixer feed Input(s): {}",
+        missing.join(", ")
+    ))])
+}
+
 /// Mixer feeds loaded for the Target's Source that this Target does not consume.
 fn excluded_mixer_feeds<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
     ctx: &PlaylistProcessingContext<E, M, P>,
@@ -917,6 +943,9 @@ pub(crate) async fn prepare_playlist_for_target<
     // A Mixer wired to this Target on the canvas feeds it beside the Target's own inputs.
     // The legacy Target `mixer` selection keeps its exclusive behavior.
     let wired = if mixer_selected { None } else { wired_mixer_feed_for_target(ctx, target) };
+    if let Some(feed) = wired.as_ref().filter(|_| ctx.replace_target_contents) {
+        require_mixer_feed_for_replacement(ctx, feed, playlists)?;
+    }
     let excluded_feeds = excluded_mixer_feeds(ctx, target, wired.as_ref());
     let playlists = mixer_playlists.as_deref_mut().unwrap_or(playlists);
 
