@@ -486,9 +486,12 @@ fn create_instance(spec: &BlockSpec) -> BlockInstance {
             plugin: spec.plugin.clone().unwrap_or_default(),
             ..PluginTargetOutputDto::default()
         }))),
-        BlockType::Mixer => BlockInstance::Mixer { draft_id: format!("mixer:{}", fastrand::u64(..)) },
+        BlockType::Mixer => BlockInstance::Mixer { draft_id: new_mixer_draft_id() },
     }
 }
+
+/// Identity of a Mixer block that has no saved definition yet.
+fn new_mixer_draft_id() -> String { format!("mixer:{}", fastrand::u64(..)) }
 
 fn create_block(block_id: BlockId, block_type: BlockType, instance: BlockInstance) -> Block {
     Block { id: block_id, loaded_id: None, block_type, position: (0.0, 0.0), instance }
@@ -658,11 +661,15 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
     }
     for (mixer_id, input_ref) in mixer_input_edges {
         let input_name = input_ref.input_name;
-        let reference_resolves = base
-            .sources
-            .sources
-            .iter()
-            .any(|source| source.source_key == input_ref.source_key && source.inputs.contains(&input_name));
+        // Only the Xtream input tile feeds a Mixer, for saved wires and legacy wiring alike.
+        let is_xtream_input =
+            base.sources.inputs.iter().any(|input| input.name == input_name && input.input_type.is_xtream());
+        let reference_resolves = is_xtream_input
+            && base
+                .sources
+                .sources
+                .iter()
+                .any(|source| source.source_key == input_ref.source_key && source.inputs.contains(&input_name));
         let input_block = reference_resolves.then(|| {
             let owner_index = base.sources.sources.iter().position(|source| source.source_key == input_ref.source_key)?;
             let source_rows = entries.get(owner_index)?;
@@ -802,7 +809,8 @@ fn duplicate_selected_blocks(editor_state: &mut EditorState) -> bool {
                 BlockInstance::Target(Rc::new(cloned))
             }
             BlockInstance::Output(dto) => BlockInstance::Output(Rc::new(dto.as_ref().clone())),
-            BlockInstance::Mixer { draft_id } => BlockInstance::Mixer { draft_id: draft_id.clone() },
+            // A copy is a new Mixer: sharing the saved identity would overwrite the original's wires on save.
+            BlockInstance::Mixer { .. } => BlockInstance::Mixer { draft_id: new_mixer_draft_id() },
         };
 
         // Clones retain the DTO's fields, but are never members of the original Source.
@@ -1003,11 +1011,23 @@ fn mixer_owner_and_name<'a>(
 }
 
 /// Offer canvas Inputs and, without saved ingress refs, the eligible Inputs of saved candidates.
+/// Only registered Xtream and Xtream Batch Inputs listed by a Source are offered: checkout loads
+/// their catalogs, and no other Input tile may feed a Mixer.
 fn mixer_checkout_inputs(
     editor_state: &EditorState,
     mixer: BlockId,
     saved_mixer: Option<&shared::model::MixerDto>,
 ) -> Vec<std::sync::Arc<str>> {
+    let Some(config) = &editor_state.loaded_config else { return Vec::new() };
+    let source_inputs: HashSet<&str> =
+        config.sources.sources.iter().flat_map(|source| &source.inputs).map(AsRef::as_ref).collect();
+    let eligible: HashSet<&str> = config
+        .sources
+        .inputs
+        .iter()
+        .filter(|input| input.input_type.is_xtream() && source_inputs.contains(input.name.as_ref()))
+        .map(|input| input.name.as_ref())
+        .collect();
     let mut inputs: Vec<_> = editor_state
         .connections
         .iter()
@@ -1018,19 +1038,9 @@ fn mixer_checkout_inputs(
                 _ => None,
             })
         })
+        .filter(|name| eligible.contains(name.as_ref()))
         .collect();
     let Some(saved) = saved_mixer.filter(|saved| saved.input_refs.is_empty()) else { return inputs };
-    let Some(config) = &editor_state.loaded_config else { return inputs };
-    // Checkout loads catalogs only for registered Inputs listed by a Source, not standalone Inputs.
-    let source_inputs: HashSet<&str> =
-        config.sources.sources.iter().flat_map(|source| &source.inputs).map(AsRef::as_ref).collect();
-    let eligible: HashSet<&str> = config
-        .sources
-        .inputs
-        .iter()
-        .filter(|input| input.input_type.is_xtream() && source_inputs.contains(input.name.as_ref()))
-        .map(|input| input.name.as_ref())
-        .collect();
     let mut seen: HashSet<_> = inputs.iter().cloned().collect();
     for candidate in saved.live.iter().flat_map(|channel| &channel.candidates) {
         let name = &candidate.input;
