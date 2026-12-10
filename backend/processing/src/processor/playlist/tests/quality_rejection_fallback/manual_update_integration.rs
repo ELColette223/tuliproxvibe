@@ -85,6 +85,45 @@ async fn ordinary_update_fixture(root: &Path, target: &Arc<ConfigTarget>) -> Pla
 async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_input() {
     use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
     use tuliprox_core::model::ConfigMixer;
+
+    let wired_feed = ConfigMixer::from(&MixerDto {
+        name: "Remote Mix".into(),
+        live: vec![MixerLiveChannelDto {
+            name: "Mixed channel".into(),
+            candidates: vec![
+                // This Input is available to the Target, but is not wired to the Mixer.
+                MixerLiveCandidateDto { input: "direct".into(), stream_id: "100".into() },
+                MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() },
+            ],
+        }],
+        input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: "remote".into() }],
+        targets: vec!["mixed".into(), "filtered".into()],
+        ..Default::default()
+    });
+    assert_mixer_feed_reaches_wired_targets(wired_feed).await;
+}
+
+#[tokio::test]
+async fn mixer_without_saved_wires_feeds_the_inputs_of_its_live_candidates() {
+    use shared::model::{MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto};
+    use tuliprox_core::model::ConfigMixer;
+
+    // A Mixer saved by the checkout alone has no canvas wire yet.
+    let checkout_only = ConfigMixer::from(&MixerDto {
+        name: "Remote Mix".into(),
+        live: vec![MixerLiveChannelDto {
+            name: "Mixed channel".into(),
+            candidates: vec![MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() }],
+        }],
+        targets: vec!["mixed".into(), "filtered".into()],
+        ..Default::default()
+    });
+    assert_mixer_feed_reaches_wired_targets(checkout_only).await;
+}
+
+/// `feed` lives on the Source that only declares `remote`. It must reach the `mixed` Target and the
+/// `filtered` Target of the Source that declares `direct`; the unwired `plain` Target keeps `direct` only.
+async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::ConfigMixer) {
     use tuliprox_repository::load_m3u_target_storage;
 
     let temp = tempfile::tempdir().unwrap();
@@ -127,20 +166,6 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
     let plain = target(2, "plain");
     let mut filtered = target(3, "filtered");
     Arc::make_mut(&mut filtered).filter = get_filter(r#"Name = "Mixed channel""#, None).expect("filter").into();
-    let wired_feed = ConfigMixer::from(&MixerDto {
-        name: "Remote Mix".into(),
-        live: vec![MixerLiveChannelDto {
-            name: "Mixed channel".into(),
-            candidates: vec![
-                // This Input is available to the Target, but is not wired to the Mixer.
-                MixerLiveCandidateDto { input: "direct".into(), stream_id: "100".into() },
-                MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() },
-            ],
-        }],
-        input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: "remote".into() }],
-        targets: vec![mixed.name.clone(), filtered.name.clone()],
-        ..Default::default()
-    });
     ctx.config.sources.store(Arc::new(SourcesConfig {
         group_lookup: build_group_lookup(&inputs),
         inputs,
@@ -151,7 +176,7 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
             },
             ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() },
         ],
-        mixers: vec![Vec::new(), vec![wired_feed]],
+        mixers: vec![Vec::new(), vec![feed]],
         ..Default::default()
     }));
 
