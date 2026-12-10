@@ -1560,7 +1560,14 @@ Target keeps its own inputs and runs the delivery through its ordinary filter, m
   row from the first Input in the saved wire order that still has the movie. Download and cache loading order do not
   decide this priority. If a movie's rows span more than one Mixer, a contributing Input is shared by Mixers, or the
   order is implicit, the previous first-processed-row rule still applies. Direct Target rows are not part of the
-  collapse. Series handling, version validation, VOD review, and playback alternatives are not changed by this step.
+  collapse.
+* **Series cards and episodes:** already resolved series with the same positive series TMDB ID can be joined when
+  their rows come from a single Mixer with explicit `input_refs`. The first Input in that order supplies the series
+  card. Each episode is linked to its original series before matching by season and episode number. Overlapping
+  positions must agree on title, TMDB ID (if present), release date, duration, and the available audio and video
+  metadata. An unresolved or conflicting group keeps its previous behavior; there is no review queue yet. The Xtream
+  series card lists the selected episodes that survive its output filter, using their Target virtual IDs rather than
+  the providers' numeric IDs. This does not retain playback alternatives or add VOD QoS.
 * **Scope:** Targets of the same Source that the Mixer does not wire receive none of the feed. An Input already connected
   directly is not loaded again or copied into the `Mixer` category: the Target keeps its direct rows and their existing
   identities. Several Mixers wired to one Target contribute Live rows to the same initial `Mixer` category.
@@ -1571,7 +1578,9 @@ persisted playlist. A feed carries no Input EPG guide.
 
 Source map: `mixer_feed_input_names`, `wired_mixer_feed_for_target`, `project_wired_mixer_live`, and
 `merge_wired_mixer_media` in `backend/processing/src/processor/playlist/target.rs`; feed loading in `process_source`
-in `backend/processing/src/processor/playlist/ingest/jobs.rs`.
+in `backend/processing/src/processor/playlist/ingest/jobs.rs`. Series reconciliation lives in
+`backend/processing/src/processor/playlist/mixer_series.rs`; `resolve_mixer_series_episode_ids` in
+`backend/repository/src/playlist_repository/episode.rs` resolves the visible episode IDs for each Xtream publication.
 
 ### 3.3 `targets`
 
