@@ -13,7 +13,7 @@ use crate::{
     model::DialogResult,
     services::DialogService,
 };
-use shared::model::{ConfigTargetDto, SortOrder};
+use shared::model::{ConfigTargetDto, SortOrder, SourcesConfigDto};
 use std::{rc::Rc, str::FromStr};
 use yew::{platform::spawn_local, prelude::*};
 
@@ -206,9 +206,7 @@ pub fn TargetTable(props: &TargetTableProps) -> Html {
                                 return;
                             };
                             let mut sources = app_config.sources.clone();
-                            for source in &mut sources.sources {
-                                source.targets.retain(|t| t.name != target_name);
-                            }
+                            remove_target_and_mixer_wires(&mut sources, &target_name);
                             let revision = services_ctx.config.sources_revision_for(app_config);
                             match services_ctx.config.save_sources(sources, revision).await {
                                 Ok(_) => {
@@ -242,6 +240,18 @@ pub fn TargetTable(props: &TargetTableProps) -> Html {
 enum TargetTableAction {
     Refresh,
     Delete,
+}
+
+fn remove_target_and_mixer_wires(config: &mut SourcesConfigDto, target_name: &str) {
+    if target_name.is_empty() {
+        return;
+    }
+    for source in &mut config.sources {
+        source.targets.retain(|target| target.name != target_name);
+        for mixer in &mut source.mixers {
+            mixer.targets.retain(|name| name.trim() != target_name);
+        }
+    }
 }
 
 #[cfg(test)]
