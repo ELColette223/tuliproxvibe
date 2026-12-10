@@ -125,6 +125,8 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
     };
     let mixed = target(1, "mixed");
     let plain = target(2, "plain");
+    let mut filtered = target(3, "filtered");
+    Arc::make_mut(&mut filtered).filter = get_filter(r#"Name = "Mixed channel""#, None).expect("filter").into();
     let wired_feed = ConfigMixer::from(&MixerDto {
         name: "Remote Mix".into(),
         live: vec![MixerLiveChannelDto {
@@ -136,14 +138,17 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
             ],
         }],
         input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: "remote".into() }],
-        targets: vec![mixed.name.clone()],
+        targets: vec![mixed.name.clone(), filtered.name.clone()],
         ..Default::default()
     });
     ctx.config.sources.store(Arc::new(SourcesConfig {
         group_lookup: build_group_lookup(&inputs),
         inputs,
         sources: vec![
-            ConfigSource { inputs: vec!["direct".into()], targets: vec![mixed.clone(), plain.clone()] },
+            ConfigSource {
+                inputs: vec!["direct".into()],
+                targets: vec![mixed.clone(), plain.clone(), filtered.clone()],
+            },
             ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() },
         ],
         mixers: vec![Vec::new(), vec![wired_feed]],
@@ -153,9 +158,10 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
     let (_, errors) = process_sources(&ctx).await;
     assert!(errors.is_empty(), "fixture inputs and Targets should process: {errors:?}");
     let direct_item = ("direct-0", "direct", "100");
-    for (target, expected) in
-        [(&plain, vec![direct_item]), (&mixed, vec![("Mixed channel", "remote", "200"), direct_item])]
-    {
+    let mixed_item = ("Mixed channel", "remote", "200");
+    let expected_outputs =
+        [(&plain, vec![direct_item]), (&mixed, vec![mixed_item, direct_item]), (&filtered, vec![mixed_item])];
+    for (target, expected) in expected_outputs {
         let stored = load_m3u_target_storage(&ctx.config, target).await.unwrap();
         let mut items = stored
             .iter()
