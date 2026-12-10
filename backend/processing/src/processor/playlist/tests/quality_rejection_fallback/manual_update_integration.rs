@@ -263,7 +263,7 @@ async fn wired_mixer_movie_card_uses_saved_input_priority_not_cache_load_order()
 }
 
 async fn seed_wired_series(
-    ctx: &PlaylistProcessingContext<shared::model::NoopSink>,
+    config: &Arc<AppConfig>,
     id: u16,
     input_name: &str,
     title: &str,
@@ -308,7 +308,7 @@ async fn seed_wired_series(
         ..Default::default()
     })));
     header.gen_uuid();
-    let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+    let (_, error) = tuliprox_repository::persist_input_playlist(config, &input, vec![group]).await;
     assert!(error.is_none(), "could not seed {input_name}: {error:?}");
     input
 }
@@ -324,8 +324,8 @@ async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() 
     let ctx = ordinary_update_fixture(temp.path(), &destination).await;
     let direct = Arc::clone(&ctx.config.sources.load().inputs[0]);
     // Provider episode IDs are not globally unique: 101 names E01 on alpha and E03 on zeta.
-    let alpha = seed_wired_series(&ctx, 2, "alpha", "Alternate show", &[(101, 1), (102, 2)]).await;
-    let zeta = seed_wired_series(&ctx, 3, "zeta", "Preferred show", &[(202, 2), (101, 3)]).await;
+    let alpha = seed_wired_series(&ctx.config, 2, "alpha", "Alternate show", &[(101, 1), (102, 2)]).await;
+    let zeta = seed_wired_series(&ctx.config, 3, "zeta", "Preferred show", &[(202, 2), (101, 3)]).await;
     let inputs = vec![direct, alpha, zeta];
     let feed = ConfigMixer::from(&MixerDto {
         name: "Series Mix".into(),
@@ -373,7 +373,8 @@ async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() 
     assert_eq!(card.input_name.as_ref(), "zeta");
 
     let target_path = xtream_get_storage_path(&ctx.config.config.load(), &destination.name).expect("Target storage");
-    let mut mapping = BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&get_target_id_mapping_file(&target_path)).unwrap();
+    let mut mapping =
+        BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&get_target_id_mapping_file(&target_path)).unwrap();
     let mut seen_ids = HashSet::new();
     for (episode, (origin, stream_id)) in episodes.iter().zip([("alpha", "101"), ("zeta", "202"), ("zeta", "101")]) {
         assert!(episode.id > 0 && seen_ids.insert(episode.id), "every episode has its own nonzero Target ID");
