@@ -3141,7 +3141,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_mixer_hydrates_target_and_owned_output_wires_without_changing_targets() {
+    fn saved_mixer_hydrates_only_target_wires_without_changing_publication() {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "source-one".into();
         sources.sources[1].source_key = "source-two".into();
@@ -3173,10 +3173,13 @@ mod tests {
         assert!(outgoing
             .iter()
             .any(|block| matches!(&block.instance, BlockInstance::Target(target) if target.name == "separate")));
-        assert!(outgoing
-            .iter()
-            .any(|block| matches!(&block.instance, BlockInstance::Output(output) if output.as_ref() == &owned_output)));
-        assert_eq!(outgoing.len(), 3, "only saved Mixer egresses are reconstructed");
+        assert_eq!(outgoing.len(), 2, "a Mixer can only feed the configured Targets");
+        assert!(
+            !state.blocks.iter().any(|block| {
+                matches!(&block.instance, BlockInstance::Output(output) if output.as_ref() == &owned_output)
+            }),
+            "old direct Mixer output settings must not create an Output block"
+        );
         assert_eq!(
             state
                 .blocks
@@ -3192,13 +3195,11 @@ mod tests {
     }
 
     #[test]
-    fn mixer_target_and_output_edges_persist_and_reload_without_changing_targets() {
+    fn mixer_target_edges_persist_and_reload_without_changing_targets() {
         let mut sources = mixer_sources();
         sources.sources[0].source_key = "source-one".into();
         sources.sources[1].source_key = "source-two".into();
         let target_snapshot = sources.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>();
-        let owned_output =
-            TargetOutputDto::M3u(M3uTargetOutputDto { filename: Some("mixer-owned.m3u".into()), ..Default::default() });
         let mut state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
         let mixer = state
             .blocks
@@ -3208,20 +3209,11 @@ mod tests {
             )
             .expect("saved Mixer block")
             .id;
-        let output_id = state.next_id;
-        state.next_id += 1;
-        state.blocks.push(create_block(
-            output_id,
-            BlockType::OutputM3u,
-            BlockInstance::Output(Rc::new(owned_output.clone())),
-        ));
         state.connections.push(Connection { from: mixer, to: target_block_id(&state, "plain") });
-        state.connections.push(Connection { from: mixer, to: output_id });
 
         let saved = editor_state_to_sources_config(&state).expect("Mixer egress save should succeed");
         let saved_mixer = saved.sources[0].mixers.iter().find(|mixer| mixer.name == "Sports").expect("saved Mixer");
         assert_eq!(saved_mixer.targets, ["plain"]);
-        assert_eq!(saved_mixer.outputs.as_slice(), std::slice::from_ref(&owned_output));
         assert_eq!(saved.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>(), target_snapshot);
 
         let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved, ..Default::default() }));
@@ -3236,10 +3228,23 @@ mod tests {
         assert!(reloaded
             .connections
             .contains(&Connection { from: reloaded_mixer, to: target_block_id(&reloaded, "plain") }));
-        assert!(reloaded.connections.iter().any(|edge| {
-            edge.from == reloaded_mixer
-                && matches!(reloaded.get_block(edge.to).map(|block| &block.instance), Some(BlockInstance::Output(output)) if output.as_ref() == &owned_output)
-        }));
+    }
+
+    #[test]
+    fn canvas_save_rejects_a_direct_mixer_to_output_edge() {
+        let mut state = loaded_mixer_graph();
+        let mixer = state.blocks.iter().find(|block| block.block_type.is_mixer()).expect("saved Mixer").id;
+        let output_id = state.next_id;
+        state.blocks.push(create_block(
+            output_id,
+            BlockType::OutputM3u,
+            BlockInstance::Output(Rc::new(TargetOutputDto::M3u(M3uTargetOutputDto::default()))),
+        ));
+        state.next_id += 1;
+        state.connections.push(Connection { from: mixer, to: output_id });
+
+        let error = editor_state_to_sources_config(&state).expect_err("an Output requires a Target upstream");
+        assert!(error.contains("only feed Target blocks"), "{error}");
     }
 
     #[test]

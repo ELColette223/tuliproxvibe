@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn mixer_mixes_inputs_and_publishes_to_output_without_altering_target_path() {
+    fn mixer_mixes_inputs_and_feeds_a_target_without_altering_its_publication() {
         let mixer_spec = crate::app::components::BlockSpec::from_drag_data("Mixer");
         assert!(mixer_spec.is_some(), "Mixer must be a canvas tile");
         let source_one_input = block(1, BlockType::InputXtream);
@@ -108,14 +108,14 @@ mod tests {
         let target = block(3, BlockType::Target);
         let mixer = block(4, mixer_spec.unwrap().block_type);
         let target_output = block(5, BlockType::OutputXtream);
-        let mixer_output = block(6, BlockType::OutputM3u);
+        let spare_output = block(6, BlockType::OutputM3u);
         let blocks = [
             source_one_input.clone(),
             source_two_input.clone(),
             target.clone(),
             mixer.clone(),
             target_output.clone(),
-            mixer_output.clone(),
+            spare_output.clone(),
         ];
         let publication = Connection { from: source_one_input.id, to: target.id };
         let target_delivery = Connection { from: target.id, to: target_output.id };
@@ -129,8 +129,10 @@ mod tests {
         edges.push(Connection { from: source_one_input.id, to: mixer.id });
         assert!(!can_connect(&source_one_input, &mixer, &edges, &blocks), "duplicate Mixer wire");
         edges.push(Connection { from: source_two_input.id, to: mixer.id });
-        assert!(can_connect(&mixer, &mixer_output, &edges, &blocks));
+        assert!(!can_connect(&mixer, &spare_output, &edges, &blocks), "a Mixer cannot bypass the Target");
         assert!(can_connect(&mixer, &target, &edges, &blocks), "a Mixer feeds a Target");
+        edges.push(Connection { from: mixer.id, to: target.id });
+        assert!(can_connect(&target, &spare_output, &edges, &blocks), "the Target still owns its Outputs");
         assert!(!can_connect(&target, &mixer, &edges, &blocks), "only Inputs feed a Mixer");
         assert!(!can_connect(&target_output, &mixer, &edges, &blocks), "Outputs cannot feed the Mixer");
         assert!(edges.contains(&publication), "original Input → Target publication remains");
@@ -149,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn mixer_feeds_targets_and_every_output_type() {
+    fn mixer_feeds_multiple_targets_but_never_an_output_directly() {
         let input = block(1, BlockType::InputXtream);
         let mixer = block(2, BlockType::Mixer);
         let other_mixer = block(3, BlockType::Mixer);
@@ -173,15 +175,15 @@ mod tests {
         assert!(can_connect(&mixer, &second_target, &edges, &blocks), "one Mixer feeds several Targets");
         edges.push(Connection { from: mixer.id, to: second_target.id });
         for output in &outputs {
-            assert!(
-                can_connect(&mixer, output, &edges, &blocks),
-                "a Mixer feeds every output type: {:?}",
-                output.block_type
-            );
-            edges.push(Connection { from: mixer.id, to: output.id });
+            assert!(!can_connect(&mixer, output, &edges, &blocks), "a Mixer cannot feed {:?}", output.block_type);
+            assert!(can_connect(&first_target, output, &edges, &blocks), "the Target can still feed this Output");
+            edges.push(Connection { from: first_target.id, to: output.id });
+            assert!(!can_connect(&second_target, output, &edges, &blocks), "an Output has one Target owner");
+            for next in &blocks {
+                assert!(!can_connect(output, next, &edges, &blocks), "Outputs are terminal");
+            }
         }
         assert!(!can_connect(&first_target, &mixer, &edges, &blocks), "Targets never feed a Mixer");
-        assert!(!can_connect(&outputs[0], &mixer, &edges, &blocks), "Outputs never feed a Mixer");
         assert!(!can_connect(&other_mixer, &mixer, &edges, &blocks), "Mixers never feed each other");
     }
 
