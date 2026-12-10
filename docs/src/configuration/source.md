@@ -447,9 +447,9 @@ A live-only refresh can keep a previously published movie catalogue. If you remo
 disable it, or set `skip_vod: true`, its films disappear from `get_vod_streams`. Categories with no remaining
 visible movies disappear from `get_vod_categories` when the input is disabled or skipped, or when no movie input
 remains. After you remove one of several movie inputs, unfiltered users still see the emptied categories until the
-next refresh. A saved `/movie` URL for one of the removed films returns
-`404`; the retained catalogue is not deleted. If every target input sets `skip_live: true`, the movies remain
-available through VOD, but the live channel no longer offers replay.
+next refresh. A saved `/movie` URL for one of the removed films returns `404`; the retained catalogue is not deleted.
+See [Mixer feed delivery](#mixer-feed-delivery) for how Mixer wires affect retained movies. If every target input
+sets `skip_live: true`, the movies remain available through VOD, but the live channel no longer offers replay.
 
 Older versions without `vod_catchup` cannot decode any EPG rows written by this binary, even when `vod_catchup` was
 never enabled or no movie link is present. When downgrading, remove `vod_catchup` from the configuration if set and
@@ -1561,6 +1561,14 @@ Target keeps its own inputs and runs the delivery through its ordinary filter, m
   decide this priority. If a movie's rows span more than one Mixer, a contributing Input is shared by Mixers, or the
   order is implicit, the previous first-processed-row rule still applies. Direct Target rows are not part of the
   collapse.
+* **Xtream movie visibility:** listing, details, and playback recognize already published movie rows from enabled
+  Xtream or Xtream Batch Inputs that feed the Target through an enabled Mixer, in addition to its direct Inputs.
+  The usual `skip_vod`, disabled Input or alias, user permissions, and content rules still apply. If the direct
+  Inputs all skip VOD, an active Mixer can still supply movies. Removing the wire or disabling the Mixer hides its
+  retained movie rows once the new configuration is active, unless another eligible path still supplies that Input.
+  When other suppliers remain, unfiltered users may still see the emptied categories until the next refresh.
+  The retained playlist and Target IDs do not change. A legacy `target.mixer` selection does not add canvas
+  suppliers to its VOD scope.
 * **Series cards and episodes:** already resolved series with the same positive series TMDB ID can be joined when
   their rows come from a single Mixer with explicit `input_refs`. The first Input in that order supplies the series
   card. Each episode is linked to its original series before matching by season and episode number. Overlapping
@@ -1581,6 +1589,8 @@ Source map: `mixer_feed_input_names`, `wired_mixer_feed_for_target`, `project_wi
 in `backend/processing/src/processor/playlist/ingest/jobs.rs`. Series reconciliation lives in
 `backend/processing/src/processor/playlist/mixer_series.rs`; `resolve_mixer_series_episode_ids` in
 `backend/repository/src/playlist_repository/episode.rs` resolves the visible episode IDs for each Xtream publication.
+`AppConfig::vod_catalogue_sources` in `backend/core/src/model/config/app.rs` resolves current VOD suppliers for
+Xtream listings and playback; cluster skip checks use that same supplier set only for VOD.
 
 ### 3.3 `targets`
 
