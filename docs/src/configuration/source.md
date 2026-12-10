@@ -1399,18 +1399,18 @@ sources:
 ```
 
 `candidates[].input` references an existing configured input name and `stream_id` is the upstream Xtream stream ID.
-A target that names a Mixer processes only playlists from inputs referenced by that Mixer's live candidates; their source
-order is retained. It replaces ordinary live groups with one `Mixer` live category: each configured MIX publishes one
-named channel from the first available candidate, while retaining that candidate's input and stream identity for normal
-Target-owned Xtream delivery. A target without `mixer` continues processing every input in its Source. Mixer does not
-create a new output type or a new public Xtream endpoint. Mixer media identity prioritizes a positive TMDB ID; when
-absent, VOD falls back to normalized title plus year. Episodes match by TMDB ID or normalized title, always combined
-with season and episode numbers so distinct episodes can share an inherited series TMDB ID without merging.
-Equivalent VOD and Series candidates collapse to the first source item after identity matching, so existing
-Target-owned Xtream publication and playback retain the selected candidate's stream identity. The internal Mixer probe
-contract can now measure a bounded HTTP(S) candidate sample with enforced manual redirect tracking, an identity-coded
-byte-range request, time-to-first-payload, sampled-byte throughput, and an in-memory TTL result cache keyed by input,
-stream ID, and profile.
+A target that selects a Mixer with the legacy `mixer` setting processes only playlists from inputs referenced by that
+Mixer's live candidates; their source order is retained. It replaces ordinary live groups with one `Mixer` live category:
+each configured MIX publishes one named channel from the first available candidate, while retaining that candidate's
+input and stream identity for normal Target-owned Xtream delivery. A target without `mixer` continues processing every
+input in its Source. Mixer does not create a new output type or a new public Xtream endpoint. Mixer media identity
+prioritizes a positive TMDB ID; when absent, VOD falls back to normalized title plus year. Episodes match by TMDB ID or
+normalized title, always combined with season and episode numbers so distinct episodes can share an inherited series
+TMDB ID without merging. Equivalent VOD and Series candidates collapse to the first source item after identity
+matching, so existing Target-owned Xtream publication and playback retain the selected candidate's stream identity. The
+internal Mixer probe contract can now measure a bounded HTTP(S) candidate sample with enforced manual redirect
+tracking, an identity-coded byte-range request, time-to-first-payload, sampled-byte throughput, and an in-memory TTL
+result cache keyed by input, stream ID, and profile.
 
 The internal `MixerProbeResult::probe_ffprobe` adapter in `backend/core/src/mixer_probe.rs` can enrich a cached HTTP
 result on demand. The caller supplies the same resolved HTTP(S) source, its HTTP client, and a nonzero byte budget. The
@@ -1510,13 +1510,40 @@ A Mixer input that was not rewired keeps its saved `input_refs` exactly, so an I
 never resolved again. A rewired input is resolved by Input name: the save is blocked when that name is listed by more
 than one Source or by none (`Cannot save Mixer wire for Input '<name>': its Source ownership is ambiguous.`).
 
-Processing, publication, and QoS do not use `targets` or `outputs` yet. A Mixer → Target wire does not change what
-that Target publishes, and a Mixer → Output wire does not publish an output. The legacy Target `mixer` selection
-still controls Mixer processing for that Target.
+A Mixer → Target wire delivers the Mixer feed described in [Mixer feed delivery](#mixer-feed-delivery). A Mixer →
+Output wire does not publish an output: Processing, publication and QoS do not read `outputs` yet.
 
 Current editor limits: auto-layout does not position Mixer blocks or the Outputs wired to them, so after every graph
 reload they sit stacked at the canvas origin and must be dragged apart by hand. Double-clicking a Mixer block opens its
 checkout only while the canvas has no unsaved changes.
+
+#### Mixer feed delivery
+
+> Findable terms: Mixer feed, wired Mixer, `mixer.targets`, `Mixer` category, persisted playlist, playlist update.
+
+An enabled Mixer that lists a Target in `targets` delivers its content to that Target during a playlist update. The
+Target keeps its own inputs and runs the delivery through its ordinary filter, mapping and rename pipeline.
+
+* **Trigger:** the Mixer is enabled and the Target is updated. A disabled Mixer delivers nothing.
+* **Inputs:** the Mixer's wired Inputs (`input_refs`), or the Inputs of its live candidates when it has no saved wires.
+* **Loading:** when a Source is updated, each such Input that the Source does not already list is read from its
+  persisted playlist under the Input's update lock. No provider is contacted and no download starts. An Input without
+  a readable playlist contributes nothing and logs a warning.
+* **Result:** the Target publishes its direct inputs unchanged, plus what the feed Inputs deliver. Live groups of a
+  feed Input become one `Mixer` category with one channel per configured MIX, taken from the first available candidate
+  and keeping that candidate's Input and stream identity. The feed's VOD and Series groups stay, with equivalent items
+  collapsed. A Mixer without live channels passes the feed's live groups through unchanged.
+* **Scope:** Targets of the same Source that the Mixer does not wire receive none of the feed. An Input that is both a
+  Mixer Input and a direct Input of the Target's Source is not loaded twice: its direct groups stay and its items still
+  supply the `Mixer` category. Several Mixers wired to one Target share one `Mixer` category.
+* **Legacy:** a Target with the legacy `mixer` selection keeps that exclusive behavior and receives no canvas feed.
+
+Not delivered yet: an Input whose own Source has no Target is never downloaded by an update, so its feed uses the last
+persisted playlist. A feed carries no Input EPG guide.
+
+Source map: `mixer_feed_input_names`, `wired_mixer_feed_for_target` and `merge_wired_mixer_catalog` in
+`backend/processing/src/processor/playlist/target.rs`; feed loading in `process_source` in
+`backend/processing/src/processor/playlist/ingest/jobs.rs`.
 
 ### 3.3 `targets`
 

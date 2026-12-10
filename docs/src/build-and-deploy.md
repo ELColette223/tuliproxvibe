@@ -160,6 +160,13 @@ original canvas ID to the owning Source index and original ingress, so neither r
 Source keys redirect egress edits to another Source. The snapshot is not serialized. Mixer wires never write a
 Target DTO or the legacy Target `mixer` field. Checkout **Save** writes only that Source's Mixer list.
 
+A Mixer → Target wire is delivered at runtime, under the contract
+[Mixer feed delivery](configuration/source.md#mixer-feed-delivery). `process_source` in
+`backend/processing/src/processor/playlist/ingest/jobs.rs` loads the wired Mixers' Inputs from their persisted
+playlists (`mixer_feed_input_names` in `target.rs`). `prepare_playlist_for_target` in `target.rs` skips feeds a Target
+does not consume (`wired_mixer_feed_for_target`, `excluded_mixer_feeds`) and merges the `Mixer` category after the
+pipeline (`merge_wired_mixer_catalog`).
+
 The four-step checkout is `frontend/src/app/components/mixer_checkout/`; its per-input saved Live catalogs load lazily,
 cache per input for the draft, and cap rendered rows at 1,000. The model and unit tests are in
 `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`. Run
