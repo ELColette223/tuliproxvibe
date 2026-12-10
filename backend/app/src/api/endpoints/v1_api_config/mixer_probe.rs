@@ -13,9 +13,10 @@ use tuliprox_core::{
 use tuliprox_processing::processor::{MixerProbeAdmission, MixerProbeAdmissionError};
 use tuliprox_repository::resolve_mixer_catalog_candidate;
 
-const HTTP_BYTES: u64 = 512 * 1024;
+const HTTP_BYTES: u64 = 40 * 1024 * 1024;
+const HTTP_FIRST_PAYLOAD_TIMEOUT: Duration = Duration::from_secs(5);
+const HTTP_SAMPLE_WINDOW: Duration = Duration::from_secs(15);
 const FFPROBE_BYTES: u64 = 2 * 1024 * 1024;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) fn sample_cache() -> Arc<MixerSharedProbeCache> {
     let capacity = NonZeroUsize::new(256).unwrap_or(NonZeroUsize::MIN);
@@ -102,8 +103,11 @@ pub(super) async fn probe_mixer_candidate(
             builder
         }
     };
-    let limits = MixerHttpProbeLimits { max_sample_bytes: HTTP_BYTES, max_redirects: 0, timeout: HTTP_TIMEOUT };
-    let http = MixerHttpProbe::new(builder(), limits).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let limits =
+        MixerHttpProbeLimits { max_sample_bytes: HTTP_BYTES, max_redirects: 0, timeout: HTTP_FIRST_PAYLOAD_TIMEOUT };
+    let http = MixerHttpProbe::new(builder(), limits)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .with_sample_window(HTTP_SAMPLE_WINDOW);
     let ffprobe = builder().build().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let context = MixerSharedCandidateTestContext {
         now_ms: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default(),

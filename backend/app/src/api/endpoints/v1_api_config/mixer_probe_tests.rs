@@ -142,6 +142,7 @@ impl ProbeFixture {
     async fn start(origin_status: StatusCode) -> Self { Self::start_with_followup(origin_status, origin_status).await }
 
     async fn start_with_followup(first_status: StatusCode, followup_status: StatusCode) -> Self {
+        use futures::StreamExt;
         use std::sync::atomic::{AtomicBool, Ordering};
 
         let seen_request = Arc::new(AtomicBool::new(false));
@@ -157,12 +158,20 @@ impl ProbeFixture {
                 let status = if seen_request.swap(true, Ordering::Relaxed) { followup_status } else { first_status };
                 async move {
                     let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
+                    let bandwidth_read = range.as_deref() == Some("bytes=0-41943039");
                     sender.send(range).unwrap();
-                    // One second of mono, 8 kHz, 16-bit PCM.
+                    if bandwidth_read && status.is_success() {
+                        let body = futures::stream::iter([Ok::<_, std::convert::Infallible>(
+                            bytes::Bytes::from_static(b"live fixture"),
+                        )])
+                        .chain(futures::stream::pending());
+                        return (status, [(header::CONTENT_TYPE, "application/octet-stream")], Body::from_stream(body));
+                    }
+                    // One second of mono, 8 kHz, 16-bit PCM for the separate ffprobe read.
                     let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0".to_vec();
                     wav.extend_from_slice(b"\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0");
                     wav.resize(16_044, 0);
-                    (status, [(header::CONTENT_TYPE, "audio/wav")], wav)
+                    (status, [(header::CONTENT_TYPE, "audio/wav")], Body::from(wav))
                 }
             }),
         );
