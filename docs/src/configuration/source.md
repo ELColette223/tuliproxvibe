@@ -1502,6 +1502,9 @@ Saving the canvas writes the wires into the Mixer's own definition and nowhere e
   in `shared/src/model/config/source.rs`.
 * `outputs` stores Mixer → Output definitions in wire order, using the same format as `targets[].output`.
 
+Deleting a Target from the **Playlists** table also removes wires to that Target from every Mixer, including Mixers
+in other Sources. It does not remove the Mixers or change their other wires or direct Outputs.
+
 Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
 legacy wiring. When `targets` and `outputs` are absent or empty, no outgoing wires are drawn. The editor does not
 create a default Output.
