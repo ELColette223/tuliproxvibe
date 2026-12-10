@@ -668,6 +668,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn xtream_vod_listing_and_lookup_follow_only_the_targets_active_mixer_wire() {
+        use super::XtreamUserItemLookup;
+        use shared::model::{ConfigInputAliasDto, InputType, MixerDto, MixerInputRefDto};
+        use std::sync::Arc;
+        use tuliprox_core::model::{ConfigInput, ConfigInputAlias, ConfigMixer, ConfigSource, SourcesConfig};
+
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_config_in(dir.path());
+        let target = target_with_output("movies", TargetOutput::Xtream(XtreamTargetOutput::default()));
+        let input = |name: &str| ConfigInput {
+            name: name.intern(),
+            input_type: InputType::Xtream,
+            enabled: true,
+            ..Default::default()
+        };
+        let alias = |name: &str, enabled| {
+            ConfigInputAlias::from(&ConfigInputAliasDto { name: name.into(), enabled, ..Default::default() })
+        };
+        let mut sources = SourcesConfig {
+            inputs: vec![
+                Arc::new(input("direct")),
+                Arc::new(ConfigInput {
+                    aliases: Some(vec![alias("feed-alias", true), alias("disabled-alias", false)]),
+                    ..input("feed")
+                }),
+                Arc::new(input("unwired")),
+            ],
+            sources: vec![
+                ConfigSource { inputs: vec!["direct".into()], targets: vec![Arc::new(target.clone())] },
+                ConfigSource { inputs: vec!["feed".into(), "unwired".into()], targets: Vec::new() },
+            ],
+            mixers: vec![
+                Vec::new(),
+                vec![ConfigMixer::from(&MixerDto {
+                    name: "Movie Mix".into(),
+                    targets: vec![target.name.clone()],
+                    input_refs: vec![MixerInputRefDto { source_key: "source-feed".into(), input_name: "feed".into() }],
+                    ..Default::default()
+                })],
+            ],
+            ..Default::default()
+        };
+        let storage = xtream_get_storage_path(&app.config.load(), &target.name).unwrap();
+        std::fs::create_dir_all(&storage).unwrap();
+        let mut tree = BPlusTree::new();
+        for (id, name, group) in [
+            (10, "direct", "Movies"),
+            (20, "feed", "Movies"),
+            (21, "feed-alias", "Movies"),
+            (22, "disabled-alias", "Movies"),
+            (23, "feed", "Restricted"),
+            (30, "unwired", "Movies"),
+        ] {
+            let mut item = xtream_playlist_item(id);
+            item.xtream_cluster = XtreamCluster::Video;
+            item.item_type = PlaylistItemType::Video;
+            item.input_name = name.intern();
+            item.group = group.intern();
+            tree.insert(id, item);
+        }
+        tree.store(&xtream_get_file_path(&storage, XtreamCluster::Video)).unwrap();
+        let mut user = ProxyUserCredentials::default();
+        user.t_filter = Some(Arc::new(shared::foundation::get_filter(r#"Group = "Movies""#, None).unwrap()));
+        let playlists = PlaylistStorageState::default();
+
+        for (wired, expected) in [(true, &[10, 20, 21][..]), (false, &[10][..])] {
+            if !wired {
+                // Leave the old Target rows on disk. Removing the wire revokes access immediately.
+                sources.mixers[1][0].targets.clear();
+            }
+            app.sources.store(Arc::new(sources.clone()));
+            let mut listing = XtreamPlaylistIterator::new(XtreamCluster::Video, &app, &playlists, &target, None, &user)
+                .await
+                .unwrap();
+            let mut ids = Vec::new();
+            while let Some(row) = listing.next().await {
+                ids.push(row.unwrap().0.virtual_id.get());
+            }
+            ids.sort_unstable();
+            assert_eq!(ids, expected);
+            let lookup = XtreamUserItemLookup::new(&app, &playlists, &target, &user, &[XtreamCluster::Video]).await;
+            for id in [10, 20, 21, 22, 23, 30] {
+                assert_eq!(lookup.get(id, XtreamCluster::Video).await.is_some(), expected.contains(&id), "VID {id}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn empty_iterator_yields_no_items() {
         let mut iter = XtreamPlaylistIterator::empty();
         assert!(iter.next().await.is_none());
