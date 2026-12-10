@@ -701,10 +701,7 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
 }
 
 fn mixer_ingress(state: &EditorState, mixer: BlockId) -> Vec<MixerIngress> {
-    let mut inputs: Vec<_> =
-        connected_inputs(state, mixer).map(|(block, input)| (block.loaded_id, input.name.clone())).collect();
-    inputs.sort_unstable();
-    inputs
+    connected_inputs(state, mixer).map(|(block, input)| (block.loaded_id, input.name.clone())).collect()
 }
 
 fn normalize_input_type_by_url(input: &mut ConfigInputDto, block_type: BlockType) {
@@ -1045,8 +1042,8 @@ fn mixer_checkout_inputs(
     inputs
 }
 
-/// Resolve the Inputs a Mixer is wired to as qualified references. An Input name
-/// shared by several Sources is ambiguous and fails the save instead of guessing.
+/// Resolve a Mixer's Input wires in connection order. An Input name shared by
+/// several Sources is ambiguous and fails the save instead of guessing.
 fn mixer_input_refs_for_save(
     sources_config: &SourcesConfigDto,
     editor_state: &EditorState,
@@ -1068,15 +1065,14 @@ fn mixer_input_refs_for_save(
                 input.name
             ));
         }
-        input_refs.push(shared::model::MixerInputRefDto {
+        let reference = shared::model::MixerInputRefDto {
             source_key: owners[0].source_key.clone(),
             input_name: input.name.clone(),
-        });
+        };
+        if !input_refs.contains(&reference) {
+            input_refs.push(reference);
+        }
     }
-    input_refs.sort_by(|left, right| {
-        left.source_key.cmp(&right.source_key).then_with(|| left.input_name.cmp(&right.input_name))
-    });
-    input_refs.dedup();
     Ok(input_refs)
 }
 
@@ -3104,6 +3100,15 @@ mod tests {
             ]
         );
         assert_eq!(saved.sources.iter().map(|source| source.targets.clone()).collect::<Vec<_>>(), target_snapshot);
+
+        let mixer_id = reloaded_mixer.id;
+        let mut reordered = reloaded;
+        let edge = Connection { from: input_block_id(&reordered, "two"), to: mixer_id };
+        reordered.connections.retain(|connection| connection != &edge);
+        reordered.connections.push(edge);
+        let resaved = editor_state_to_sources_config(&reordered).expect("Mixer priority reorder should save");
+        let references = &resaved.sources[0].mixers[0].input_refs;
+        assert_eq!(references.iter().map(|input| input.input_name.as_ref()).collect::<Vec<_>>(), ["one", "two"]);
     }
 
     #[test]

@@ -162,8 +162,9 @@ Mixer canvas wiring is persisted by the same editor; the operator contract is
 `frontend/src/app/components/source_editor/rules.rs` allows Xtream Input → Mixer, Mixer → Target, Input → Target, and
 Target → Output. `load_editor_graph` in `editor_view.rs` rebuilds Mixer wires from `input_refs` and `targets`; only
 Targets create Output blocks. It draws an Input → Mixer wire only for a registered Xtream or Xtream Batch Input.
-`persist_mixer_wires` saves `targets` and updates `input_refs` through `mixer_input_refs_for_save` when the ingress
-changes. It refuses any Mixer edge to a non-Target block and leaves the obsolete `mixers[].outputs` field untouched.
+`persist_mixer_wires` saves `targets` and updates ordered `input_refs` through `mixer_input_refs_for_save` when the
+incoming connections or their order change. Untouched references retain their saved order. The save refuses any Mixer
+edge to a non-Target block and leaves the obsolete `mixers[].outputs` field untouched.
 `new_mixer_draft_id` gives every Mixer block without a saved definition, a palette block or a duplicate alike, an
 identity of its own; `persist_mixer_wires` resolves wires by that identity, so a duplicate can never overwrite the saved
 Mixer and blocks the save until it is removed. The `loaded_mixers` snapshot maps the

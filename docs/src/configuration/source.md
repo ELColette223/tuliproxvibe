@@ -1495,7 +1495,9 @@ selection described above.
 
 Saving the canvas writes the wires into the Mixer's own definition and nowhere else:
 
-* `input_refs` stores Input → Mixer wires as one `source_key` and `input_name` pair per connected Input.
+* `input_refs` stores Input → Mixer wires as one `source_key` and `input_name` pair per connected Input. When the wires
+  change, the editor saves them in connection order, not sorted by Source key or Input name. Reloading restores the
+  saved order; saving without changing the incoming wires does not reorder them.
 * `targets` stores Mixer → Target wires by Target `name`. Names can refer to Targets in any Source, and more than one
   Mixer can reference the same Target. Configuration validation trims surrounding whitespace and rejects an unknown
   name with `Mixer '<mixer>' references unknown Target '<target>'`. When editing the YAML by hand, update or remove
