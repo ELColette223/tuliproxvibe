@@ -1002,6 +1002,21 @@ fn mixer_owner_and_name<'a>(
     })
 }
 
+/// Input names offered to a Mixer's checkout.
+fn mixer_checkout_inputs(editor_state: &EditorState, mixer: BlockId) -> Vec<std::sync::Arc<str>> {
+    editor_state
+        .connections
+        .iter()
+        .filter(|connection| connection.to == mixer)
+        .filter_map(|connection| {
+            editor_state.get_block(connection.from).and_then(|input_block| match &input_block.instance {
+                BlockInstance::Input(input) => Some(input.name.clone()),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
 /// Resolve the Inputs a Mixer is wired to as qualified references. An Input name
 /// shared by several Sources is ambiguous and fails the save instead of guessing.
 fn mixer_input_refs_for_save(
@@ -2421,19 +2436,7 @@ pub fn SourceEditor(props: &SourceEditorProps) -> Html {
             let Some(block) = editor_state.get_block(block_id).cloned() else { return };
             if let BlockInstance::Mixer { draft_id } = &block.instance {
                 if !*dirty {
-                    let inputs = editor_state
-                        .connections
-                        .iter()
-                        .filter(|connection| connection.to == block_id)
-                        .filter_map(|connection| {
-                            editor_state.get_block(connection.from).and_then(|input_block| {
-                                match &input_block.instance {
-                                    BlockInstance::Input(input) => Some(input.name.clone()),
-                                    _ => None,
-                                }
-                            })
-                        })
-                        .collect::<Vec<_>>();
+                    let inputs = mixer_checkout_inputs(&editor_state, block_id);
                     let sources = editor_state.loaded_config.as_ref().map(|config| &config.sources);
                     let saved_identity = sources.and_then(|sources| mixer_owner_and_name(sources, draft_id));
                     let saved_mixer = saved_identity.map(|(_, mixer)| mixer.clone());
@@ -2874,6 +2877,86 @@ mod tests {
         assert_eq!(source_index, 0);
         assert_eq!(mixer.name, "Sports");
         assert!(mixer_owner_and_name(&sources, "another-key:Sports").is_none());
+    }
+
+    fn checkout_sources() -> SourcesConfigDto {
+        serde_json::from_value(serde_json::json!({
+            "inputs": [
+                {"name":"one", "id":1, "type":"xtream", "url":"https://one.example"},
+                {"name":"two", "id":2, "type":"xtream_batch", "url":"batch://two.txt"},
+                {"name":"jelly", "id":3, "type":"jellyfin", "url":"https://jelly.example"}
+            ],
+            "sources": [
+                {"source_key":"source-one", "inputs":["one"], "targets":[],
+                 "mixers": [{"name":"Saved Mix", "live": [{"name":"Match", "candidates": [
+                     {"input":"one", "stream_id":"100"}, {"input":"two", "stream_id":"200"},
+                     {"input":"two", "stream_id":"201"}, {"input":"jelly", "stream_id":"300"},
+                     {"input":"ghost", "stream_id":"400"}
+                 ]}]}]},
+                {"source_key":"source-two", "inputs":["two", "jelly"], "targets":[]}
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn checkout_inputs_of_saved_mixer(sources: SourcesConfigDto) -> Vec<String> {
+        let state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+        let mixer = state.blocks.iter().find(|block| block.block_type.is_mixer()).expect("Mixer canvas block");
+        mixer_checkout_inputs(&state, mixer.id).iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn mixer_checkout_offers_registered_xtream_candidate_inputs_when_refs_are_empty() {
+        let inputs = checkout_inputs_of_saved_mixer(checkout_sources());
+        assert_eq!(
+            inputs,
+            ["one", "two"],
+            "offer each eligible Input once, including Xtream Batch from another Source"
+        );
+    }
+
+    #[test]
+    fn reopened_mixer_without_refs_can_be_saved_without_dropping_foreign_candidates() {
+        use crate::model::mixer_checkout::MixerCheckoutDraft;
+
+        let mut sources = checkout_sources();
+        let mixer = &mut sources.sources[0].mixers[0];
+        mixer.live[0].candidates.retain(|candidate| ["one", "two"].contains(&candidate.input.as_ref()));
+        let reviewed = mixer.clone();
+        let inputs = checkout_inputs_of_saved_mixer(sources.clone());
+        let mut draft =
+            MixerCheckoutDraft::for_existing("0".into(), inputs.into_iter().map(std::sync::Arc::from), reviewed);
+        draft.advance().expect("Channels should accept the saved foreign candidates");
+        draft.advance().unwrap();
+        draft.continue_without_probe().unwrap();
+
+        let save = draft.prepare_save(&sources, 0, Some("r1"), Some("r1")).unwrap();
+        assert_eq!(save.sources, sources, "reopening and saving does not change candidates or canvas wiring");
+    }
+
+    #[test]
+    fn mixer_checkout_offers_only_wired_inputs_when_the_mixer_has_saved_wires() {
+        let mut sources = checkout_sources();
+        sources.sources[0].mixers[0].input_refs =
+            vec![shared::model::MixerInputRefDto { source_key: "source-one".into(), input_name: "one".into() }];
+        let inputs = checkout_inputs_of_saved_mixer(sources);
+        assert_eq!(inputs, ["one"], "saved refs are authoritative even when the Mixer still has unwired candidates");
+    }
+
+    #[test]
+    fn mixer_checkout_of_an_unsaved_mixer_offers_only_its_wires() {
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: checkout_sources(), ..Default::default() }));
+        state.blocks.push(create_block(
+            state.next_id,
+            BlockType::Mixer,
+            BlockInstance::Mixer { draft_id: "source-two:New Mixer".into() },
+        ));
+        let mixer = state.blocks.last().expect("new Mixer block").id;
+        for name in ["two", "one"] {
+            state.connections.push(Connection { from: input_block_id(&state, name), to: mixer });
+        }
+        let inputs: Vec<String> = mixer_checkout_inputs(&state, mixer).iter().map(ToString::to_string).collect();
+        assert_eq!(inputs, ["two", "one"], "a Mixer without a saved definition offers its wires in canvas order");
     }
 
     #[test]

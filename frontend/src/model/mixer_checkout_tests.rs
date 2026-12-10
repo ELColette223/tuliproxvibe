@@ -308,6 +308,12 @@ fn prepare_save_rejects_a_connected_input_that_is_not_registered() {
 }
 
 #[test]
+fn unconnected_candidate_error_names_the_mixer_instead_of_the_source() {
+    let error = MixerCheckoutError::UnknownInput { channel: 0, candidate: 1 }.to_string();
+    assert!(error.contains("not from an Input connected to the Mixer"), "{error}");
+}
+
+#[test]
 fn preserves_candidate_priority_by_stable_input_and_stream_pair() {
     let mut draft = ready_draft();
     let item = candidate("input-b", "abc");
