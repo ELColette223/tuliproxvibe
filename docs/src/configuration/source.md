@@ -1529,6 +1529,8 @@ Target keeps its own inputs and runs the delivery through its ordinary filter, m
 
 * **Trigger:** the Mixer is enabled and the Target is updated. A disabled Mixer delivers nothing.
 * **Inputs:** the Mixer's wired Inputs (`input_refs`), or the Inputs of its live candidates when it has no saved wires.
+  When `input_refs` is set, live candidates from unlisted Inputs are skipped, even if a direct connection or another
+  Mixer makes those Inputs available to the same Target. The remaining candidates keep their configured order.
 * **Loading:** when a Source is updated, each such Input that the Source does not already list is read from its
   persisted playlist under the Input's update lock. No provider is contacted and no download starts. An unreadable
   playlist contributes nothing and logs a warning during a normal update.
