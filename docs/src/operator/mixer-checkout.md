@@ -17,8 +17,8 @@ Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog
    load lazily and stay cached while the draft is open. Candidates are listed in the order added;
    the exact input and stable stream ID identify each one. Two inputs may carry the same ID without conflict. Remove
    an entry and add it again to change its position. An empty catalog and a failed read are shown separately; retry a
-   failed read without changing any playlist. Checkout currently saves candidates only from inputs that are also listed
-   in the Mixer's owning Source.
+   failed read without changing any playlist. A candidate may come from any connected input, including an input owned
+   by another Source; the Mixer is saved into its owning Source and keeps its canvas wiring unchanged.
 2. **Categories**: Optionally name a category and assign channels from the draft. If you go back and rename or remove
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
 3. **Test**: No probe runs automatically. To measure one candidate, select **Test candidate**. This requires web

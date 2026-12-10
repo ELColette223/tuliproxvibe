@@ -125,7 +125,9 @@ configuration.
   at Channels.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
   title or a target-side ID. Candidates stay in insertion order; the exact `(input, stream_id)` pair must be unique
-  within its channel. The input must belong to the Source and the stream ID must not be blank.
+  within its channel. The input must be registered and wired into the Mixer block, so it may belong to another Source.
+  The stream ID must not be blank. `prepare_save` checks registration again; connectivity is enforced by the draft's
+  allowed inputs.
 * `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.

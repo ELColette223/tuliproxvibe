@@ -1464,9 +1464,10 @@ The Source Editor keeps a Mixer-bearing Source together when you edit its Target
 input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A Source that
 already had no Targets stays in its original order. A separate Source with the same inputs stays separate. Sources
 without Mixers still save as one Source per Target. A Mixer checkout builds one Live catalog column for every Input
-connected to that Mixer, including Inputs owned by different Sources. A candidate must name an Input connected to the
-Mixer. Checkout currently saves candidates only from Inputs also listed in the Mixer's owning Source. Saving unrelated
-Source settings does not rewrite unchanged Mixer input references.
+connected to that Mixer, including Inputs owned by different Sources. A candidate must name a registered Input
+connected to the Mixer, which may belong to another Source. The checkout saves the Mixer into its owning Source and
+leaves `input_refs`, `targets` and `outputs` exactly as loaded. Saving unrelated Source settings does not rewrite
+unchanged Mixer input references.
 
 Save is blocked if you change a protected Target's input connections, rename or replace any of the Source's original
 input blocks, or duplicate a legacy Mixer-bound Target. Reusing the original input name on a new block does not restore
