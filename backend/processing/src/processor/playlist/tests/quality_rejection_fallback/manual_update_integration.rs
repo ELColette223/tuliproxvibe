@@ -315,26 +315,50 @@ async fn seed_wired_series(
 
 #[tokio::test]
 async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() {
-    assert_wired_mixer_series_publication(false).await;
+    assert_wired_mixer_series_publication(None, None, &[(1, "alpha", "101"), (2, "zeta", "202"), (3, "zeta", "101")])
+        .await;
 }
 
 #[tokio::test]
 async fn wired_mixer_series_card_hides_episodes_excluded_by_xtream_output_filter() {
-    assert_wired_mixer_series_publication(true).await;
+    assert_wired_mixer_series_publication(
+        None,
+        Some(r#"Title != "Episode 2""#),
+        &[(1, "alpha", "101"), (3, "zeta", "101")],
+    )
+    .await;
 }
 
-async fn assert_wired_mixer_series_publication(filter_episode: bool) {
+#[tokio::test]
+async fn wired_mixer_series_keeps_preferred_card_when_its_episodes_are_filtered() {
+    // The Target keeps both series cards but filters every episode from the preferred Input.
+    assert_wired_mixer_series_publication(
+        Some(r#"NOT (Name = "Preferred show" AND (Title = "Episode 2" OR Title = "Episode 3"))"#),
+        None,
+        &[(1, "alpha", "101"), (2, "alpha", "102")],
+    )
+    .await;
+}
+
+async fn assert_wired_mixer_series_publication(
+    target_filter: Option<&str>,
+    output_filter: Option<&str>,
+    expected: &[(u32, &str, &str)],
+) {
     use shared::model::{MixerDto, MixerInputRefDto, StreamProperties};
     use tuliprox_core::model::ConfigMixer;
     use tuliprox_repository::{get_target_id_mapping_file, get_target_storage_path, BPlusTreeQuery, VirtualIdRecord};
 
     let temp = tempfile::tempdir().unwrap();
     let mut destination = xtream_target(false);
-    if filter_episode {
+    if let Some(filter) = target_filter {
+        Arc::make_mut(&mut destination).filter = get_filter(filter, None).expect("Target filter").into();
+    }
+    if let Some(filter) = output_filter {
         let TargetOutput::Xtream(output) = &mut Arc::make_mut(&mut destination).output[0] else {
             panic!("Xtream test output");
         };
-        output.filter = Some(get_filter(r#"Title != "Episode 2""#, None).expect("output filter"));
+        output.filter = Some(get_filter(filter, None).expect("output filter"));
     }
     let ctx = ordinary_update_fixture(temp.path(), &destination).await;
     let direct = Arc::clone(&ctx.config.sources.load().inputs[0]);
@@ -380,10 +404,6 @@ async fn assert_wired_mixer_series_publication(filter_episode: bool) {
     .expect("full series card");
     let Some(StreamProperties::Series(series)) = &card.additional_properties else { panic!("missing series metadata") };
     let episodes = series.details.as_ref().and_then(|details| details.episodes.as_ref()).expect("published episodes");
-    let expected = [(1, "alpha", "101"), (2, "zeta", "202"), (3, "zeta", "101")]
-        .into_iter()
-        .filter(|(number, _, _)| !filter_episode || *number != 2)
-        .collect::<Vec<_>>();
     assert_eq!(
         episodes.iter().map(|episode| (episode.season, episode.episode_num)).collect::<Vec<_>>(),
         expected.iter().map(|(number, _, _)| (1, *number)).collect::<Vec<_>>()
@@ -396,7 +416,7 @@ async fn assert_wired_mixer_series_publication(filter_episode: bool) {
     let mut mapping = BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&mapping_path)
         .unwrap_or_else(|error| panic!("cannot read Target ID mapping {}: {error}", mapping_path.display()));
     let mut seen_ids = HashSet::new();
-    for (episode, &(_, origin, stream_id)) in episodes.iter().zip(&expected) {
+    for (episode, &(_, origin, stream_id)) in episodes.iter().zip(expected) {
         assert!(episode.id > 0 && seen_ids.insert(episode.id), "every episode has its own nonzero Target ID");
         let row = stored.series.query(&episode.id).expect("published episode ID must resolve");
         assert_eq!(row.item_type, PlaylistItemType::Series);
