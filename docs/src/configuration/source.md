@@ -1527,8 +1527,11 @@ Target keeps its own inputs and runs the delivery through its ordinary filter, m
 * **Trigger:** the Mixer is enabled and the Target is updated. A disabled Mixer delivers nothing.
 * **Inputs:** the Mixer's wired Inputs (`input_refs`), or the Inputs of its live candidates when it has no saved wires.
 * **Loading:** when a Source is updated, each such Input that the Source does not already list is read from its
-  persisted playlist under the Input's update lock. No provider is contacted and no download starts. An Input without
-  a readable playlist contributes nothing and logs a warning.
+  persisted playlist under the Input's update lock. No provider is contacted and no download starts. An unreadable
+  playlist contributes nothing and logs a warning during a normal update.
+* **Replace Target Contents:** if a Target uses a Mixer feed from outside its Source and an enabled feed Input has no
+  usable saved playlist (missing, unreadable, or empty), that Target's replacement fails and its published playlist
+  stays in place. The error names the unavailable Input. Unrelated Targets can still be replaced.
 * **Result:** the Target publishes its direct inputs unchanged, plus what the feed Inputs deliver. Live groups of a
   feed Input become one `Mixer` category with one channel per configured MIX, taken from the first available candidate
   and keeping that candidate's Input and stream identity. The feed's VOD and Series groups stay, with equivalent items
