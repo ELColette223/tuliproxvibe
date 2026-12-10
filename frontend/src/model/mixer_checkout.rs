@@ -25,7 +25,7 @@ pub enum MixerCheckoutError {
     MissingCandidates { channel: usize },
     #[error("Candidate {candidate} in live channel {channel} needs a stable stream ID")]
     MissingStreamId { channel: usize, candidate: usize },
-    #[error("Candidate {candidate} in live channel {channel} is not from an input in this Source")]
+    #[error("Candidate {candidate} in live channel {channel} is not from an Input connected to the Mixer")]
     UnknownInput { channel: usize, candidate: usize },
     #[error("Candidate {candidate} in live channel {channel} duplicates an input and stream pair")]
     DuplicateCandidate { channel: usize, candidate: usize },
