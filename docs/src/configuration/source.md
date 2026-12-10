@@ -1523,9 +1523,12 @@ than one Source or by none (`Cannot save Mixer wire for Input '<name>': its Sour
 
 A Mixer → Target wire delivers the Mixer feed described in [Mixer feed delivery](#mixer-feed-delivery).
 
-Current editor limits: auto-layout does not position Mixer blocks, so they appear at the canvas origin after reload
-and must be dragged apart by hand. Double-clicking a Mixer block opens its
-checkout only while the canvas has no unsaved changes. Duplicating a Mixer block creates a new Mixer with its own
+When Sources loads or you run auto-layout, Mixer blocks are stacked between the Input and Target columns without
+changing the layout of Inputs, Targets, or Outputs. The layout aligns Mixers to the topmost Targets they feed where
+space permits, without overlapping other Mixers.
+
+Double-clicking a Mixer block opens its checkout only while the canvas has no unsaved changes.
+Duplicating a Mixer block creates a new Mixer with its own
 identity, so the saved Mixer keeps its wires. The copy is wired only to the copies of the selected neighbours. It has no
 saved definition and no name, so the canvas cannot be saved until it is removed (`Cannot save Mixer '<id>': its owning
 Source key no longer exists.`).
