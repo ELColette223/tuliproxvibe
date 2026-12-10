@@ -326,7 +326,7 @@ async fn wired_mixer_series_card_hides_episodes_excluded_by_xtream_output_filter
 async fn assert_wired_mixer_series_publication(filter_episode: bool) {
     use shared::model::{MixerDto, MixerInputRefDto, StreamProperties};
     use tuliprox_core::model::ConfigMixer;
-    use tuliprox_repository::{get_target_id_mapping_file, BPlusTreeQuery, VirtualIdRecord};
+    use tuliprox_repository::{get_target_id_mapping_file, get_target_storage_path, BPlusTreeQuery, VirtualIdRecord};
 
     let temp = tempfile::tempdir().unwrap();
     let mut destination = xtream_target(false);
@@ -391,9 +391,10 @@ async fn assert_wired_mixer_series_publication(filter_episode: bool) {
     assert_eq!(card.name.as_ref(), "Preferred show");
     assert_eq!(card.input_name.as_ref(), "zeta");
 
-    let target_path = xtream_get_storage_path(&ctx.config.config.load(), &destination.name).expect("Target storage");
-    let mut mapping =
-        BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&get_target_id_mapping_file(&target_path)).unwrap();
+    let target_path = get_target_storage_path(&ctx.config.config.load(), &destination.name).expect("Target storage");
+    let mapping_path = get_target_id_mapping_file(&target_path);
+    let mut mapping = BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&mapping_path)
+        .unwrap_or_else(|error| panic!("cannot read Target ID mapping {}: {error}", mapping_path.display()));
     let mut seen_ids = HashSet::new();
     for (episode, &(_, origin, stream_id)) in episodes.iter().zip(&expected) {
         assert!(episode.id > 0 && seen_ids.insert(episode.id), "every episode has its own nonzero Target ID");
