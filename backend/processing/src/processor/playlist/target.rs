@@ -74,6 +74,142 @@ fn clone_mixer_playlists<'a>(
         .collect()
 }
 
+/// Input names a Mixer receives: its canvas wires, or the Inputs of its live
+/// candidates when it has no saved wire.
+fn mixer_input_names(mixer: &tuliprox_core::model::ConfigMixer) -> Vec<Arc<str>> {
+    let mut names = Vec::new();
+    if mixer.input_refs.is_empty() {
+        for channel in &mixer.live {
+            for candidate in &channel.candidates {
+                names.push(Arc::clone(&candidate.input));
+            }
+        }
+    } else {
+        for input_ref in &mixer.input_refs {
+            names.push(Arc::clone(&input_ref.input_name));
+        }
+    }
+    names
+}
+
+fn mixer_feeds_source(
+    mixer: &tuliprox_core::model::ConfigMixer,
+    source: &tuliprox_core::model::ConfigSource,
+    user_targets: &ProcessTargets,
+) -> bool {
+    for target in &source.targets {
+        let wired = mixer.targets.iter().any(|name| name == &target.name);
+        if wired && is_target_enabled(target, user_targets) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Inputs of the enabled Mixers wired to one of a Source's enabled Targets, excluding
+/// Inputs the Source already lists. The Source loads them as Mixer feeds.
+pub(crate) fn mixer_feed_input_names(
+    sources: &tuliprox_core::model::SourcesConfig,
+    source: &tuliprox_core::model::ConfigSource,
+    user_targets: &ProcessTargets,
+) -> Vec<Arc<str>> {
+    let mut names = Vec::new();
+    for mixer in sources.mixers.iter().flatten() {
+        if mixer.enabled && mixer_feeds_source(mixer, source, user_targets) {
+            names.extend(mixer_input_names(mixer));
+        }
+    }
+    names.retain(|name| !source.inputs.contains(name));
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// A Mixer wired to a Target on the Source Editor canvas.
+struct WiredMixerFeed {
+    definitions: Vec<shared::model::MixerLiveChannelDto>,
+    /// Every Input the wired Mixers receive, whether or not the Target also consumes it directly.
+    inputs: HashSet<Arc<str>>,
+    /// Inputs of the Source that declares the Target.
+    direct_inputs: HashSet<Arc<str>>,
+}
+
+fn wired_mixer_feed_for_target<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
+    ctx: &PlaylistProcessingContext<E, M, P>,
+    target: &ConfigTarget,
+) -> Option<WiredMixerFeed> {
+    let sources = ctx.config.sources.load();
+    let mut feed = WiredMixerFeed { definitions: Vec::new(), inputs: HashSet::new(), direct_inputs: HashSet::new() };
+    for mixer in sources.mixers.iter().flatten() {
+        if mixer.enabled && mixer.targets.iter().any(|name| name == &target.name) {
+            feed.definitions.extend(mixer.live.iter().cloned());
+            feed.inputs.extend(mixer_input_names(mixer));
+        }
+    }
+    for source in &sources.sources {
+        if source.targets.iter().any(|configured| configured.name == target.name) {
+            feed.direct_inputs.extend(source.inputs.iter().cloned());
+        }
+    }
+    if feed.definitions.is_empty() && feed.inputs.is_subset(&feed.direct_inputs) {
+        return None;
+    }
+    Some(feed)
+}
+
+/// Mixer feeds loaded for the Target's Source that this Target does not consume.
+fn excluded_mixer_feeds<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
+    ctx: &PlaylistProcessingContext<E, M, P>,
+    target: &ConfigTarget,
+    wired: Option<&WiredMixerFeed>,
+) -> HashSet<Arc<str>> {
+    let sources = ctx.config.sources.load();
+    let mut excluded = HashSet::new();
+    for source in &sources.sources {
+        if source.targets.iter().any(|configured| configured.name == target.name) {
+            excluded.extend(mixer_feed_input_names(&sources, source, &ctx.user_targets));
+        }
+    }
+    if let Some(wired) = wired {
+        for name in &wired.inputs {
+            excluded.remove(name);
+        }
+    }
+    excluded
+}
+
+fn is_feed_group(group: &PlaylistGroup, feed: &WiredMixerFeed) -> bool {
+    for item in &group.channels {
+        let name = &item.header.input_name;
+        if !feed.inputs.contains(name) || feed.direct_inputs.contains(name) {
+            return false;
+        }
+    }
+    !group.channels.is_empty()
+}
+
+/// Publish what the wired Mixers deliver beside the Target's own inputs. The live
+/// channels of a feed Input become the Mixer catalog; its other groups stay, with
+/// equivalent VOD and Series collapsed. The Target's direct inputs are not changed.
+fn merge_wired_mixer_catalog(playlist: Vec<PlaylistGroup>, feed: &WiredMixerFeed) -> Vec<PlaylistGroup> {
+    let catalog = mixer_live_catalog(&playlist, &feed.definitions);
+    let mut feed_groups = Vec::new();
+    let mut merged = Vec::new();
+    for group in playlist {
+        if is_feed_group(&group, feed) {
+            feed_groups.push(group);
+        } else {
+            merged.push(group);
+        }
+    }
+    if !feed.definitions.is_empty() {
+        feed_groups.retain(|group| group.xtream_cluster != XtreamCluster::Live);
+    }
+    merged.extend(mixer_media_catalog(feed_groups));
+    merged.extend(catalog);
+    merged
+}
+
 /// Lazily resolve configured candidates in order, borrowing the first matching
 /// processed Live item for each exact input name and stream ID.
 pub(crate) fn resolve_mixer_live_candidates<'a>(
@@ -778,6 +914,10 @@ pub(crate) async fn prepare_playlist_for_target<
         .transpose()
         .map_err(|err| vec![err])?;
     let mixer_selected = mixer_playlists.is_some();
+    // A Mixer wired to this Target on the canvas feeds it beside the Target's own inputs.
+    // The legacy Target `mixer` selection keeps its exclusive behavior.
+    let wired = if mixer_selected { None } else { wired_mixer_feed_for_target(ctx, target) };
+    let excluded_feeds = excluded_mixer_feeds(ctx, target, wired.as_ref());
     let playlists = mixer_playlists.as_deref_mut().unwrap_or(playlists);
 
     let mut duplicates: HashSet<UUIDType> = HashSet::new();
@@ -791,11 +931,17 @@ pub(crate) async fn prepare_playlist_for_target<
     let broadcast_step = create_broadcast_callback(&ctx.events, &ctx.run_id, ctx.execution_order);
     ensure_filter_plugins_available(&ctx.plugins, target).map_err(|err| vec![err])?;
     let bouquet_filter = load_target_bouquet_filter(ctx, &target.name).await.map_err(|err| vec![err])?;
-    let target_input_names: Vec<&str> = playlists.iter().map(|p| p.input.name.as_ref()).collect();
+    let mut target_input_names: Vec<&str> = Vec::new();
+    let mut origins: Vec<&tuliprox_core::model::ConfigInput> = Vec::new();
+    for playlist in playlists.iter() {
+        if !excluded_feeds.contains(&playlist.input.name) {
+            target_input_names.push(playlist.input.name.as_ref());
+            origins.push(playlist.input);
+        }
+    }
     let target_overrides =
         Arc::new(TargetOverrideSet::load_for_target(input_overrides, &ctx.config, target, &target_input_names).await);
     let pipe = get_processing_pipe(target);
-    let origins = playlists.iter().map(|fpl| fpl.input).collect::<Vec<_>>();
     let mut managed = reconcile_target_managed(
         &ctx.plugins,
         target,
@@ -809,6 +955,9 @@ pub(crate) async fn prepare_playlist_for_target<
     let keep_source_rows = target.vod_catchup_channels().as_ref().map(VodCatchupChannels::source_row_filter);
     let preserve_rows: PreserveProgrammeRows<'_> = keep_source_rows.as_ref().map(|keep| keep as _);
     for provider_fpl in playlists.iter_mut() {
+        if excluded_feeds.contains(&provider_fpl.input.name) {
+            continue;
+        }
         let insertion = managed.remove(&provider_fpl.input.name).unwrap_or_default();
         // `on-playlist-loaded` ran once for the input; every target that consumes it reports it once.
         if let Some(loaded) = input_plugins.get(&provider_fpl.input.name) {
@@ -928,6 +1077,8 @@ pub(crate) async fn prepare_playlist_for_target<
     }
     let new_playlist = if let Some(definitions) = mixer_live_definitions_for_target(ctx, target) {
         mixer_media_catalog(replace_live_with_mixer_catalog(new_playlist, &definitions))
+    } else if let Some(feed) = wired.as_ref() {
+        merge_wired_mixer_catalog(new_playlist, feed)
     } else {
         new_playlist
     };
