@@ -27,10 +27,11 @@ Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog
    authentication, `SourceWrite`, and a current playlist scope revision. Results show measured bandwidth, required
    bitrate (or **Unknown**), and time to first byte (TTFF). **Cached HTTP sample** means the server reused the bandwidth
    and TTFF measurements, not the bitrate probe. Use **Retry** to repeat a probe; reload configuration if the scope is
-   stale. A change to the web credential invalidates in-flight results. The probe currently requires the candidate's
-   Input to be listed in the Mixer's owning Source. A connected candidate listed only by another Source can still be
-   reviewed and saved without a probe. **Review draft** does not save the draft or change candidate priority. Leaving
-   Test discards its results.
+   stale. A change to the web credential invalidates in-flight results. If the Mixer's owning Source does not list the
+   candidate's Input, checkout uses the Source named by the candidate's saved Input wire (`input_refs`). Without one
+   unambiguous saved wire, checkout does not search other Sources for the probe; the candidate can still be reviewed and
+   saved without a measurement. This does not enable cross-Source playback fallback. **Review draft** does not save the
+   draft or change candidate priority. Leaving Test discards its results.
 4. **Confirmation**: Review the Mixer name, channels, candidate priority, and categories. With `SourceWrite`, select
    **Save** to append a new Mixer to the selected Source or replace the existing Mixer with its original name. Saving
    does not bind a Target, update a playlist, or change a published stream ID. **Back** retains the draft. **Close**,

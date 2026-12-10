@@ -132,10 +132,14 @@ configuration.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.
 * **Test candidate** is optional and requires web authentication and `SourceWrite`. Only an explicit candidate action
-  calls `POST /api/v1/config/mixer/probe` with `source_index`, `input`, and `stream_id`. Its `If-Match` is the **playlist
-  scope revision** (`X-Tuliprox-Playlist-Scope-Revision`); a stale scope returns HTTP 412. The request uses the exact
-  web credential accepted by this tab. A storage change that invalidates the credential discards the probe state;
-  scope and credential checks reject late responses. The view shows translated failures, not raw server errors.
+  calls `POST /api/v1/config/mixer/probe` with `source_index`, `input`, and `stream_id`. `probe_source_index` in
+  `frontend/src/app/components/mixer_checkout/state.rs` keeps the owner's index for its own Inputs; otherwise, it uses
+  the Source listing that Input at the unique matching `input_refs` Source key. If the wire is absent, stale, or
+  ambiguous, it leaves the original index unchanged without falling back to a global Input search. Its `If-Match` is
+  the **playlist scope revision** (`X-Tuliprox-Playlist-Scope-Revision`); a stale scope returns HTTP 412. The request
+  uses the exact web credential accepted by this tab. A storage change that invalidates the credential discards the
+  probe state; scope and credential checks reject late responses. The view shows translated failures, not raw server
+  errors.
 * **Review draft** advances to Confirmation through `continue_without_probe()`. It checks the draft without running
   a probe, requiring a successful result, or writing configuration. Leaving Test discards its results. `back()` retains
   the DTO. A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from
