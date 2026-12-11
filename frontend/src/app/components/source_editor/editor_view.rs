@@ -3576,6 +3576,19 @@ mod tests {
     }
 
     #[test]
+    fn source_editor_direct_save_points_unreviewed_mixer_to_checkout() {
+        let mut sources = checkout_sources();
+        sources.sources[0].mixers.clear();
+        let mut state = load_editor_graph(Rc::new(AppConfigDto { sources, ..Default::default() }));
+        let mixer = state.next_id;
+        state.blocks.push(create_block(mixer, BlockType::Mixer, create_instance(&BlockSpec::of(BlockType::Mixer))));
+        state.connections.push(Connection { from: input_block_id(&state, "one"), to: mixer });
+
+        let error = editor_state_to_sources_config(&state).expect_err("the Mixer definition has not been reviewed");
+        assert!(error.contains("checkout") && !error.contains("Source key"), "{error}");
+    }
+
+    #[test]
     fn source_editor_can_save_after_discarding_a_new_mixer_block() {
         let mut state = loaded_mixer_graph();
         let id = state.next_id;
