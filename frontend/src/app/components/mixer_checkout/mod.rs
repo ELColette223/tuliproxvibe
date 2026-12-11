@@ -311,9 +311,24 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let services = services.clone();
         let translate = translate.clone();
         let select_source = select_source.clone();
-        let editor_close = source_editor.as_ref().map(|context| context.close_source_mixer.clone());
+        let editor = source_editor.clone();
+        let mixer_id = props.mixer_id.clone();
         Callback::from(move |_| {
             if saving.borrow().get() || !services.auth.has_permission(Permission::SourceWrite) {
+                return;
+            }
+            if let Some(editor) = &editor {
+                let Some(selection) = (*editor.selected_source_mixer).as_ref().filter(|s| s.draft_id == mixer_id)
+                else {
+                    return;
+                };
+                let state = state.borrow();
+                let Some(draft) = state.draft().filter(|draft| draft.step() == MixerCheckoutStep::Confirmation) else {
+                    return;
+                };
+                if let Err(error) = editor.save_reviewed_mixer.emit((selection.clone(), draft.mixer().clone())) {
+                    services.toastr.error(error);
+                }
                 return;
             }
             let Some(snapshot) = snapshot.as_ref() else { return };
@@ -348,17 +363,12 @@ fn Checkout(props: &CheckoutProps) -> Html {
             let save_issue = save_issue.clone();
             let translate = translate.clone();
             let select_source = select_source.clone();
-            let close_source_mixer = editor_close.clone();
             spawn_local(async move {
                 let result = services.config.save_sources(prepared.sources, Some(prepared.revision)).await;
                 saving.borrow().set(false);
                 match result {
                     Ok(_) => {
-                        if let Some(close) = close_source_mixer {
-                            close.emit(());
-                        } else {
-                            select_source.emit(String::new());
-                        }
+                        select_source.emit(String::new());
                         services.toastr.success(translate.t("MESSAGES.SAVE.SOURCES_CONFIG.SUCCESS"));
                         services.config.get_server_config().await;
                     }
@@ -372,7 +382,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
         })
     };
 
-    let is_saving = saving.borrow().get();
+    let is_saving = saving.borrow().get() || source_editor.as_ref().is_some_and(|editor| editor.saving_sources);
     let state = state.borrow();
     let draft = state.draft();
     let step = draft.map_or(MixerCheckoutStep::Channels, MixerCheckoutDraft::step);

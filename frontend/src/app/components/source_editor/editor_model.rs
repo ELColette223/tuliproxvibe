@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use shared::model::{ConfigInputDto, ConfigTargetDto, InputType, TargetOutputDto};
+use shared::model::{ConfigInputDto, ConfigTargetDto, InputType, MixerDto, TargetOutputDto};
 use std::{fmt, rc::Rc};
 use yew::{Callback, UseStateHandle};
 
@@ -227,7 +227,9 @@ pub struct MixerCheckoutSelection {
     pub draft_id: String,
     pub source_index: usize,
     pub connected_inputs: Vec<std::sync::Arc<str>>,
-    pub saved_mixer: Option<shared::model::MixerDto>,
+    pub is_existing: bool,
+    pub initial_mixer: MixerDto,
+    pub(crate) source_revision: Option<String>,
 }
 
 #[derive(Clone)]
@@ -240,6 +242,8 @@ pub struct SourceEditorContext {
     pub allow_write: bool,
     pub selected_source_mixer: UseStateHandle<Option<MixerCheckoutSelection>>,
     pub close_source_mixer: Callback<()>,
+    pub(crate) save_reviewed_mixer: Callback<(MixerCheckoutSelection, MixerDto), Result<(), String>>,
+    pub(crate) saving_sources: bool,
 }
 
 impl PartialEq for SourceEditorContext {
