@@ -737,6 +737,7 @@ pub(crate) async fn execute_pipe<'a, P: PluginHost>(
         overrides,
         ManagedStageItems::default(),
         &ImdbRatingRuntime::default(),
+        None,
     )
     .await
 }
@@ -753,6 +754,7 @@ pub(crate) async fn execute_pipe_with_insertions<'a, P: PluginHost>(
     overrides: Option<&TargetOverrideSet>,
     managed: ManagedStageItems,
     imdb: &ImdbRatingRuntime,
+    projected_live: Option<Vec<PlaylistItem>>,
 ) -> Result<(FetchedPlaylist<'a>, PipelineOutcome), TuliproxError> {
     let mut source = if consume_source {
         if fpl.is_memory() {
@@ -779,7 +781,14 @@ pub(crate) async fn execute_pipe_with_insertions<'a, P: PluginHost>(
     let mut rejected = 0usize;
     let mut duplicates_removed = 0usize;
 
-    let mut items: Vec<PlaylistItem> = source.into_items().collect();
+    let mut items: Vec<PlaylistItem> = match projected_live {
+        Some(mut projected) => {
+            // The Mixer has already selected and named the Live rows for this feed.
+            projected.extend(source.into_items().filter(|item| item.header.xtream_cluster != XtreamCluster::Live));
+            projected
+        }
+        None => source.into_items().collect(),
+    };
     let total_items = items.len();
 
     let (applied_count, ambiguous_count) =

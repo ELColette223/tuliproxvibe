@@ -290,6 +290,7 @@ impl From<&XtreamPlaylistItem> for PlaylistItem {
             input_url: Arc::clone(&item.input_url),
             failover_group: None,
             failover_group_uuid: None,
+            mixer_series_union: false,
         };
 
         PlaylistItem { header }
@@ -325,6 +326,7 @@ impl From<&M3uPlaylistItem> for PlaylistItem {
             input_url: Arc::clone(&item.input_url),
             failover_group: None,
             failover_group_uuid: None,
+            mixer_series_union: false,
         };
 
         PlaylistItem { header }

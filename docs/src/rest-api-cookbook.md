@@ -309,6 +309,35 @@ Typical use:
 
 Replace `my-xtream` with the configured input name. Update the input before previewing its stored catalog.
 
+### Test a Mixer Live candidate
+
+`POST /api/v1/config/mixer/probe` requires bearer authentication and `source.write`. Send the current
+`X-Tuliprox-Playlist-Scope-Revision` value from the config response as `If-Match`. The JSON body accepts only the
+zero-based `source_index`, exact `input` name, and frozen `stream_id` string from the stored Live catalog. The Source at
+that index must list the Input. The endpoint does not accept an upstream URL.
+
+On a cache miss, the HTTP measurement allows up to 5 seconds for the first payload byte, then measures throughput over
+15 seconds, including stalls. It requests and counts at most 40 MiB. If the response ends or reaches the cap before the
+window completes, the endpoint returns `502` and neither caches nor records that incomplete measurement. The separate
+ffprobe read has its own 2 MiB budget.
+
+A successful response includes `cached`, `measured_at_ms` (Unix milliseconds), `throughput_bps`, `ttff_ms`
+(time to first payload in milliseconds), and `required_bitrate_bps` (nullable). A cache hit preserves the original HTTP
+measurement and timestamp for up to 60 seconds. It still reserves a provider slot and opens a separate read for
+ffprobe. Both reads use the admitted account, reject redirects, and are bounded. ffprobe sees only the sample piped
+into it, not a provider URL. The action does not write configuration or change Target publication or playback.
+The [Mixer checkout's Test step](operator/mixer-checkout.md#review-and-save-a-draft-in-four-steps) calls this endpoint
+only when an operator requests a measurement.
+
+A missing revision returns `428`, a mismatched revision returns `412`, unknown JSON fields return `422`, and an
+ineligible or missing catalog candidate returns `404`. A full provider pool returns `429` without preempting playback;
+an upstream or ffprobe failure returns `502`. Maintenance, cancellation, or an unsupported provider route returns
+`503`. This action requires a direct HTTP(S) Xtream account with standard stream paths and no custom request headers.
+An explicit application proxy or an effective environment/system proxy for the admitted destination prevents both reads.
+Destinations exempted by `NO_PROXY` may still connect directly. A saved Live row with a nonempty `direct_source` is
+rejected before provider admission; the endpoint neither follows that URL nor tests a substitute path. The action is not
+registered in the unauthenticated config router.
+
 ## Example 11: Dry-run a filter expression against a target
 
 ```bash

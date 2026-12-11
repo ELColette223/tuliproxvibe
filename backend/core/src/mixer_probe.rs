@@ -1,5 +1,4 @@
 use crate::utils::ffmpeg::{FfmpegExecutor, ProbeFailureKind, ProbeParams, ProbeStreamStats, ProbeUrlOutcome};
-use futures::StreamExt;
 use serde_json::Value;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -37,6 +36,8 @@ pub enum MixerProbeError {
     Stream,
     #[error("Mixer probe received no payload bytes")]
     EmptySample,
+    #[error("Mixer probe ended before the full sampling window")]
+    IncompleteSample,
     #[error("Mixer probe timed out")]
     Timeout,
 }
@@ -135,13 +136,21 @@ pub enum MixerCandidateTestError {
 pub struct MixerHttpProbe {
     client: reqwest::Client,
     limits: MixerHttpProbeLimits,
+    sample_window: Option<Duration>,
 }
 
 impl MixerHttpProbe {
     pub fn new(client: reqwest::ClientBuilder, limits: MixerHttpProbeLimits) -> Result<Self, MixerProbeError> {
         let client =
             client.redirect(reqwest::redirect::Policy::none()).build().map_err(|_| MixerProbeError::Request)?;
-        Ok(Self { client, limits })
+        Ok(Self { client, limits, sample_window: None })
+    }
+
+    /// Measure for a full window after the first payload byte. In this mode `limits.timeout`
+    /// bounds the time to first payload, and reaching EOF or the byte cap early is an error.
+    pub fn with_sample_window(mut self, window: Duration) -> Self {
+        self.sample_window = Some(window);
+        self
     }
 
     /// Tests one resolved candidate. Both reads start from the same URL; the
@@ -285,24 +294,16 @@ impl MixerHttpProbe {
         if !matches!(url.scheme(), "http" | "https") {
             return Err(MixerProbeError::UnsupportedScheme);
         }
-        if self.limits.max_sample_bytes == 0 || self.limits.timeout.is_zero() {
+        if self.limits.max_sample_bytes == 0
+            || self.limits.timeout.is_zero()
+            || self.sample_window.is_some_and(|window| window.is_zero())
+        {
             return Err(MixerProbeError::InvalidLimits);
         }
-        tokio::time::timeout(
-            self.limits.timeout,
-            self.measure_within_timeout(url, required_bitrate_bps, measured_at_ms),
-        )
-        .await
-        .map_err(|_| MixerProbeError::Timeout)?
+        self.measure_within_limits(url, required_bitrate_bps, measured_at_ms).await
     }
 
-    async fn measure_within_timeout(
-        &self,
-        mut url: reqwest::Url,
-        required_bitrate_bps: Option<u64>,
-        measured_at_ms: u64,
-    ) -> Result<MixerProbeResult, MixerProbeError> {
-        let started_at = Instant::now();
+    async fn open_sample(&self, mut url: reqwest::Url) -> Result<(reqwest::Response, u16), MixerProbeError> {
         let mut redirects_followed = 0;
         let response = loop {
             let response = self
@@ -336,27 +337,56 @@ impl MixerHttpProbe {
             return Err(MixerProbeError::HttpStatus(response.status().as_u16()));
         }
 
-        let mut stream = response.bytes_stream();
-        let mut bytes_sampled = 0_u64;
-        let mut first_payload_at = None;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|_| MixerProbeError::Stream)?;
-            if chunk.is_empty() {
-                continue;
-            }
-            let now = Instant::now();
-            first_payload_at.get_or_insert(now);
-            let remaining = self.limits.max_sample_bytes.saturating_sub(bytes_sampled);
-            bytes_sampled += remaining.min(chunk.len() as u64);
-            if bytes_sampled == self.limits.max_sample_bytes {
-                break;
-            }
-        }
+        Ok((response, redirects_followed))
+    }
 
-        let Some(first_payload_at) = first_payload_at else {
-            return Err(MixerProbeError::EmptySample);
+    async fn measure_within_limits(
+        &self,
+        url: reqwest::Url,
+        required_bitrate_bps: Option<u64>,
+        measured_at_ms: u64,
+    ) -> Result<MixerProbeResult, MixerProbeError> {
+        let started_at = Instant::now();
+        let first_deadline = started_at.checked_add(self.limits.timeout).ok_or(MixerProbeError::InvalidLimits)?;
+        let (mut response, redirects_followed, first_chunk_len) = tokio::time::timeout_at(first_deadline, async {
+            let (mut response, redirects_followed) = self.open_sample(url).await?;
+            while let Some(chunk) = response.chunk().await.map_err(|_| MixerProbeError::Stream)? {
+                if !chunk.is_empty() {
+                    return Ok((response, redirects_followed, chunk.len() as u64));
+                }
+            }
+            Err(MixerProbeError::EmptySample)
+        })
+        .await
+        .map_err(|_| MixerProbeError::Timeout)??;
+        let first_payload_at = Instant::now();
+        let sample_deadline = if let Some(window) = self.sample_window {
+            first_payload_at.checked_add(window).ok_or(MixerProbeError::InvalidLimits)?
+        } else {
+            first_deadline
         };
-        let payload_duration = first_payload_at.elapsed().max(Duration::from_millis(1));
+        let byte_cap = self.limits.max_sample_bytes;
+        let mut bytes_sampled = byte_cap.min(first_chunk_len);
+        let deadline = tokio::time::sleep_until(sample_deadline);
+        tokio::pin!(deadline);
+        let window_elapsed = loop {
+            if bytes_sampled == byte_cap {
+                break false;
+            }
+            let next = tokio::select! {
+                biased;
+                () = &mut deadline => break true,
+                chunk = response.chunk() => chunk.map_err(|_| MixerProbeError::Stream)?,
+            };
+            let Some(chunk) = next else { break false };
+            bytes_sampled += (byte_cap - bytes_sampled).min(chunk.len() as u64);
+        };
+        let payload_duration = match (self.sample_window, window_elapsed) {
+            (Some(window), true) => window,
+            (Some(_), false) => return Err(MixerProbeError::IncompleteSample),
+            (None, true) => return Err(MixerProbeError::Timeout),
+            (None, false) => first_payload_at.elapsed().max(Duration::from_millis(1)),
+        };
         let throughput_bps = u64::try_from(u128::from(bytes_sampled) * 8 * 1_000 / payload_duration.as_millis().max(1))
             .unwrap_or(u64::MAX);
         let ttff_ms = u64::try_from(first_payload_at.duration_since(started_at).as_millis()).unwrap_or(u64::MAX);
@@ -437,7 +467,7 @@ impl MixerProbeResult {
         {
             return Err(ProbeFailureKind::Other);
         }
-        match FfmpegExecutor::new().probe_remote_url_with_cancel(client, params, cancel).await {
+        match FfmpegExecutor::probe_mixer_remote_url(client, params, cancel).await {
             ProbeUrlOutcome::Success(_, video, audio, stats) => {
                 Ok(self.enrich_with_ffprobe(Some(MixerFfprobeMetadata::from_probe_output(stats, video, audio))))
             }
@@ -686,6 +716,46 @@ mod tests {
         assert!(result.measurement.ttff_ms < 100);
         assert!(result.measurement.throughput_bps > 80);
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn windowed_mixer_probe_counts_a_stall_in_the_full_sampling_window() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 2048];
+            assert_ne!(socket.read(&mut request).await.unwrap(), 0);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16384\r\n\r\n").await.unwrap();
+            socket.write_all(&[0_u8; 8192]).await.unwrap();
+            // Keep the response open with no further payload. The sample window, not EOF,
+            // must end the read and include the time without data in the measured rate.
+            std::future::pending::<()>().await;
+        });
+        let probe = MixerHttpProbe::new(client_builder(), limits(32_768, 0))
+            .unwrap()
+            .with_sample_window(Duration::from_millis(250));
+        let result = probe.measure(format!("http://{address}/live").parse().unwrap(), Some(1_000_000), 42).await;
+        server.abort();
+
+        let result = result.expect("a live response below the byte cap still yields a sample at the deadline");
+        assert_eq!(result.bytes_sampled, 8192);
+        assert_eq!(result.measurement.throughput_bps, 262_144);
+        assert_eq!(result.measurement.classify(), MixerQosClass::Insufficient);
+    }
+
+    #[tokio::test]
+    async fn windowed_mixer_probe_rejects_a_burst_at_the_byte_cap() {
+        let (address, _, task) = start_http_fixture(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n123456789".to_vec(),
+        ])
+        .await;
+        let probe =
+            MixerHttpProbe::new(client_builder(), limits(8, 0)).unwrap().with_sample_window(Duration::from_secs(1));
+        let result = probe.measure(format!("http://{address}/live").parse().unwrap(), Some(1), 42).await;
+        task.abort();
+
+        assert_eq!(result.unwrap_err(), super::MixerProbeError::IncompleteSample);
     }
 
     #[tokio::test]

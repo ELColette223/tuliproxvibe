@@ -1,17 +1,21 @@
 use super::*;
-use shared::model::{ConfigInputDto, ConfigSourceDto};
+use shared::model::{ConfigInputDto, ConfigSourceDto, MixerInputRefDto};
 
 fn fixture() -> Vec<SourceChoice> {
-    let configured = |names: &[&str]| ConfigSourceDto {
+    let configured = |key: &str, names: &[&str]| ConfigSourceDto {
+        source_key: key.to_owned(),
         inputs: names.iter().copied().map(Arc::from).collect(),
-        mixers: vec![],
         targets: vec![],
+        mixers: vec![],
     };
     source_choices(&SourcesConfigDto {
         inputs: ["input-a", "input-b", "other"]
             .map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() })
             .to_vec(),
-        sources: vec![configured(&["input-a", "input-b", "unregistered"]), configured(&["input-a", "other"])],
+        sources: vec![
+            configured("owner", &["input-a", "input-b", "unregistered"]),
+            configured("remote", &["input-a", "other"]),
+        ],
         ..Default::default()
     })
 }
@@ -41,8 +45,37 @@ fn with_channel(sources: &[SourceChoice]) -> CheckoutState {
 fn select_row(state: &mut CheckoutState, sources: &[SourceChoice], input: &str, id: &str) -> CatalogRequest {
     let request = state.load_input(input, sources).unwrap();
     assert!(state.complete_catalog(&request, Ok(vec![row(input, id)])));
-    state.pick_candidate(request.generation, 0);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from(input), stream_id: Arc::from(id) });
     request
+}
+
+#[test]
+fn canvas_mixer_checkout_loads_connected_input_from_another_source() {
+    let sources = fixture();
+    let initial = sources[0].mixers.first().cloned();
+    let state = CheckoutState::start_with_mixer(0, false, &sources, initial, vec![Arc::from("other")]);
+    let mut state = state;
+
+    assert!(state.draft().is_some());
+    assert!(state.load_input("other", &sources).is_some(), "connected foreign Source input is a valid catalog column");
+    assert!(state.load_input("input-a", &sources).is_none(), "unwired owner Source input is not offered");
+}
+
+#[test]
+fn canvas_mixer_checkout_reviews_a_foreign_source_candidate_up_to_confirmation() {
+    let sources = fixture();
+    let mut state = CheckoutState::start_with_mixer(0, false, &sources, None, vec![Arc::from("other")]);
+    state.edit(Edit::MixerName("Local Mix".into())).unwrap();
+    state.edit(Edit::AddChannel).unwrap();
+    state.edit(Edit::ChannelName(0, "News".into())).unwrap();
+    let request = select_row(&mut state, &sources, "other", "007");
+    state.edit(Edit::AddCandidate(0, request.generation)).unwrap();
+
+    assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Categories);
+    assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Test);
+    assert_eq!(state.navigate(Navigation::ContinueWithoutTest).unwrap(), MixerCheckoutStep::Confirmation);
+    let added = &state.draft().unwrap().mixer().live[0].candidates[0];
+    assert_eq!((added.input.as_ref(), added.stream_id.as_ref()), ("other", "007"));
 }
 
 #[test]
@@ -53,7 +86,7 @@ fn mixer_checkout_catalog_accepts_only_exact_live_rows_of_the_selected_registere
         assert!(state.load_input(input, &sources).is_none());
     }
     let request = state.load_input("input-a", &sources).unwrap();
-    assert!(matches!(state.catalog, Catalog::Loading));
+    assert!(matches!(state.input_catalog("input-a").unwrap().catalog, Catalog::Loading));
     assert!(state.complete_catalog(
         &request,
         Ok(vec![
@@ -69,9 +102,11 @@ fn mixer_checkout_catalog_accepts_only_exact_live_rows_of_the_selected_registere
             row("input-a", "  Exact-01 "),
         ]),
     ));
-    let Catalog::Ready(rows) = &state.catalog else { panic!("expected catalog rows") };
+    let Catalog::Ready(rows) = &state.input_catalog("input-a").unwrap().catalog else {
+        panic!("expected catalog rows")
+    };
     assert_eq!(rows.len(), 1);
-    state.pick_candidate(request.generation, 0);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("  Exact-01 ") });
     state.edit(Edit::AddCandidate(0, request.generation)).unwrap();
     let candidate = &state.draft().unwrap().mixer().live[0].candidates[0];
     assert_eq!((candidate.input.as_ref(), candidate.stream_id.as_ref()), ("input-a", "  Exact-01 "));
@@ -94,35 +129,65 @@ fn mixer_checkout_candidate_priority_keeps_the_same_id_from_distinct_inputs_in_a
 }
 
 #[test]
+fn mixer_checkout_keeps_each_input_catalog_and_exact_pick_when_switching_columns() {
+    let sources = fixture();
+    let mut state = with_channel(&sources);
+    let a = select_row(&mut state, &sources, "input-a", "same-id");
+    let b = select_row(&mut state, &sources, "input-b", "same-id");
+    assert_eq!(state.picked_pair().unwrap().input.as_ref(), "input-b");
+    assert!(state.load_input("input-a", &sources).is_none(), "cached input does not trigger another load");
+    assert_eq!(state.active_catalog().unwrap().picked.as_ref().unwrap().input.as_ref(), "input-a");
+    assert_eq!(state.picked_pair().unwrap().stream_id.as_ref(), "same-id");
+    state.edit(Edit::AddCandidate(0, a.generation)).unwrap();
+    state.load_input("input-b", &sources);
+    state.edit(Edit::AddCandidate(0, b.generation)).unwrap();
+    let candidates = &state.draft().unwrap().mixer().live[0].candidates;
+    assert_eq!(candidates.iter().map(|candidate| candidate.input.as_ref()).collect::<Vec<_>>(), ["input-a", "input-b"]);
+}
+
+#[test]
 fn mixer_checkout_rejects_old_input_and_source_responses_even_when_reselecting_the_same_input() {
     let sources = fixture();
     let mut state = with_channel(&sources);
     let first = state.load_input("input-a", &sources).unwrap();
     let second = state.load_input("input-b", &sources).unwrap();
-    assert!(!state.complete_catalog(&first, Ok(vec![row("input-a", "late-a")])));
-    assert!(matches!(state.catalog, Catalog::Loading));
+    assert!(
+        state.load_input("input-a", &sources).is_none(),
+        "input-a remains loading while another column is selected"
+    );
+    assert!(
+        state.complete_catalog(&first, Ok(vec![row("input-a", "late-a")])),
+        "each input load completes independently"
+    );
+    assert!(matches!(state.input_catalog("input-a").unwrap().catalog, Catalog::Ready(_)));
     assert!(state.complete_catalog(&second, Err(Error::RequestError)));
-    assert!(matches!(state.catalog, Catalog::Failed));
+    assert!(matches!(state.input_catalog("input-b").unwrap().catalog, Catalog::Failed));
     let retry = state.load_input("input-b", &sources).unwrap();
     assert!(state.complete_catalog(&retry, Ok(vec![])));
-    let Catalog::Ready(rows) = &state.catalog else { panic!("empty success is not a failed load") };
+    let Catalog::Ready(rows) = &state.input_catalog("input-b").unwrap().catalog else {
+        panic!("empty success is not a failed load")
+    };
     assert_eq!(rows.len(), 0);
+    let cached = state.load_input("input-a", &sources);
+    assert!(cached.is_none(), "ready input is not fetched again");
+    assert_eq!(state.active_input.as_deref(), Some("input-a"));
 
     state.select_source(Some(1), &sources);
     let current = state.load_input("input-a", &sources).unwrap();
     assert!(!state.complete_catalog(&first, Err(Error::RequestError)));
-    assert!(matches!(state.catalog, Catalog::Loading));
+    assert!(matches!(state.input_catalog("input-a").unwrap().catalog, Catalog::Loading));
     assert!(state.complete_catalog(&current, Ok(vec![row("input-a", "current")])));
-    state.pick_candidate(current.generation, 0);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("current") });
     state.edit(Edit::AddChannel).unwrap();
     state.edit(Edit::AddCandidate(0, first.generation)).unwrap();
     assert_eq!(state.draft().unwrap().mixer().live[0].candidates, [] as [MixerLiveCandidateDto; 0]);
-    state.pick_candidate(first.generation, 9);
+    state.pick_candidate(&MixerLiveCandidateDto { input: Arc::from("input-a"), stream_id: Arc::from("stale") });
+    assert_eq!(state.picked_pair().unwrap().stream_id.as_ref(), "current");
     state.edit(Edit::AddCandidate(0, current.generation)).unwrap();
     assert_eq!(state.draft().unwrap().mixer().live[0].candidates[0].stream_id.as_ref(), "current");
     state.select_source(None, &sources);
     assert!(!state.complete_catalog(&current, Ok(vec![row("input-a", "late-source")])));
-    assert!(matches!(state.catalog, Catalog::Idle));
+    assert!(state.input_catalog("input-a").is_none());
     assert!(state.draft().is_none());
 }
 
@@ -162,6 +227,164 @@ fn mixer_checkout_requires_explicit_review_and_preserves_draft_through_rename_re
     let mixer = state.draft().unwrap().mixer();
     assert_eq!(mixer.categories[0].channels, ["World News"]);
     assert_eq!(mixer.live[0].candidates, reviewed.live[0].candidates);
+}
+
+fn with_probe_candidates(sources: &[SourceChoice]) -> CheckoutState {
+    let mut state = with_channel(sources);
+    for input in ["input-a", "input-b"] {
+        let request = select_row(&mut state, sources, input, "007");
+        state.edit(Edit::AddCandidate(0, request.generation)).unwrap();
+    }
+    state.navigate(Navigation::Next).unwrap();
+    state
+}
+
+fn candidate(input: &str, stream_id: &str) -> MixerLiveCandidateDto {
+    MixerLiveCandidateDto { input: Arc::from(input), stream_id: Arc::from(stream_id) }
+}
+
+fn probe_metrics(cached: bool) -> MixerProbeMetrics {
+    MixerProbeMetrics {
+        cached,
+        measured_at_ms: 1_700_000_000_000,
+        throughput_bps: 8_000_000,
+        ttff_ms: 45,
+        required_bitrate_bps: Some(128_000),
+    }
+}
+
+#[test]
+fn mixer_checkout_probe_uses_exact_saved_candidate_and_scope_revision() {
+    let sources = fixture();
+    let mut state = with_probe_candidates(&sources);
+    let selected = candidate("input-b", "007");
+    assert!(state.begin_probe(&selected, Some("scope-r1"), &sources).is_none(), "not running on Categories");
+    assert_eq!(state.navigate(Navigation::Next), Ok(MixerCheckoutStep::Test));
+    assert!(state.begin_probe(&selected, None, &sources).is_none(), "missing scope revision");
+    assert!(state.begin_probe(&candidate("input-b", "7"), Some("scope-r1"), &sources).is_none(), "ID is exact");
+    assert!(state.begin_probe(&candidate("other", "007"), Some("scope-r1"), &sources).is_none(), "not in the draft");
+    let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert_eq!(attempt.source_index, 0);
+    assert_eq!(attempt.candidate.input.as_ref(), "input-b");
+    assert_eq!(attempt.candidate.stream_id.as_ref(), "007");
+    assert_eq!(attempt.revision, "scope-r1");
+}
+
+fn saved_probe_draft(
+    sources: &[SourceChoice],
+    selected: &MixerLiveCandidateDto,
+    input_refs: Vec<MixerInputRefDto>,
+) -> CheckoutState {
+    let mixer = MixerDto {
+        name: "Connected Mixer".into(),
+        input_refs,
+        live: vec![MixerLiveChannelDto { name: "News".into(), candidates: vec![selected.clone()] }],
+        ..Default::default()
+    };
+    let mut state = CheckoutState::start_with_mixer(0, true, sources, Some(mixer), vec![selected.input.clone()]);
+    state.navigate(Navigation::Next).unwrap();
+    assert_eq!(state.navigate(Navigation::Next), Ok(MixerCheckoutStep::Test));
+    state
+}
+
+#[test]
+fn mixer_checkout_probes_a_wired_foreign_candidate_in_its_source() {
+    let sources = fixture();
+    let selected = candidate("other", "007");
+    let wires = vec![MixerInputRefDto { source_key: "remote".into(), input_name: "other".into() }];
+    let mut state = saved_probe_draft(&sources, &selected, wires);
+    let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert_eq!(attempt.source_index, 1, "measure the provider from the Input's saved Source wire");
+    assert_eq!(state.source, Some(0), "probing does not move the Mixer to the Input's Source");
+    assert_eq!(attempt.candidate, selected);
+    assert_eq!(attempt.revision, "scope-r1");
+    assert!(state.complete_probe(&attempt, Ok(probe_metrics(false))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Ready(probe_metrics(false)));
+}
+
+#[test]
+fn mixer_checkout_does_not_redirect_a_probe_when_the_owner_lists_the_input() {
+    let sources = fixture();
+    let selected = candidate("input-a", "007");
+    let wires = vec![MixerInputRefDto { source_key: "remote".into(), input_name: "input-a".into() }];
+    let mut state = saved_probe_draft(&sources, &selected, wires);
+    let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert_eq!(attempt.source_index, 0, "keep the existing measurement scope when the owner lists the Input");
+}
+
+#[test]
+fn mixer_checkout_does_not_infer_a_probe_source_without_a_resolving_wire() {
+    let sources = fixture();
+    let selected = candidate("other", "007");
+    for wires in [
+        vec![],
+        vec![MixerInputRefDto { source_key: "deleted".into(), input_name: "other".into() }],
+        vec![MixerInputRefDto { source_key: "owner".into(), input_name: "other".into() }],
+        vec![MixerInputRefDto { source_key: "remote".into(), input_name: "input-a".into() }],
+    ] {
+        let mut state = saved_probe_draft(&sources, &selected, wires);
+        let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+        assert_eq!(attempt.source_index, 0, "keep the Source-local request rather than searching by name");
+    }
+}
+
+#[test]
+fn mixer_checkout_probe_retries_without_overwriting_a_different_inputs_result() {
+    let sources = fixture();
+    let mut state = with_probe_candidates(&sources);
+    state.navigate(Navigation::Next).unwrap();
+    let first = candidate("input-a", "007");
+    let second = candidate("input-b", "007");
+    let failed = state.begin_probe(&first, Some("scope-r1"), &sources).unwrap();
+    assert!(state.begin_probe(&first, Some("scope-r1"), &sources).is_none(), "duplicate click while pending");
+    assert!(state.begin_probe(&second, Some("scope-r1"), &sources).is_none(), "no automatic parallel requests");
+    assert!(state.complete_probe(&failed, Err(Error::RequestError)));
+    assert!(matches!(state.probe_status(&first), ProbeStatus::Failed(_)));
+    let retry = state.begin_probe(&first, Some("scope-r1"), &sources).unwrap();
+    assert!(!state.complete_probe(&failed, Ok(probe_metrics(false))), "previous attempt completed late");
+    assert!(state.complete_probe(&retry, Ok(probe_metrics(true))));
+    let next = state.begin_probe(&second, Some("scope-r1"), &sources).unwrap();
+    assert!(state.complete_probe(&next, Ok(probe_metrics(false))));
+    assert_eq!(state.probe_status(&first), ProbeStatus::Ready(probe_metrics(true)));
+    assert_eq!(state.probe_status(&second), ProbeStatus::Ready(probe_metrics(false)));
+}
+
+#[test]
+fn mixer_checkout_probe_drops_results_when_leaving_test() {
+    let sources = fixture();
+    let mut state = with_probe_candidates(&sources);
+    state.navigate(Navigation::Next).unwrap();
+    let selected = candidate("input-a", "007");
+    let old = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert_eq!(state.navigate(Navigation::Back), Ok(MixerCheckoutStep::Categories));
+    assert_eq!(state.navigate(Navigation::Next), Ok(MixerCheckoutStep::Test));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+    let current = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert!(!state.complete_probe(&old, Ok(probe_metrics(true))));
+    assert!(state.complete_probe(&current, Ok(probe_metrics(false))));
+    assert_eq!(state.navigate(Navigation::ContinueWithoutTest), Ok(MixerCheckoutStep::Confirmation));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+}
+
+#[test]
+fn mixer_checkout_probe_does_not_leave_running_state_after_auth_or_tab_session_invalidation() {
+    let sources = fixture();
+    let mut state = with_probe_candidates(&sources);
+    state.navigate(Navigation::Next).unwrap();
+    let selected = candidate("input-a", "007");
+    let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert!(state.probe_running());
+
+    // The component invalidates attempts when its authenticated web token changes or disappears.
+    state.clear_probes();
+    assert!(!state.probe_running());
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+    assert!(!state.complete_probe(&attempt, Ok(probe_metrics(true))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Idle);
+
+    let other = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert!(state.complete_probe(&other, Ok(probe_metrics(false))));
+    assert_eq!(state.probe_status(&selected), ProbeStatus::Ready(probe_metrics(false)));
 }
 
 #[test]

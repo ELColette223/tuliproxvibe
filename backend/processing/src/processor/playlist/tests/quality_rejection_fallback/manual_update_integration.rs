@@ -81,6 +81,414 @@ async fn ordinary_update_fixture(root: &Path, target: &Arc<ConfigTarget>) -> Pla
     ctx
 }
 
+#[tokio::test]
+async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_input() {
+    use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
+    use tuliprox_core::model::ConfigMixer;
+
+    let wired_feed = ConfigMixer::from(&MixerDto {
+        name: "Remote Mix".into(),
+        live: vec![MixerLiveChannelDto {
+            name: "Mixed channel".into(),
+            candidates: vec![
+                // This Input is available to the Target, but is not wired to the Mixer.
+                MixerLiveCandidateDto { input: "direct".into(), stream_id: "100".into() },
+                MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() },
+            ],
+        }],
+        input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: "remote".into() }],
+        targets: vec!["mixed".into(), "filtered".into()],
+        ..Default::default()
+    });
+    assert_mixer_feed_reaches_wired_targets(wired_feed).await;
+}
+
+#[tokio::test]
+async fn mixer_without_saved_wires_feeds_the_inputs_of_its_live_candidates() {
+    use shared::model::{MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto};
+    use tuliprox_core::model::ConfigMixer;
+
+    // A Mixer saved by the checkout alone has no canvas wire yet.
+    let checkout_only = ConfigMixer::from(&MixerDto {
+        name: "Remote Mix".into(),
+        live: vec![MixerLiveChannelDto {
+            name: "Mixed channel".into(),
+            candidates: vec![MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() }],
+        }],
+        targets: vec!["mixed".into(), "filtered".into()],
+        ..Default::default()
+    });
+    assert_mixer_feed_reaches_wired_targets(checkout_only).await;
+}
+
+/// `feed` lives on the Source that only declares `remote`. It must reach the `mixed` Target and the
+/// `filtered` Target of the Source that declares `direct`; the unwired `plain` Target keeps `direct` only.
+async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::ConfigMixer) {
+    use tuliprox_repository::load_m3u_target_storage;
+
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = processing_context(temp.path());
+    let mut inputs = Vec::new();
+    for (id, name, stream_id) in [(1, "direct", 100), (2, "remote", 200)] {
+        let mut input = test_input(
+            "http://127.0.0.1:0",
+            ConfigInputUpdateQualityDto::default(),
+            3600,
+            &[XtreamCluster::Video, XtreamCluster::Series],
+        );
+        let configured = Arc::make_mut(&mut input);
+        configured.id = id;
+        configured.name = name.intern();
+        let mut group = baseline_group_with_count(XtreamCluster::Live, 1, name, stream_id, 1);
+        let header = &mut group.channels[0].header;
+        header.input_name = Arc::clone(&input.name);
+        header.gen_uuid();
+        let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+        assert!(error.is_none(), "could not seed {name}: {error:?}");
+        seed_valid_cluster_cache(&ctx, &input).await;
+        inputs.push(input);
+    }
+
+    let target = |id, name: &str| {
+        let mut target = xtream_target(false);
+        let dto = Arc::make_mut(&mut target);
+        dto.id = id;
+        dto.name = name.into();
+        dto.output = vec![TargetOutput::M3u(M3uTargetOutput {
+            filename: Some(format!("{name}.m3u")),
+            include_type_in_url: false,
+            mask_redirect_url: false,
+            filter: None,
+        })];
+        target
+    };
+    let mixed = target(1, "mixed");
+    let plain = target(2, "plain");
+    let mut filtered = target(3, "filtered");
+    Arc::make_mut(&mut filtered).filter = get_filter(r#"Name = "Mixed channel""#, None).expect("filter").into();
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        inputs,
+        sources: vec![
+            ConfigSource {
+                inputs: vec!["direct".into()],
+                targets: vec![mixed.clone(), plain.clone(), filtered.clone()],
+            },
+            ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() },
+        ],
+        mixers: vec![Vec::new(), vec![feed]],
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "fixture inputs and Targets should process: {errors:?}");
+    let direct_item = ("direct-0", "direct", "100");
+    let mixed_item = ("Mixed channel", "remote", "200");
+    let expected_outputs =
+        [(&plain, vec![direct_item]), (&mixed, vec![mixed_item, direct_item]), (&filtered, vec![mixed_item])];
+    for (target, expected) in expected_outputs {
+        let stored = load_m3u_target_storage(&ctx.config, target).await.unwrap();
+        let mut items = stored
+            .iter()
+            .map(|(_, item)| (item.name.as_ref(), item.input_name.as_ref(), item.input_stream_id.as_ref()))
+            .collect::<Vec<_>>();
+        items.sort_unstable();
+        assert_eq!(items, expected, "{} output", target.name);
+    }
+}
+
+#[tokio::test]
+async fn wired_mixer_movie_card_uses_saved_input_priority_not_cache_load_order() {
+    use shared::model::{MixerDto, MixerInputRefDto, StreamProperties, VideoStreamProperties};
+    use tuliprox_core::model::ConfigMixer;
+
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = processing_context(temp.path());
+    let mut inputs = Vec::new();
+    for (id, name, title, stream_id) in
+        [(1, "direct", "Direct film", 100), (2, "alpha", "Alternate title", 200), (3, "zeta", "Preferred title", 300)]
+    {
+        let mut input = test_input(
+            "http://127.0.0.1:0",
+            ConfigInputUpdateQualityDto::default(),
+            3600,
+            &[XtreamCluster::Live, XtreamCluster::Series],
+        );
+        let configured = Arc::make_mut(&mut input);
+        configured.id = id;
+        configured.name = name.intern();
+        let mut group = baseline_group_with_count(XtreamCluster::Video, id.into(), title, stream_id, 1);
+        let header = &mut group.channels[0].header;
+        header.input_name = Arc::clone(&input.name);
+        header.additional_properties =
+            Some(StreamProperties::Video(Box::new(VideoStreamProperties { tmdb: Some(42), ..Default::default() })));
+        header.gen_uuid();
+        let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+        assert!(error.is_none(), "could not seed {name}: {error:?}");
+        seed_valid_cluster_cache(&ctx, &input).await;
+        inputs.push(input);
+    }
+
+    let destination = xtream_target(false);
+    let feed = ConfigMixer::from(&MixerDto {
+        name: "Movie Mix".into(),
+        input_refs: ["zeta", "alpha"]
+            .map(|name| MixerInputRefDto { source_key: format!("{name}-source"), input_name: name.into() })
+            .to_vec(),
+        targets: vec![destination.name.clone()],
+        ..Default::default()
+    });
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        inputs,
+        sources: vec![
+            ConfigSource { inputs: vec!["direct".into()], targets: vec![Arc::clone(&destination)] },
+            ConfigSource { inputs: vec!["alpha".into()], targets: Vec::new() },
+            ConfigSource { inputs: vec!["zeta".into()], targets: Vec::new() },
+        ],
+        mixers: vec![Vec::new(), vec![feed], Vec::new()],
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "fixture Inputs and Target should process: {errors:?}");
+    let stored = load_xtream_target_storage(&ctx.config, &destination).await.unwrap();
+    let mut movies: Vec<_> = stored
+        .vod
+        .iter()
+        .map(|(_, item)| (item.name.as_ref(), item.input_name.as_ref(), item.input_stream_id.as_ref()))
+        .collect();
+    movies.sort_unstable();
+    assert_eq!(movies, [("Direct film-0", "direct", "100"), ("Preferred title-0", "zeta", "300")]);
+}
+
+async fn seed_wired_series(
+    config: &Arc<AppConfig>,
+    id: u16,
+    input_name: &str,
+    title: &str,
+    episodes: &[(u32, u32)],
+) -> Arc<ConfigInput> {
+    use shared::model::StreamProperties;
+
+    let mut input = test_input(
+        "http://127.0.0.1:0",
+        ConfigInputUpdateQualityDto::default(),
+        3600,
+        &[XtreamCluster::Live, XtreamCluster::Video],
+    );
+    let configured = Arc::make_mut(&mut input);
+    configured.id = id;
+    configured.name = input_name.intern();
+    let mut group = baseline_group_with_count(XtreamCluster::Series, id.into(), title, u32::from(id) * 100, 1);
+    let header = &mut group.channels[0].header;
+    header.input_name = Arc::clone(&input.name);
+    header.name = title.intern();
+    header.title = Arc::clone(&header.name);
+    header.additional_properties = Some(StreamProperties::Series(Box::new(SeriesStreamProperties {
+        name: Arc::clone(&header.name),
+        tmdb: Some(42),
+        details: Some(SeriesStreamDetailProperties {
+            year: None,
+            seasons: None,
+            episodes: Some(
+                episodes
+                    .iter()
+                    .map(|&(provider_id, number)| SeriesStreamDetailEpisodeProperties {
+                        id: provider_id,
+                        season: 1,
+                        episode_num: number,
+                        title: format!("Episode {number}").into(),
+                        container_extension: "mp4".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ),
+        }),
+        ..Default::default()
+    })));
+    header.gen_uuid();
+    let (_, error) = tuliprox_repository::persist_input_playlist(config, &input, vec![group]).await;
+    assert!(error.is_none(), "could not seed {input_name}: {error:?}");
+    input
+}
+
+#[tokio::test]
+async fn wired_mixer_series_card_lists_union_with_distinct_target_episode_ids() {
+    assert_wired_mixer_series_publication(None, None, &[(1, "alpha", "101"), (2, "zeta", "202"), (3, "zeta", "101")])
+        .await;
+}
+
+#[tokio::test]
+async fn wired_mixer_series_card_hides_episodes_excluded_by_xtream_output_filter() {
+    assert_wired_mixer_series_publication(
+        None,
+        Some(r#"Title != "Episode 2""#),
+        &[(1, "alpha", "101"), (3, "zeta", "101")],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn wired_mixer_series_keeps_preferred_card_when_its_episodes_are_filtered() {
+    // The Target keeps both series cards but filters every episode from the preferred Input.
+    assert_wired_mixer_series_publication(
+        Some(r#"NOT (Name = "Preferred show" AND (Title = "Episode 2" OR Title = "Episode 3"))"#),
+        None,
+        &[(1, "alpha", "101"), (2, "alpha", "102")],
+    )
+    .await;
+}
+
+async fn assert_wired_mixer_series_publication(
+    target_filter: Option<&str>,
+    output_filter: Option<&str>,
+    expected: &[(u32, &str, &str)],
+) {
+    use shared::model::{MixerDto, MixerInputRefDto, StreamProperties};
+    use tuliprox_core::model::ConfigMixer;
+    use tuliprox_repository::{get_target_id_mapping_file, get_target_storage_path, BPlusTreeQuery, VirtualIdRecord};
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut destination = xtream_target(false);
+    if let Some(filter) = target_filter {
+        Arc::make_mut(&mut destination).filter = get_filter(filter, None).expect("Target filter").into();
+    }
+    if let Some(filter) = output_filter {
+        let TargetOutput::Xtream(output) = &mut Arc::make_mut(&mut destination).output[0] else {
+            panic!("Xtream test output");
+        };
+        output.filter = Some(get_filter(filter, None).expect("output filter"));
+    }
+    let ctx = ordinary_update_fixture(temp.path(), &destination).await;
+    let direct = Arc::clone(&ctx.config.sources.load().inputs[0]);
+    // Provider episode IDs are not globally unique: 101 names E01 on alpha and E03 on zeta.
+    let alpha = seed_wired_series(&ctx.config, 2, "alpha", "Alternate show", &[(101, 1), (102, 2)]).await;
+    let zeta = seed_wired_series(&ctx.config, 3, "zeta", "Preferred show", &[(202, 2), (101, 3)]).await;
+    let inputs = vec![direct, alpha, zeta];
+    let feed = ConfigMixer::from(&MixerDto {
+        name: "Series Mix".into(),
+        input_refs: ["zeta", "alpha"]
+            .map(|name| MixerInputRefDto { source_key: format!("{name}-source"), input_name: name.into() })
+            .to_vec(),
+        targets: vec![destination.name.clone()],
+        ..Default::default()
+    });
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        sources: vec![
+            ConfigSource { inputs: vec![Arc::clone(&inputs[0].name)], targets: vec![Arc::clone(&destination)] },
+            ConfigSource { inputs: vec!["alpha".into()], targets: Vec::new() },
+            ConfigSource { inputs: vec!["zeta".into()], targets: Vec::new() },
+        ],
+        inputs,
+        mixers: vec![Vec::new(), vec![feed], Vec::new()],
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "fixture Inputs and Target should process: {errors:?}");
+    let stored = load_xtream_target_storage(&ctx.config, &destination).await.unwrap();
+    let mut cards = stored.series.iter().filter(|(_, item)| item.item_type == PlaylistItemType::SeriesInfo);
+    let (_, card) = cards.next().expect("the merged series must have a card");
+    assert!(cards.next().is_none(), "one card for the shared series TMDB ID");
+    let storage = PlaylistStorageState::new();
+    let card = xtream_get_item_for_stream_id(
+        card.virtual_id.get(),
+        &ctx.config,
+        &storage,
+        &destination,
+        Some(XtreamCluster::Series),
+    )
+    .await
+    .expect("full series card");
+    let Some(StreamProperties::Series(series)) = &card.additional_properties else { panic!("missing series metadata") };
+    let episodes = series.details.as_ref().and_then(|details| details.episodes.as_ref()).expect("published episodes");
+    assert_eq!(
+        episodes.iter().map(|episode| (episode.season, episode.episode_num)).collect::<Vec<_>>(),
+        expected.iter().map(|(number, _, _)| (1, *number)).collect::<Vec<_>>()
+    );
+    assert_eq!(card.name.as_ref(), "Preferred show");
+    assert_eq!(card.input_name.as_ref(), "zeta");
+
+    let target_path = get_target_storage_path(&ctx.config.config.load(), &destination.name).expect("Target storage");
+    let mapping_path = get_target_id_mapping_file(&target_path);
+    let mut mapping = BPlusTreeQuery::<u32, VirtualIdRecord>::try_new(&mapping_path)
+        .unwrap_or_else(|error| panic!("cannot read Target ID mapping {}: {error}", mapping_path.display()));
+    let mut seen_ids = HashSet::new();
+    for (episode, &(_, origin, stream_id)) in episodes.iter().zip(expected) {
+        assert!(episode.id > 0 && seen_ids.insert(episode.id), "every episode has its own nonzero Target ID");
+        let row = stored.series.query(&episode.id).expect("published episode ID must resolve");
+        assert_eq!(row.item_type, PlaylistItemType::Series);
+        assert_eq!((row.input_name.as_ref(), row.input_stream_id.as_ref()), (origin, stream_id));
+        let Some(StreamProperties::Episode(properties)) = &row.additional_properties else {
+            panic!("missing episode properties");
+        };
+        assert_eq!((properties.season, properties.episode), (episode.season, episode.episode_num));
+        let record = mapping.query_zero_copy(&episode.id).unwrap().expect("episode ID mapping");
+        assert_eq!(record.parent_virtual_id, card.virtual_id);
+    }
+    assert_eq!(stored.series.len(), 1 + expected.len(), "one card and only its published episodes");
+}
+
+#[tokio::test]
+async fn unreadable_mixer_feed_blocks_replacement_like_a_failed_input() {
+    use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
+    use tuliprox_core::model::ConfigMixer;
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut ctx = processing_context(temp.path());
+    ctx.replace_target_contents = true;
+    let direct = test_input(
+        "http://127.0.0.1:0",
+        ConfigInputUpdateQualityDto::default(),
+        3600,
+        &[XtreamCluster::Video, XtreamCluster::Series],
+    );
+    let mut remote = direct.clone();
+    let configured = Arc::make_mut(&mut remote);
+    configured.id = 2;
+    configured.name = "remote".intern();
+    let group = baseline_group_with_count(XtreamCluster::Live, 1, "direct", 100, 1);
+    let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &direct, vec![group]).await;
+    assert!(error.is_none(), "could not seed the direct Input: {error:?}");
+    seed_valid_cluster_cache(&ctx, &direct).await;
+
+    let destination = xtream_target(true);
+    let cache = Arc::new(PlaylistStorageState::new());
+    ctx.playlist_state = Some(cache.clone());
+    seed_xtream_target(&ctx, &destination, &cache).await;
+    install_source(&ctx, &direct, &destination);
+    let mut sources = (*ctx.config.sources.load_full()).clone();
+    sources.inputs.push(remote.clone());
+    sources.sources.push(ConfigSource { inputs: vec![remote.name.clone()], targets: Vec::new() });
+    sources.mixers = vec![
+        Vec::new(),
+        vec![ConfigMixer::from(&MixerDto {
+            name: "Remote Mix".into(),
+            live: vec![MixerLiveChannelDto {
+                name: "Mixed channel".into(),
+                candidates: vec![MixerLiveCandidateDto { input: remote.name.clone(), stream_id: "200".into() }],
+            }],
+            input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: remote.name.clone() }],
+            targets: vec![destination.name.clone()],
+            ..Default::default()
+        })],
+    ];
+    // No playlist has been persisted for the Mixer's Input.
+    ctx.config.sources.store(Arc::new(sources));
+    let config = Arc::clone(&ctx.config);
+    let (_, stats, errors) = process_source(0, Arc::new(ctx)).await;
+    assert_eq!(stats.len(), 1);
+    assert!(!stats[0].success, "replacement must not drop the missing feed's content");
+    let explains_failure = errors.iter().any(|error| {
+        let message = error.message();
+        message.contains(&destination.name) && message.contains("remote")
+    });
+    assert!(explains_failure, "{errors:?}");
+    assert_target_counts(&config, &destination, [2, 2, 2]).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn ordinary_update_timeout_drains_the_m3u_cache_publication() {
     use tuliprox_repository::{get_target_id_mapping_file, get_target_storage_path, load_m3u_target_storage};

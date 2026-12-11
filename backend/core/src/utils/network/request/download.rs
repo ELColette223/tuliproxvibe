@@ -71,6 +71,12 @@ impl RequestFetchOptions {
         self
     }
 
+    /// Return retryable HTTP errors immediately when a caller owns candidate selection.
+    pub const fn with_terminal_retryable_http_errors(mut self, enabled: bool) -> Self {
+        self.return_terminal_retryable_http_errors = enabled;
+        self
+    }
+
     /// Leaves bounded provider failover intact while assigning retry rounds to the caller.
     pub const fn without_resource_retries(mut self) -> Self {
         self.resource_retry = ResourceRetryExecution::ProviderFailoverOnly;

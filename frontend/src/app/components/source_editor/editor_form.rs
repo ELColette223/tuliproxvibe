@@ -28,6 +28,7 @@ pub fn SourceEditorForm() -> Html {
                         BlockInstance::Input(input) => html! { <ConfigInputView form_token={*token} input={Some(input.clone())} allow_write={source_editor_ctx.allow_write}></ConfigInputView> },
                         BlockInstance::Target(target) => html! { <ConfigTargetView form_token={*token} target={Some(target.clone())} allow_write={source_editor_ctx.allow_write}></ConfigTargetView> },
                         BlockInstance::Output(output) => html! { <ConfigOutputView form_token={*token} output={Some(output.clone())} allow_write={source_editor_ctx.allow_write}></ConfigOutputView> },
+                        BlockInstance::Mixer { draft_id } => html! { <div class="tp__source-editor__mixer-form" data-mixer-draft-id={draft_id.clone()}></div> },
                     }
                 } else {
                     html!{}

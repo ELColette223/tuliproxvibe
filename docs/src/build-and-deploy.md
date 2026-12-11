@@ -109,26 +109,81 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 ### Mixer checkout draft
 
-[Mixer checkout](operator/mixer-checkout.md) is a separate, review-only Home panel. `MixerCheckoutView` wraps the
-in-memory `MixerCheckoutDraft` model and derives Sources and registered inputs from `ConfigContext`. For a selected
-input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without
-Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view generation so stale responses and
-picker actions cannot replace the current catalog. No probe or configuration write is wired to this view.
+[Mixer checkout](operator/mixer-checkout.md) opens from a Mixer block on the Source Editor canvas, not from the Home menu
+or a Target form. `SourceMixerPanel` (`frontend/src/app/components/source_editor/mixer_panel.rs`) is an overlay keyed by
+the selected block's `draft_id`; it mounts `MixerCheckoutView` with the live Input wires and a draft based on the
+saved `MixerDto` when one exists. The storage index identifies the existing configuration entry, not an owner in the
+canvas. The Mixer is a canvas node between servers and their destinations, never a Target: its wires do not replace
+Input → Target → Output connections. For a selected input, `PlaylistService::get_saved_live_input` reuses
+`POST /api/v1/playlist/live` with
+`PlaylistRequest::Input`, without Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view
+generation so stale responses and picker actions cannot replace the current catalog. Reviewing a draft does not write
+configuration.
 
-* Start with the selected Source's identity and allowed input names plus a `MixerDto`. The draft starts at Channels.
+* Start with the selected Source's identity and allowed input names plus a `MixerDto`. Existing Mixer edits retain their
+  original name so Target bindings cannot be broken by renames; adding a Mixer starts with a blank name. The draft starts
+  at Channels.
 * To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
   title or a target-side ID. Candidates stay in insertion order; the exact `(input, stream_id)` pair must be unique
-  within its channel. The input must belong to the Source and the stream ID must not be blank.
+  within its channel. The stream ID must not be blank, and `prepare_save` checks Input registration. The draft's allowed
+  Inputs come from `mixer_checkout_inputs` in `editor_view.rs`: canvas connections first, then the Inputs of saved
+  candidates when the Mixer has no `input_refs`. Only a registered Xtream or Xtream Batch Input listed by a Source is
+  offered, so a media-server Input never reaches the checkout. This changes checkout columns, not the canvas graph.
 * `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
   At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
   and reference live channel names exactly.
-* At Test, only `continue_without_probe()` reaches read-only Confirmation. It validates the draft again and does not
-  imply that any test ran. `back()` retains the DTO. A channel edit returns to Channels and a category edit from Test
-  returns to Categories, so the edited draft must be reviewed again. To edit from Confirmation, go back first.
+* **Test candidate** is optional and requires web authentication and `SourceWrite`. Only an explicit candidate action
+  calls `POST /api/v1/config/mixer/probe` with `source_index`, `input`, and `stream_id`. `probe_source_index` in
+  `frontend/src/app/components/mixer_checkout/state.rs` keeps the owner's index for its own Inputs; otherwise, it uses
+  the Source listing that Input at the unique matching `input_refs` Source key. If the wire is absent, stale, or
+  ambiguous, it leaves the original index unchanged without falling back to a global Input search. Its `If-Match` is
+  the **playlist scope revision** (`X-Tuliprox-Playlist-Scope-Revision`); a stale scope returns HTTP 412. The request
+  uses the exact web credential accepted by this tab. A storage change that invalidates the credential discards the
+  probe state; scope and credential checks reject late responses. The view shows translated failures, not raw server
+  errors.
+* **Review draft** advances to Confirmation through `continue_without_probe()`. It checks the draft without running
+  a probe, requiring a successful result, or writing configuration. Leaving Test discards its results. `back()` retains
+  the DTO. A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from
+  Confirmation, go back first.
+* **Save** is a separate Confirmation action gated by `SourceWrite`. `canvas_save_with_mixer` combines its reviewed
+  definition with the current graph, then the Source Editor sends one `ConfigService::save_sources` request with the
+  editor snapshot's **Source-file revision** in `If-Match` (`X-Tuliprox-Sources-Revision`). A missing or locally
+  mismatched revision blocks the request. The server checks it under the Source write lock: a mismatch returns
+  **HTTP 409 Conflict**, not the probe's 412; a missing `If-Match` returns HTTP 428. A rejected save leaves the draft
+  open and does not retry. The save includes pending edits to other blocks, but does not trigger a playlist update.
+* `ConfigService::playlist_scope_for` and `sources_revision_for` look up different revisions for the exact delivered
+  `Rc<AppConfigDto>`. `ConfigContext` must propagate a refreshed snapshot even if its values compare equal, so the
+  view can check each revision against the right snapshot.
 
-The view and its native and WASM browser tests live in `frontend/src/app/components/mixer_checkout/`. The model and
-its unit tests are in `frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`.
-Run `bin/test.sh --locked -p frontend mixer_checkout --lib` for the native workflow and routing tests.
+Mixer canvas wiring is persisted by the same editor; the operator contract is
+[Mixer canvas wiring](configuration/source.md#mixer-canvas-wiring). `can_connect` in
+`frontend/src/app/components/source_editor/rules.rs` allows Xtream Input → Mixer, Mixer → Target, Input → Target, and
+Target → Output. `load_editor_graph` in `editor_view.rs` rebuilds Mixer wires from `input_refs` and `targets`; only
+Targets create Output blocks. It draws an Input → Mixer wire only for a registered Xtream or Xtream Batch Input.
+`persist_mixer_wires` saves `targets` and updates ordered `input_refs` through `mixer_input_refs_for_save` when the
+incoming connections or their order change. Untouched references retain their saved order. The save refuses any Mixer
+edge to a non-Target block and leaves the obsolete `mixers[].outputs` field untouched.
+`new_mixer_draft_id` gives every Mixer block without a saved definition, a palette block or a duplicate alike, an
+identity of its own. `persist_mixer_wires` never interprets this ID as a saved name or Source key. A duplicate can
+never overwrite the saved Mixer. An unreviewed new block requests checkout rather than an ordinary canvas save.
+The `loaded_mixers` snapshot maps the original canvas ID to the definition's Source index, Mixer name, and original
+incoming wires. `editor_state_to_sources_config` refuses to save if a loaded Mixer is missing, even when another block
+reuses its current canvas ID. Empty legacy Source keys do not redirect egress edits to another Source. The snapshot
+is not serialized. Mixer wires do not modify a Target definition or its legacy `mixer` field.
+
+A Mixer → Target wire is delivered at runtime, under the contract
+[Mixer feed delivery](configuration/source.md#mixer-feed-delivery). `process_source` in
+`backend/processing/src/processor/playlist/ingest/jobs.rs` loads the wired Mixers' Inputs from their persisted
+playlists (`mixer_feed_input_names` in `target.rs`). `prepare_playlist_for_target` in `target.rs` skips feeds a Target
+does not consume (`wired_mixer_feed_for_target`, `excluded_mixer_feeds`). `project_wired_mixer_live` selects and names
+Live rows before the pipeline; `execute_pipe_with_insertions` in `transform.rs` substitutes them for the feed's raw
+Live rows. `merge_wired_mixer_media` continues to group equivalent VOD and Series items after processing.
+
+The four-step checkout is `frontend/src/app/components/mixer_checkout/`; its per-input saved Live catalogs load lazily,
+cache per input for the draft, and cap rendered rows at 1,000. The model and unit tests are in
+`frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`. Run
+`bin/test.sh --locked -p frontend source_editor --lib` and `bin/test.sh --locked -p frontend mixer_checkout --lib`
+for native graph, checkout, and routing tests.
 
 ---
 
@@ -363,12 +418,16 @@ and CrowdSec protection.
 
 ### Legend & Port Overview
 
-| Template     | Folder      | Purpose                                                                                                                        | Notable Ports (Internal)                                                                                                                        |
-|:-------------|:------------|:-------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Traefik**  | `traefik/`  | Reverse proxy & TLS (ACME/DNS), dashboard, dynamic security middlewares, optional CrowdSec bouncer.                            | 80 `web`, 443 `websecure`                                                                                                                       |
-| **Gluetun**  | `gluetun/`  | VPN egress via WireGuard; sidecars provide **SOCKS5**, **HTTP**, and **Shadowsocks** proxies bound to Gluetun’s network stack. | 1080/tcp (HTTP)<br>1388/tcp+udp (SOCKS5)<br>9388/tcp+udp (Shadowsocks)                                                                          |
-| **CrowdSec** | `crowdsec/` | LAPI + bouncers (Traefik & firewall) to protect services from brute-force and L7 attacks.                                      | LAPI on 127.0.0.1:8080. AppSec must bind to 0.0.0.0:7422; binding to localhost will make AppSec unreachable from Traefik and break enforcement. |
-| **Tuliprox** | `tuliprox/` | Example application container with Traefik labels and `expose: 8901` for reverse proxying.                                     | 8901 (internal)                                                                                                                                 |
+* **Traefik** (`traefik/`): Reverse proxy and TLS (ACME/DNS), dashboard, dynamic security middlewares, and optional
+  CrowdSec bouncer. Internal ports: 80 `web`, 443 `websecure`.
+* **Gluetun** (`gluetun/`): VPN egress via WireGuard. Sidecars provide **SOCKS5**, **HTTP**, and **Shadowsocks** proxies
+  bound to Gluetun’s network stack. Internal ports: 1080/tcp (HTTP), 1388/tcp+udp (SOCKS5), and 9388/tcp+udp
+  (Shadowsocks).
+* **CrowdSec** (`crowdsec/`): LAPI and bouncers (Traefik and firewall) protect services from brute-force and L7 attacks.
+  LAPI uses 127.0.0.1:8080. AppSec must bind to 0.0.0.0:7422; localhost binding makes AppSec unreachable from Traefik
+  and breaks enforcement.
+* **Tuliprox** (`tuliprox/`): Example application container with Traefik labels and `expose: 8901` for reverse proxying.
+  Internal port: 8901.
 
 ### Wiring up the Stack
 

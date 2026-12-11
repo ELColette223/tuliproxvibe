@@ -13,6 +13,19 @@ pub enum StreamResponseMode {
     HlsResource,
 }
 
+/// Whether a pre-registration open may try another Mixer candidate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MixerRetryPolicy {
+    #[default]
+    Disabled,
+    Enabled,
+}
+
+impl MixerRetryPolicy {
+    #[must_use]
+    pub const fn is_enabled(self) -> bool { matches!(self, Self::Enabled) }
+}
+
 pub struct StreamOptions {
     pub stream_retry: bool,
     pub buffer_enabled: bool,
@@ -21,6 +34,8 @@ pub struct StreamOptions {
     pub pipe_provider_stream: bool,
     /// Finite HLS objects retain their upstream errors instead of serving a TS fallback.
     pub response_mode: StreamResponseMode,
+    /// Preserve an exact origin 503 for a pre-registration Mixer alternative retry.
+    pub mixer_retry_policy: MixerRetryPolicy,
 }
 
 /// Constructs a `StreamOptions` object based on the application's reverse proxy configuration.
@@ -56,5 +71,13 @@ pub fn get_stream_options(app_config: &AppConfig, response_mode: StreamResponseM
             },
         );
     let pipe_provider_stream = !stream_retry && !buffer_enabled;
-    StreamOptions { stream_retry, buffer_enabled, buffer_size, buffer_max_bytes, pipe_provider_stream, response_mode }
+    StreamOptions {
+        stream_retry,
+        buffer_enabled,
+        buffer_size,
+        buffer_max_bytes,
+        pipe_provider_stream,
+        response_mode,
+        mixer_retry_policy: MixerRetryPolicy::default(),
+    }
 }

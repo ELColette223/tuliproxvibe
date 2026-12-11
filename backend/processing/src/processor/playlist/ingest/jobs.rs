@@ -397,6 +397,24 @@ pub(crate) async fn process_source<E: EventSink + Clone + 'static, M: MetadataUp
                     "Source has {} groups",
                     source_playlists.iter_mut().map(FetchedPlaylist::get_channel_count).sum::<usize>()
                 );
+                // A Mixer wired to one of this Source's Targets brings its own Inputs beside the Source's.
+                // Each feed reads the Input's persisted playlist, so it never contacts a provider.
+                for name in super::super::target::mixer_feed_input_names(&sources, source, &ctx.user_targets) {
+                    let Some(input) = sources.get_input_by_name(&name) else {
+                        warn!("Mixer feed Input '{name}' does not exist");
+                        continue;
+                    };
+                    if !is_input_enabled(input, &ctx.user_targets) {
+                        continue;
+                    }
+                    let _lock = ctx.get_input_lock(&input.name).await;
+                    let (playlist, error) = super::load_cached_input_playlist(&ctx, input).await;
+                    if let Some(error) = error {
+                        warn!("Mixer feed Input '{}' has no readable playlist: {error}", input.name);
+                        continue;
+                    }
+                    source_playlists.push(FetchedPlaylist { input, source: playlist, epg: None });
+                }
                 let enabled_targets: Vec<_> =
                     source.targets.iter().filter(|target| is_target_enabled(target, &ctx.user_targets)).collect();
                 target_stats = process_targets(

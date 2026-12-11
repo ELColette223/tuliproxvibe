@@ -18,6 +18,8 @@ fn mixer(name: &str, inputs: &[&str]) -> ConfigMixer {
             })
             .collect(),
         categories: Vec::new(),
+        input_refs: Vec::new(),
+        targets: Vec::new(),
     }
 }
 

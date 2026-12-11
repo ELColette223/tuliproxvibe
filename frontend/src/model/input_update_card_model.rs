@@ -64,6 +64,7 @@ pub fn playlist_update_sources(configured: &SourcesConfigDto, scope: &PlaylistUp
             .sources
             .iter()
             .map(|source| ConfigSourceDto {
+                source_key: String::new(),
                 inputs: source.inputs.iter().map(|name| Arc::from(name.as_str())).collect(),
                 mixers: Vec::new(),
                 targets: source
@@ -207,6 +208,7 @@ mod tests {
         let file = SourcesConfigDto {
             inputs: vec![input(9, "batch", InputType::XtreamBatch)],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["batch".intern()],
                 mixers: Vec::new(),
                 targets: vec![target(3, "other")],
@@ -249,22 +251,31 @@ mod tests {
             ],
             sources: vec![
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["alpha".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(2, "second"), target(1, "shared-name")],
                 },
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["zulu".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(3, "third")],
                 },
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["alpha".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(2, "duplicate-id"), target(4, "shared-name")],
                 },
-                ConfigSourceDto { inputs: vec!["without-targets".intern()], mixers: Vec::new(), targets: Vec::new() },
                 ConfigSourceDto {
+                    source_key: String::new(),
+                    inputs: vec!["without-targets".intern()],
+                    mixers: Vec::new(),
+                    targets: Vec::new(),
+                },
+                ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["jellyfin".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(5, "jellyfin-target")],
@@ -361,6 +372,7 @@ mod tests {
             ..SourcesConfigDto::default()
         };
         sources.sources.push(ConfigSourceDto {
+            source_key: String::new(),
             inputs: sources.inputs.iter().map(|input| Arc::clone(&input.name)).collect(),
             mixers: Vec::new(),
             targets: vec![target(2, "same-name"), target(1, "same-name"), target(2, "duplicate-id")],
@@ -403,11 +415,13 @@ mod tests {
             inputs: vec![first, second, duplicate],
             sources: vec![
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["same".intern(), "same".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(8, "one")],
                 },
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["repeat".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(9, "two")],

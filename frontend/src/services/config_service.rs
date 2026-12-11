@@ -48,6 +48,22 @@ pub struct SetupCompleteRequestDto {
     pub web_users: Vec<SetupWebUserCredentialDto>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub(crate) struct MixerProbeMetrics {
+    pub cached: bool,
+    pub measured_at_ms: u64,
+    pub throughput_bps: u64,
+    pub ttff_ms: u64,
+    pub required_bitrate_bps: Option<u64>,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct MixerProbeRequest<'a> {
+    source_index: usize,
+    input: &'a str,
+    stream_id: &'a str,
+}
+
 pub struct ConfigService {
     pub ui_config: Rc<WebConfig>,
     auth: Rc<AuthService>,
@@ -449,6 +465,26 @@ impl ConfigService {
     pub fn playlist_scope_for(&self, config: &Rc<AppConfigDto>) -> Option<String> {
         self.server_config.borrow().as_ref().filter(|current| Rc::ptr_eq(current, config))?;
         self.revisions.borrow().playlist_scope.clone()
+    }
+
+    pub(crate) async fn probe_mixer_candidate(
+        &self,
+        source_index: usize,
+        candidate: &shared::model::MixerLiveCandidateDto,
+        revision: String,
+        authorization_token: String,
+    ) -> Result<MixerProbeMetrics, Error> {
+        let endpoint = concat_path_leading_slash(&self.config_path, "mixer/probe");
+        let payload = MixerProbeRequest { source_index, input: &candidate.input, stream_id: &candidate.stream_id };
+        // Pin the bearer checked by the checkout instead of using a token from another tab.
+        let headers = [
+            (HEADER_IF_MATCH.to_string(), revision),
+            ("Authorization".into(), format!("Bearer {authorization_token}")),
+        ];
+        request_post_meta(&endpoint, payload, None, None, Some(&headers), &[])
+            .await?
+            .body
+            .ok_or(Error::DeserializeError)
     }
 
     pub async fn save_sources(&self, dto: SourcesConfigDto, revision: Option<String>) -> Result<Option<String>, Error> {

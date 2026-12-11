@@ -176,6 +176,7 @@ fn create_test_app_state_with_playlist_updates(
         shared_stream_manager,
         hls: HlsState::new(Arc::new(HlsProxyManager::new())),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
+        mixer_measurements: crate::api::model::MixerCandidateMeasurements::default(),
         active_users,
         recording: crate::api::model::RecordingState::new(
             Arc::new(RecordingQueue::new()),

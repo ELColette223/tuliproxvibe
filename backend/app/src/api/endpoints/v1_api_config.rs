@@ -35,6 +35,8 @@ use shared::{
 };
 use std::{collections::HashMap, path::Path, sync::Arc};
 
+mod mixer_probe;
+
 fn file_revision_from_bytes(bytes: &[u8]) -> String { blake3::hash(bytes).to_hex().to_string() }
 
 /// Target-bouquet file updates derived from a sources configuration change.
@@ -1085,6 +1087,10 @@ pub fn v1_api_config_register_with_permissions(app_state: &Arc<AppState>) -> Rou
 
     let source_write = Router::new()
         .route("/config/sources", axum::routing::post(save_config_sources))
+        .route(
+            "/config/mixer/probe",
+            axum::routing::post(mixer_probe::probe_mixer_candidate).layer(axum::Extension(mixer_probe::sample_cache())),
+        )
         .layer(permission_layer!(app_state, Permission::SourceWrite));
 
     let config_write = Router::new()
@@ -1181,6 +1187,9 @@ async fn test_messaging(
     };
     (axum::http::StatusCode::OK, axum::Json(response)).into_response()
 }
+
+#[cfg(test)]
+mod mixer_probe_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1531,6 +1540,7 @@ mod tests {
                     ..Default::default()
                 }],
                 sources: vec![shared::model::ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec![Arc::from("secret-provider")],
                     mixers: Vec::new(),
                     targets: vec![shared::model::ConfigTargetDto {
@@ -1671,17 +1681,9 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn save_config_sources_uses_names_and_does_not_deadlock_on_mutation_lock() {
-        use crate::api::model::create_test_app_state;
-        use std::time::Duration;
-        use tempfile::TempDir;
-
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().to_string_lossy().to_string();
-        let sources_file = temp_dir.path().join("source.yml");
+    fn save_sources_curation_fixture() -> (SourcesConfigDto, shared::model::CurationConfigDto) {
         let curation: shared::model::CurationConfigDto = serde_json::from_value(serde_json::json!({"enabled": false, "catalog_selection": "curated", "tmdb": {"api": {"access_token": "discovery-test-token"}, "trending": [{"kind": "movie", "time_window": "week", "limit": 37, "create_xtream_category": false}]}})).unwrap();
-        let initial_sources = SourcesConfigDto {
+        let sources = SourcesConfigDto {
             inputs: vec![shared::model::ConfigInputDto {
                 name: "input1".into(),
                 input_type: shared::model::InputType::Xtream,
@@ -1691,6 +1693,7 @@ mod tests {
                 ..Default::default()
             }],
             sources: vec![shared::model::ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["input1".into()],
                 mixers: Vec::new(),
                 targets: vec![shared::model::ConfigTargetDto {
@@ -1703,6 +1706,19 @@ mod tests {
             }],
             ..Default::default()
         };
+        (sources, curation)
+    }
+
+    #[tokio::test]
+    async fn save_config_sources_uses_names_and_does_not_deadlock_on_mutation_lock() {
+        use crate::api::model::create_test_app_state;
+        use std::time::Duration;
+        use tempfile::TempDir;
+
+        let temp_dir = TempDir::new().unwrap();
+        let config_path = temp_dir.path().to_string_lossy().to_string();
+        let sources_file = temp_dir.path().join("source.yml");
+        let (initial_sources, curation) = save_sources_curation_fixture();
         let yaml = serde_saphyr::to_string(&initial_sources).unwrap();
         tokio::fs::write(&sources_file, &yaml).await.unwrap();
 

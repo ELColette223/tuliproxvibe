@@ -13,7 +13,7 @@ use crate::{
     model::DialogResult,
     services::DialogService,
 };
-use shared::model::{ConfigTargetDto, SortOrder};
+use shared::model::{ConfigTargetDto, SortOrder, SourcesConfigDto};
 use std::{rc::Rc, str::FromStr};
 use yew::{platform::spawn_local, prelude::*};
 
@@ -206,9 +206,7 @@ pub fn TargetTable(props: &TargetTableProps) -> Html {
                                 return;
                             };
                             let mut sources = app_config.sources.clone();
-                            for source in &mut sources.sources {
-                                source.targets.retain(|t| t.name != target_name);
-                            }
+                            remove_target_and_mixer_wires(&mut sources, &target_name);
                             let revision = services_ctx.config.sources_revision_for(app_config);
                             match services_ctx.config.save_sources(sources, revision).await {
                                 Ok(_) => {
@@ -242,4 +240,59 @@ pub fn TargetTable(props: &TargetTableProps) -> Html {
 enum TargetTableAction {
     Refresh,
     Delete,
+}
+
+fn remove_target_and_mixer_wires(config: &mut SourcesConfigDto, target_name: &str) {
+    if target_name.is_empty() {
+        return;
+    }
+    for source in &mut config.sources {
+        source.targets.retain(|target| target.name != target_name);
+        for mixer in &mut source.mixers {
+            mixer.targets.retain(|name| name.trim() != target_name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remove_target_and_mixer_wires;
+    use shared::model::SourcesConfigDto;
+
+    #[test]
+    fn deleting_a_target_removes_only_its_mixer_wires_across_sources() {
+        let mut config: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [{
+                "name": "provider-a", "type": "xtream", "url": "https://provider.example",
+                "username": "fixture-user", "password": "fixture-password"
+            }],
+            "sources": [
+                {
+                    "source_key": "source-a", "inputs": ["provider-a"],
+                    "targets": [
+                        {"id": 1, "name": "Remove", "output": [{"type": "m3u"}]},
+                        {"id": 2, "name": "Keep", "mixer": "First", "output": [{"type": "xtream"}]}
+                    ],
+                    "mixers": [{"name": "First", "targets": ["Remove", "Keep"]}]
+                },
+                {
+                    "source_key": "source-b", "inputs": ["provider-a"],
+                    "targets": [{"name": "Other", "output": [{"type": "m3u"}]}],
+                    "mixers": [{
+                        "name": "Second", "targets": [" Remove ", "Other", "Remove"],
+                        "outputs": [{"type": "m3u", "filename": "mixer.m3u"}]
+                    }]
+                }
+            ]
+        }))
+        .expect("source fixture");
+        let mut expected = config.clone();
+        expected.sources[0].targets.remove(0);
+        expected.sources[0].mixers[0].targets = vec!["Keep".into()];
+        expected.sources[1].mixers[0].targets = vec!["Other".into()];
+
+        remove_target_and_mixer_wires(&mut config, "Remove");
+        assert_eq!(config, expected);
+        config.prepare(false, None, None).expect("deleting a Target must leave no dangling Mixer wire");
+    }
 }

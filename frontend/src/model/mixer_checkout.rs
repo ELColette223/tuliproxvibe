@@ -1,6 +1,6 @@
-//! In-memory Mixer checkout state. This module does not run probes or persist the draft.
+//! In-memory Mixer checkout state and save preparation. This module does not perform I/O.
 
-use shared::model::{MixerDto, MixerLiveCandidateDto};
+use shared::model::{MixerDto, MixerLiveCandidateDto, SourcesConfigDto};
 use std::{collections::HashSet, sync::Arc};
 use thiserror::Error;
 
@@ -25,7 +25,7 @@ pub enum MixerCheckoutError {
     MissingCandidates { channel: usize },
     #[error("Candidate {candidate} in live channel {channel} needs a stable stream ID")]
     MissingStreamId { channel: usize, candidate: usize },
-    #[error("Candidate {candidate} in live channel {channel} is not from an input in this Source")]
+    #[error("Candidate {candidate} in live channel {channel} is not from an Input connected to the Mixer")]
     UnknownInput { channel: usize, candidate: usize },
     #[error("Candidate {candidate} in live channel {channel} duplicates an input and stream pair")]
     DuplicateCandidate { channel: usize, candidate: usize },
@@ -39,11 +39,33 @@ pub enum MixerCheckoutError {
     ReadOnlyConfirmation,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MixerCheckoutSaveError {
+    #[error("Review the draft before saving")]
+    NotAtConfirmation,
+    #[error("The Source file revision is missing")]
+    MissingRevision,
+    #[error("The Source file changed since editing began")]
+    StaleRevision,
+    #[error("The draft does not match the selected Source")]
+    InvalidSource,
+    #[error("The Mixer needs a name that is not already used on this Source")]
+    InvalidMixerName,
+    #[error(transparent)]
+    InvalidDraft(#[from] MixerCheckoutError),
+}
+
+pub struct MixerCheckoutSave {
+    pub revision: String,
+    pub sources: SourcesConfigDto,
+}
+
 #[derive(Debug, Clone)]
 pub struct MixerCheckoutDraft {
     source_id: Arc<str>,
     allowed_inputs: HashSet<Arc<str>>,
     mixer: MixerDto,
+    original_name: Option<String>,
     step: MixerCheckoutStep,
 }
 
@@ -55,11 +77,30 @@ impl MixerCheckoutDraft {
             source_id,
             allowed_inputs: allowed_inputs.into_iter().collect(),
             mixer,
+            original_name: None,
+            step: MixerCheckoutStep::Channels,
+        }
+    }
+
+    /// Bind an existing saved Mixer to its original source and immutable identity.
+    pub fn for_existing(
+        source_id: Arc<str>,
+        allowed_inputs: impl IntoIterator<Item = Arc<str>>,
+        mixer: MixerDto,
+    ) -> Self {
+        let original_name = Some(mixer.name.clone());
+        Self {
+            source_id,
+            allowed_inputs: allowed_inputs.into_iter().collect(),
+            mixer,
+            original_name,
             step: MixerCheckoutStep::Channels,
         }
     }
 
     pub fn source_id(&self) -> &str { &self.source_id }
+
+    pub fn allows_input(&self, input: &str) -> bool { self.allowed_inputs.contains(input) }
 
     pub fn step(&self) -> MixerCheckoutStep { self.step }
 
@@ -121,6 +162,66 @@ impl MixerCheckoutDraft {
         self.validate_categories()?;
         self.step = MixerCheckoutStep::Confirmation;
         Ok(self.step)
+    }
+
+    /// Prepare an explicit Confirmation write without mutating the loaded snapshot or Targets.
+    pub fn prepare_save(
+        &self,
+        sources: &SourcesConfigDto,
+        selected_source: usize,
+        draft_revision: Option<&str>,
+        current_revision: Option<&str>,
+    ) -> Result<MixerCheckoutSave, MixerCheckoutSaveError> {
+        if self.step != MixerCheckoutStep::Confirmation {
+            return Err(MixerCheckoutSaveError::NotAtConfirmation);
+        }
+        let revision =
+            draft_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
+        let current =
+            current_revision.filter(|value| !value.is_empty()).ok_or(MixerCheckoutSaveError::MissingRevision)?;
+        if revision != current {
+            return Err(MixerCheckoutSaveError::StaleRevision);
+        }
+        let source = sources.sources.get(selected_source).ok_or(MixerCheckoutSaveError::InvalidSource)?;
+        // A candidate names a registered Input wired into the Mixer, which may belong to another Source.
+        // Which Inputs are wired is enforced by the draft's allowed inputs.
+        let unregistered_input = self
+            .mixer
+            .live
+            .iter()
+            .flat_map(|channel| &channel.candidates)
+            .any(|candidate| !sources.inputs.iter().any(|input| input.name == candidate.input));
+        if self.source_id.parse::<usize>().ok() != Some(selected_source) || unregistered_input {
+            return Err(MixerCheckoutSaveError::InvalidSource);
+        }
+        if self.mixer.name.trim().is_empty() {
+            return Err(MixerCheckoutSaveError::InvalidMixerName);
+        }
+        let mixer_index = if let Some(original_name) = &self.original_name {
+            if self.mixer.name != *original_name {
+                return Err(MixerCheckoutSaveError::InvalidMixerName);
+            }
+            let mut matches = source.mixers.iter().enumerate().filter(|(_, mixer)| mixer.name == *original_name);
+            let (index, _) = matches.next().ok_or(MixerCheckoutSaveError::InvalidMixerName)?;
+            if matches.next().is_some() {
+                return Err(MixerCheckoutSaveError::InvalidMixerName);
+            }
+            Some(index)
+        } else {
+            if source.mixers.iter().any(|mixer| mixer.name == self.mixer.name) {
+                return Err(MixerCheckoutSaveError::InvalidMixerName);
+            }
+            None
+        };
+        self.validate_channels()?;
+        self.validate_categories()?;
+        let mut sources = sources.clone();
+        if let Some(index) = mixer_index {
+            sources.sources[selected_source].mixers[index] = self.mixer.clone();
+        } else {
+            sources.sources[selected_source].mixers.push(self.mixer.clone());
+        }
+        Ok(MixerCheckoutSave { revision: revision.to_owned(), sources })
     }
 
     /// Move back one step without discarding any selections; return `None` at Channels.

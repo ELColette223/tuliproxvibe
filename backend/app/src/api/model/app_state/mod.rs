@@ -21,6 +21,7 @@ mod cancel_tokens;
 mod change_detection;
 mod hls_state;
 mod http_clients;
+mod mixer_measurements;
 mod network_access;
 mod override_state;
 mod playlist_update_control;
@@ -34,6 +35,7 @@ mod test_support;
 mod tests;
 mod view;
 
+pub(crate) use self::mixer_measurements::MixerCandidateMeasurements;
 #[cfg(all(test, feature = "plugins"))]
 pub use self::test_support::create_test_plugin_system;
 #[cfg(test)]
@@ -58,6 +60,7 @@ pub struct AppState {
     pub recording: RecordingState,
     /// Limits and caches the full scans of the per-target EPG databases (EPG inspection).
     pub(crate) epg_scans: EpgScanCoordinator,
+    pub(crate) mixer_measurements: mixer_measurements::MixerCandidateMeasurements,
     pub active_users: Arc<ActiveUserManager>,
     pub active_provider: Arc<ActiveProviderManager>,
     pub connection_manager: Arc<ConnectionManager>,

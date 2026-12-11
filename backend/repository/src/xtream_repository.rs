@@ -160,7 +160,7 @@ pub use self::{
     read::{
         count_input_xtream_cluster, iter_raw_xtream_input_playlist, iter_raw_xtream_target_playlist,
         load_input_xtream_playlist, persist_input_xtream_playlist,
-        persist_input_xtream_playlist_with_empty_replacements, playlist_iter_to_stream,
+        persist_input_xtream_playlist_with_empty_replacements, playlist_iter_to_stream, read_mixer_live_candidate,
         resolve_mixer_catalog_candidate, xtream_get_epg_file_path_for_target, xtream_get_item_for_stream_id,
         xtream_get_playlist_categories, xtream_load_rewrite_playlist, xtream_read_playlist_categories,
     },
