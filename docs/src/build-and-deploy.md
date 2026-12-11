@@ -111,11 +111,11 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 [Mixer checkout](operator/mixer-checkout.md) opens from a Mixer block on the Source Editor canvas, not from the Home menu
 or a Target form. `SourceMixerPanel` (`frontend/src/app/components/source_editor/mixer_panel.rs`) is an overlay keyed by
-the selected block's `draft_id`; it mounts `MixerCheckoutView` with the owning Source's index, the saved `MixerDto` when
-the Mixer already exists, and the Input names available to the checkout. The in-memory `MixerCheckoutDraft` starts
-from that Source and DTO. The Mixer is a canvas node between servers and their destinations, never a Target: Target
-canvas blocks and their Input → Target → Output connections remain independent and untouched by opening or saving a
-Mixer. For a selected input, `PlaylistService::get_saved_live_input` reuses `POST /api/v1/playlist/live` with
+the selected block's `draft_id`; it mounts `MixerCheckoutView` with the live Input wires and a draft based on the
+saved `MixerDto` when one exists. The storage index identifies the existing configuration entry, not an owner in the
+canvas. The Mixer is a canvas node between servers and their destinations, never a Target: its wires do not replace
+Input → Target → Output connections. For a selected input, `PlaylistService::get_saved_live_input` reuses
+`POST /api/v1/playlist/live` with
 `PlaylistRequest::Input`, without Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view
 generation so stale responses and picker actions cannot replace the current catalog. Reviewing a draft does not write
 configuration.
@@ -145,14 +145,12 @@ configuration.
   a probe, requiring a successful result, or writing configuration. Leaving Test discards its results. `back()` retains
   the DTO. A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from
   Confirmation, go back first.
-* **Save** is a separate Confirmation action gated by `SourceWrite`. The view pins the **Source-file revision**
-  (`X-Tuliprox-Sources-Revision`) on Source selection. `MixerCheckoutDraft::prepare_save` clones Sources and appends
-  the new Mixer only to the selected Source. A missing or locally mismatched revision blocks the request. Otherwise,
-  `ConfigService::save_sources` sends the pinned file revision via `If-Match`. The server checks it under the Source
-  write lock: a mismatch returns **HTTP 409 Conflict**, not the probe's 412; a missing `If-Match` returns HTTP 428.
-  A rejected save leaves the draft in place and does not retry. A new Mixer is appended; editing a saved Mixer replaces
-  that source-local entry with its original name (renames are rejected to preserve Target bindings). Saving neither
-  modifies Targets nor triggers a playlist update.
+* **Save** is a separate Confirmation action gated by `SourceWrite`. `canvas_save_with_mixer` combines its reviewed
+  definition with the current graph, then the Source Editor sends one `ConfigService::save_sources` request with the
+  editor snapshot's **Source-file revision** in `If-Match` (`X-Tuliprox-Sources-Revision`). A missing or locally
+  mismatched revision blocks the request. The server checks it under the Source write lock: a mismatch returns
+  **HTTP 409 Conflict**, not the probe's 412; a missing `If-Match` returns HTTP 428. A rejected save leaves the draft
+  open and does not retry. The save includes pending edits to other blocks, but does not trigger a playlist update.
 * `ConfigService::playlist_scope_for` and `sources_revision_for` look up different revisions for the exact delivered
   `Rc<AppConfigDto>`. `ConfigContext` must propagate a refreshed snapshot even if its values compare equal, so the
   view can check each revision against the right snapshot.
@@ -166,12 +164,12 @@ Targets create Output blocks. It draws an Input → Mixer wire only for a regist
 incoming connections or their order change. Untouched references retain their saved order. The save refuses any Mixer
 edge to a non-Target block and leaves the obsolete `mixers[].outputs` field untouched.
 `new_mixer_draft_id` gives every Mixer block without a saved definition, a palette block or a duplicate alike, an
-identity of its own; `persist_mixer_wires` resolves wires by that identity, so a duplicate can never overwrite the saved
-Mixer and blocks the save until it is removed. The `loaded_mixers` snapshot maps the
-original canvas ID to the owning Source index, Mixer name, and original ingress. `editor_state_to_sources_config`
-refuses to save if any loaded Mixer is missing, even when another block reuses its current canvas ID. Empty legacy
-Source keys do not redirect egress edits to another Source. The snapshot is not serialized. Mixer wires never write
-a Target DTO or the legacy Target `mixer` field. Checkout **Save** writes only that Source's Mixer list.
+identity of its own. `persist_mixer_wires` never interprets this ID as a saved name or Source key. A duplicate can
+never overwrite the saved Mixer. An unreviewed new block requests checkout rather than an ordinary canvas save.
+The `loaded_mixers` snapshot maps the original canvas ID to the definition's Source index, Mixer name, and original
+incoming wires. `editor_state_to_sources_config` refuses to save if a loaded Mixer is missing, even when another block
+reuses its current canvas ID. Empty legacy Source keys do not redirect egress edits to another Source. The snapshot
+is not serialized. Mixer wires do not modify a Target definition or its legacy `mixer` field.
 
 A Mixer → Target wire is delivered at runtime, under the contract
 [Mixer feed delivery](configuration/source.md#mixer-feed-delivery). `process_source` in

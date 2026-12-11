@@ -1466,9 +1466,9 @@ The Source Editor keeps a Mixer-bearing Source together when you edit its Target
 input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A Source that
 already had no Targets stays in its original order. A separate Source with the same inputs stays separate. Sources
 without Mixers still save as one Source per Target. [Mixer checkout](../operator/mixer-checkout.md) can use Live catalogs
-from different Sources, including eligible Inputs of saved candidates when `input_refs` is empty. The checkout saves
-only the owning Source's Mixer entry and leaves `input_refs`, `targets` and `outputs` unchanged. Saving unrelated
-Source settings does not rewrite unchanged Mixer input references.
+from different Sources, including eligible Inputs of saved candidates when `input_refs` is empty. The location of
+its definition in `source.yml` is internal; no Input owns a Mixer. Confirmation saves the current canvas, including the
+Mixer definition and its wires, without rewriting unchanged Mixer input references or legacy Mixer output fields.
 
 Save is blocked if you change a protected Target's input connections, rename or replace any of the Source's original
 input blocks, or duplicate a legacy Mixer-bound Target. Reusing the original input name on a new block does not restore
@@ -1529,11 +1529,12 @@ When Sources loads or you run auto-layout, Mixer blocks are stacked between the 
 changing the layout of Inputs, Targets, or Outputs. The layout aligns Mixers to the topmost Targets they feed where
 space permits, without overlapping other Mixers.
 
-Double-clicking a Mixer block opens its checkout only while the canvas has no unsaved changes.
-Duplicating a Mixer block creates a new Mixer with its own
-identity, so the saved Mixer keeps its wires. The copy is wired only to the copies of the selected neighbours. It has no
-saved definition and no name, so the canvas cannot be saved until it is removed (`Cannot save Mixer '<id>': its owning
-Source key no longer exists.`).
+Double-click a Mixer block with connected Xtream Inputs to open [checkout](../operator/mixer-checkout.md), even with
+unsaved canvas changes. **Save** in Confirmation writes the Mixer definition, its wires, and the other pending edits as
+one Sources change. The canvas Save directs you to checkout if a new Mixer has not been reviewed.
+
+Duplicating a Mixer block creates an independent, unnamed draft, so the saved Mixer keeps its wires. The copy is wired
+only to the copies of the selected neighbours. Connect and confirm it in checkout, or discard the copy before saving.
 
 #### Mixer feed delivery
 
