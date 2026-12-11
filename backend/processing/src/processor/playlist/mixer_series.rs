@@ -156,7 +156,8 @@ fn plan_series<'a>(
     let mut selected = BTreeMap::new();
     let mut all_rows = Vec::new();
     for card in &cards {
-        let children = episodes.get(card.parent.as_ref())?;
+        // The Target can keep a resolved card while filtering all of its episode rows.
+        let children = episodes.get(card.parent.as_ref()).map(Vec::as_slice).unwrap_or_default();
         collect_episodes(card, children, &mut selected)?;
         all_rows.extend(children.iter().map(|(row, _)| *row));
     }

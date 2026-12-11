@@ -1571,11 +1571,12 @@ Target keeps its own inputs and runs the delivery through its ordinary filter, m
   suppliers to its VOD scope.
 * **Series cards and episodes:** already resolved series with the same positive series TMDB ID can be joined when
   their rows come from a single Mixer with explicit `input_refs`. The first Input in that order supplies the series
-  card. Each episode is linked to its original series before matching by season and episode number. Overlapping
-  positions must agree on title, TMDB ID (if present), release date, duration, and the available audio and video
-  metadata. An unresolved or conflicting group keeps its previous behavior; there is no review queue yet. The Xtream
-  series card lists the selected episodes that survive its output filter, using their Target virtual IDs rather than
-  the providers' numeric IDs. This does not retain playback alternatives or add VOD QoS.
+  card, even if the Target keeps the card but filters out all of that Input's episodes and another Input still
+  contributes confirmed episodes. Each episode is linked to its original series before matching by season and episode
+  number. Overlapping positions must agree on title, TMDB ID (if present), release date, duration, and the available
+  audio and video metadata. An unresolved or conflicting group keeps its previous behavior; there is no review queue
+  yet. The Xtream series card lists the selected episodes that survive its output filter, using their Target virtual
+  IDs rather than the providers' numeric IDs. This does not retain playback alternatives or add VOD QoS.
 * **Scope:** Targets of the same Source that the Mixer does not wire receive none of the feed. An Input already connected
   directly is not loaded again or copied into the `Mixer` category: the Target keeps its direct rows and their existing
   identities. Several Mixers wired to one Target contribute Live rows to the same initial `Mixer` category.
