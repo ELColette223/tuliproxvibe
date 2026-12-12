@@ -73,29 +73,65 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 ENV RUSTFLAGS='-C target-feature=+crt-static'
 
 # Build dependencies (this layer is cached until a manifest or shared code changes)
-RUN rustup target add ${RUST_TARGET}
-RUN cargo build -p tuliprox --target ${RUST_TARGET} --release
+RUN rustup target add "${RUST_TARGET}"
+COPY bin/build_docker_backend.sh /usr/local/bin/build-docker-backend
+ARG WITH_PLUGINS=1
+ARG CARGO_BUILD_JOBS
+RUN sh /usr/local/bin/build-docker-backend
 
 # Copy the backend source only after its dependency layer is complete.
 COPY backend ./backend/
 RUN find backend -type f -name '*.rs' -exec touch {} + && \
-    cargo build -p tuliprox --target ${RUST_TARGET} --release
+    sh /usr/local/bin/build-docker-backend
 
 # -----------------------------------------------------------------
-# Stage 2: Build the rust frontend
+# Stage 2: Install frontend tools independently of workspace sources
 # -----------------------------------------------------------------
+FROM rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS trunk-tools
+
+ARG TRUNK_VERSION=v0.22.2
+# Keep this version in sync with the wasm-bindgen crate in Cargo.lock.
+ARG WASM_BINDGEN_CLI_VERSION=0.2.130
+ARG CARGO_BUILD_JOBS
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) \
+        arch=x86_64-unknown-linux-musl; \
+        trunk_sha=4a90216d93c553f3d8b7401fce0dee588e0fb1eb1c6a379ebac81fabe820f25b; \
+        bindgen_sha=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f ;; \
+      aarch64) \
+        arch=aarch64-unknown-linux-musl; \
+        trunk_sha=3485963cc854763d098a9702b5c98834fa7bfed7240a457ef00a5612b403c9e1; \
+        bindgen_sha=99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d ;; \
+      *) \
+        cargo install --locked --root /usr/local --version "=${TRUNK_VERSION#v}" trunk; \
+        cargo install --locked --root /usr/local --version "=${WASM_BINDGEN_CLI_VERSION}" wasm-bindgen-cli; \
+        exit 0 ;; \
+    esac; \
+    work=$(mktemp -d); \
+    bindgen="wasm-bindgen-${WASM_BINDGEN_CLI_VERSION}-${arch}"; \
+    curl -fsSL --retry 3 -o "$work/trunk.tar.gz" \
+      "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-${arch}.tar.gz"; \
+    curl -fsSL --retry 3 -o "$work/bindgen.tar.gz" \
+      "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_CLI_VERSION}/${bindgen}.tar.gz"; \
+    printf '%s  %s\n' "$trunk_sha" "$work/trunk.tar.gz" "$bindgen_sha" "$work/bindgen.tar.gz" | sha256sum -c -; \
+    tar -xzf "$work/trunk.tar.gz" -C "$work" trunk; \
+    tar -xzf "$work/bindgen.tar.gz" -C "$work" "$bindgen/wasm-bindgen"; \
+    install -m 755 "$work/trunk" "$work/$bindgen/wasm-bindgen" /usr/local/bin/; \
+    rm -rf "$work"
+
+# Build the Rust frontend with the same optimisation as the full image.
 FROM workspace-skeleton AS trunk-build
 
-# Install dependencies for Trunk and WebAssembly
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     pkg-config libssl-dev curl binaryen && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Add wasm target & install trunk
+COPY --from=trunk-tools /usr/local/bin/trunk /usr/local/bin/wasm-bindgen /usr/local/bin/
 RUN rustup target add wasm32-unknown-unknown
-RUN cargo install --locked trunk wasm-bindgen-cli
 
+ARG CARGO_BUILD_JOBS
 # Pre-build dependencies
 WORKDIR /src/frontend
 RUN cargo build --target wasm32-unknown-unknown --release

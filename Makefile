@@ -289,6 +289,8 @@ architecture-check: ## Verify workspace dependency direction and Docker crate li
 	./bin/check-docker-crates.sh
 	@echo "==> Checking the bundled plugin staging contract"
 	bash ./bin/staged-plugins-test.sh
+	@echo "==> Checking local Docker build modes"
+	bash ./bin/check-docker-build.sh
 	@echo "==> Checking the plugin SDK version"
 	./bin/plugin-sdk-version.sh --check
 

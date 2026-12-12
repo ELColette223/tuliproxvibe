@@ -254,6 +254,28 @@ directory:
 docker build --rm -f docker/Dockerfile --target alpine-final -t tuliprox-fork:local .
 ```
 
+### Local Alpine preview without the plugin runtime
+
+For the Mixer, Xtream Codes, authentication, web UI, and Jellyfin, build a local preview from the repository root:
+
+```powershell
+docker build -f docker/Dockerfile --target alpine-final --build-arg RUST_TARGET=x86_64-unknown-linux-musl --build-arg WITH_PLUGINS=0 --build-arg CARGO_BUILD_JOBS=2 -t tuliprox-preview:mixer-local --progress plain .
+```
+
+`WITH_PLUGINS=0` excludes Wasmtime and Cranelift from the native backend build. The image cannot run external plugins,
+including plugin outputs; the web UI still uses WebAssembly in the browser. Omit the argument or set `WITH_PLUGINS=1`
+for the default plugin-capable build. CI release builds do not use this switch.
+
+`CARGO_BUILD_JOBS=2` caps jobs per Cargo invocation, not across Docker stages. Omit it to use Cargo's default.
+The native Dockerfile uses checksum-verified Trunk and wasm-bindgen CLI binaries on amd64 and arm64 and builds those
+versions from source on other architectures. When updating the wasm-bindgen crate, update the CLI pin and both archive
+checksums. `bash bin/check-docker-build.sh` checks the backend modes and CLI pin without compiling.
+
+The Windows `target/` directory is not in the Docker build context. Use `docker buildx du` to inspect the builder's own
+cache and compare cold and repeat builds; clearing Cargo's host cache does not clear Docker's cache. On Docker Desktop
+with the WSL 2 backend, check the WSL memory cap and the free space on the drive hosting Docker's disk image if the build
+fails with an out-of-memory or no-space error.
+
 ### Multi-Arch & Specific Targets
 
 This setup distinguishes between the **Docker Stage** (image flavor) and the **Rust Compilation Target** (CPU

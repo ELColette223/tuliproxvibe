@@ -15,3 +15,5 @@
 - [Plugin platform](src/plugins/quickstart.md): configuration, extension hooks, and output setup.
 - [Mixer checkout](src/operator/mixer-checkout.md): build, test, and save a Live Mixer and pending canvas edits together.
 - [Frontend Mixer checkout draft](src/build-and-deploy.md#mixer-checkout-draft): view, playlist read, model, and tests.
+- [Local Alpine Docker preview](src/build-and-deploy.md#local-alpine-preview-without-the-plugin-runtime): plugin-free build,
+  Cargo job limits, pinned frontend tools, and Docker cache diagnostics.
