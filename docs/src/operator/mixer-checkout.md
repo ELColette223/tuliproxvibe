@@ -2,11 +2,18 @@
 
 > Findable terms: Mixer, Source, saved Live catalog, ordered candidates, stable stream ID, probe, TTFF, explicit save.
 
-In **Sources**, add a **Mixer** block and connect its Xtream Inputs and destination Targets on the
-[canvas](../configuration/source.md#mixer-canvas-wiring). Double-click the block to open checkout, including when its
-wires or other canvas changes are not yet saved. The checkout does not select the destinations; the wires do.
+In **Sources**, add a **Mixer** tile under **Targets**. It creates a Mixer Target: connect its Xtream or Xtream Batch
+Inputs to it and its Outputs after it, like any Target. Double-click the Target to open checkout, including when its
+wires or other canvas changes are not yet saved. The checkout does not select the Inputs or destinations; the wires do.
 Both `SourceRead` and `PlaylistRead` are required to read the saved Live catalog. Nothing is written until
 **Save** in Confirmation.
+
+A Mixer saved by the previous format still appears as a block between the Inputs and a Target. Double-clicking it
+explains that it has to be recreated as a Mixer Target; it is not converted and keeps delivering until you remove it
+from `source.yml`.
+
+**Target options** in the checkout header opens the ordinary Target form, where a saved Mixer Target is renamed and
+gets its filter, sort and mapping. The checkout itself edits only the mix.
 
 ## Review and save a draft in four steps
 

@@ -109,11 +109,19 @@ export PATH="$PWD/.tools/wasm-tools/version_128/bin:$PATH"
 
 ### Mixer checkout draft
 
-[Mixer checkout](operator/mixer-checkout.md) opens from a Mixer block on the Source Editor canvas, not from the Home menu
-or a Target form. `SourceMixerPanel` (`frontend/src/app/components/source_editor/mixer_panel.rs`) is an overlay keyed by
-the selected block's `draft_id`; it mounts `MixerCheckoutView` with the live Input wires and a draft based on the
-saved `MixerDto` when one exists. The storage index identifies the existing configuration entry, not an owner in the
-canvas. The Mixer is a canvas node between servers and their destinations, never a Target: its wires do not replace
+[Mixer checkout](operator/mixer-checkout.md) opens from a Mixer Target on the Source Editor canvas, not from the Home menu
+or a Target form. A Mixer Target is a `ConfigTargetDto` whose `mix` is present. It is a Target block
+(`BlockType::TargetMixer`, so `is_target()` is true) that `can_connect` lets only the Xtream input tile feed.
+`mixer_target_selection` in `editor_view.rs` builds the checkout selection: the connected Xtream Inputs, a draft from
+the Target's `mix`, and `target_block`, the canvas address of the Target. `SourceMixerPanel`
+(`frontend/src/app/components/source_editor/mixer_panel.rs`) is an overlay keyed by that selection; it mounts
+`MixerCheckoutView` with the live Input wires. **Save** in Confirmation calls `mixer_target_save`: the reviewed block
+stands in only while the Sources payload is built and is put back at once, so the canvas is not changed and Cancel still
+discards the checkout. The returned `(BlockFormToken, BlockInstance)` commit travels with the payload through
+`submit_canvas` and is applied with `apply_block_form` only when Sources accepts the save (after the POST succeeds, or
+at once for a setup draft). Only a never-saved Target also takes the checkout name. A Mixer saved by the previous format is a
+`BlockType::Mixer` block with `target_block: None`: it opens no checkout, cannot be duplicated, and is saved unchanged.
+The storage index identifies the Source holding the Target, not an owner in the canvas. The Mixer is a canvas node between servers and their destinations, never a Target: its wires do not replace
 Input → Target → Output connections. For a selected input, `PlaylistService::get_saved_live_input` reuses
 `POST /api/v1/playlist/live` with
 `PlaylistRequest::Input`, without Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view

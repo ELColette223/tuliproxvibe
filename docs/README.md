@@ -3,7 +3,8 @@
 - [Book contents](src/SUMMARY.md): full navigation for operation, configuration, and development.
 - [Source and target configuration](src/configuration/source.md): Xtream and Xtream Batch accounts, Jellyfin/Emby catalogs,
   provider failover, output formats, Source Editor save rules, connected-input Mixer catalogs,
-  [Mixer canvas wiring](src/configuration/source.md#mixer-canvas-wiring) (`input_refs`, `targets`), and
+  [Mixer Target](src/configuration/source.md#mixer-target-targetsmix) (`targets[].mix`), a Target that unifies Xtream Inputs,
+  [Mixer canvas wiring](src/configuration/source.md#mixer-canvas-wiring) of the previous format (`input_refs`, `targets`), and
   [Mixer feed delivery](src/configuration/source.md#mixer-feed-delivery) to Targets during playlist updates.
 - [Main configuration](src/configuration/config.md): API, proxy, logging, schedules, messaging, and web UI.
 - [Connection handling internals](src/configuration/connection-handling-runtime-internals.md): playback and Mixer probe

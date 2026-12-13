@@ -1460,6 +1460,56 @@ sessions do not trigger it. HTTP probe samples become playback measurements only
 and are held in a bounded in-memory cache for up to 60 seconds, scoped to the exact loaded Sources snapshot. The initial
 runtime implementation does not dynamically switch a stream after a successful playback begins.
 
+#### Mixer Target (`targets[].mix`)
+
+> Findable terms: Mixer Target, `mix`, Mixer tile, unified Inputs, Xtream Inputs, previous Mixer format.
+
+A **Mixer Target** is a Target that unifies several Xtream or Xtream Batch Inputs and publishes through its own
+Outputs. The flow is **Inputs → Mixer Target → Outputs**; no block sits between the Inputs and the Target.
+
+```yaml
+sources:
+  - inputs: [server-a, server-b]
+    targets:
+      - name: Sports Mix
+        mix:
+          live:
+            - name: Sports
+              candidates:
+                - input: server-a
+                  stream_id: "100"
+                - input: server-b
+                  stream_id: "200"
+          categories:
+            - name: Sports
+              channels: [Sports]
+        output:
+          - type: xtream
+```
+
+* **`mix` present**, even as `mix: {}`, makes the Target a Mixer Target. Without `mix` the Target is ordinary and its
+  saved configuration is unchanged. The Target keeps its own `name`, `enabled` and `output`. It needs at least one
+  Output and cannot also set the legacy `mixer` selection.
+* **Inputs:** every Input of the Target's Source feeds it, in the configured order. A Source with a Mixer Target may
+  list only Xtream and Xtream Batch Inputs (`Mixer Target '<name>' accepts only Xtream inputs, but '<input>' is not
+  one`). The Target can be saved before any Input is connected. A Mixer saved by the previous format never feeds a
+  Mixer Target, even if its `targets` still names it.
+* **Live:** each channel under `mix.live` publishes one row under its configured name, taken from the first candidate
+  in order that the Target processed. A channel with no available candidate is not published. With no configured
+  channels, the Live groups pass through unchanged.
+* **Movies and Series:** equivalent items are collapsed to the first Input's item, as for the legacy binding.
+* **Source Editor:** the **Mixer** tile under Targets adds a Mixer Target. Only the Xtream input tile connects to it,
+  and it connects to Output blocks like any Target. Double-click it to open the
+  [Mixer checkout](../operator/mixer-checkout.md). **Target options** in the checkout header opens the ordinary Target
+  form for its name, filter, sort and mapping.
+* **Previous format:** `sources[].mixers` with `input_refs` and `targets` is still read and is preserved by saves that
+  do not touch it. Its blocks stay between Inputs and Targets, cannot be edited or duplicated, and keep delivering as
+  described in [Mixer canvas wiring](#mixer-canvas-wiring). They are not converted: recreate the Mixer as a Mixer
+  Target and remove the old definition from `source.yml`.
+
+Validation lives in `ConfigTargetDto::prepare` and `SourcesConfigDto::prepare`. The runtime keeps each Mixer Target's
+mix in `SourcesConfig::target_mixes` and reads it through `SourcesConfig::mixer_target`.
+
 #### Saving Mixer Sources in the Web UI Source Editor
 
 The Source Editor keeps a Mixer-bearing Source together when you edit its Targets or outputs. It preserves the ordered
@@ -1482,6 +1532,9 @@ An invalid edit blocks forward navigation until corrected or until you leave the
 #### Mixer canvas wiring
 
 > Findable terms: Mixer block, Mixer wire, canvas, `input_refs`, `targets`, `outputs`, Source Editor, Xtream input tile.
+
+This is the **previous** Mixer format. New Mixers are [Mixer Targets](#mixer-target-targetsmix); the editor no longer
+creates these blocks, but it still loads and saves the ones a file already has.
 
 The canvas flow is **Input → optional Mixer → Target → Outputs**. An Input can feed a Target directly. Adding a Mixer
 feed does not change existing Input → Target → Output connections, Target settings, or the legacy Target `mixer`
