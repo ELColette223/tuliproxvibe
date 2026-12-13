@@ -12,7 +12,10 @@ use crate::{
     },
     iptv::xtream,
     model::{ConfigInput, ConfigTarget},
-    repository::{iter_raw_m3u_target_playlist, iter_raw_xtream_input_playlist, iter_raw_xtream_target_playlist},
+    repository::{
+        iter_raw_m3u_target_playlist, iter_raw_xtream_input_playlist, iter_raw_xtream_target_playlist,
+        try_iter_saved_xtream_live_input,
+    },
 };
 use axum::response::IntoResponse;
 use serde_json::json;
@@ -208,7 +211,22 @@ pub(in crate::api::endpoints) async fn get_playlist_for_input(
         let resource_url = concat_path_leading_slash(web_ui_path, "api/v1/playlist/resource");
         let encrypt_secret = app_state.get_encrypt_secret();
         let records = if input.input_type.is_xtream() {
-            iter_raw_xtream_input_playlist(&app_state.app_config, input, cluster).await
+            if !explorer && cluster == XtreamCluster::Live {
+                match try_iter_saved_xtream_live_input(&app_state.app_config, input).await {
+                    Ok(Some(records)) => Some(records),
+                    Ok(None) => return json_or_bin_response(accept, &Vec::<UiPlaylistItem>::new()).into_response(),
+                    Err(err) => {
+                        log::warn!("Could not read the saved Live catalog for Input '{}': {err}", input.name);
+                        return (
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                            axum::Json(json!({"error": "Could not read the saved Live catalog"})),
+                        )
+                            .into_response();
+                    }
+                }
+            } else {
+                iter_raw_xtream_input_playlist(&app_state.app_config, input, cluster).await
+            }
         } else {
             iter_media_server_input_playlist(&app_state.app_config, input).await
         };

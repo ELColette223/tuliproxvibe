@@ -6,7 +6,7 @@ use super::{
 use crate::{
     bplustree::{BPlusTreeError, BPlusTreeQuery},
     error_macros::cant_read_result,
-    playlist_backend::{iter_raw_playlist, Xtream},
+    playlist_backend::{iter_raw_playlist, try_iter_raw_playlist, Xtream},
     playlist_scratch::PlaylistScratch,
     storage::{build_input_storage_path, get_input_storage_path, get_target_id_mapping_file, get_target_storage_path},
     storage_const,
@@ -336,6 +336,18 @@ pub async fn iter_raw_xtream_input_playlist(
     let xtream_path = xtream_get_file_path(&storage_path, cluster);
 
     iter_raw_playlist::<Xtream, u32, _>(app_config, &xtream_path, |_| true).await
+}
+
+/// Read the persisted Live catalog without creating Input storage or contacting a provider.
+/// `Ok(None)` means there is no saved Live database, not that a filesystem read failed.
+pub async fn try_iter_saved_xtream_live_input(
+    app_config: &AppConfig,
+    input: &ConfigInput,
+) -> io::Result<Option<LockedReceiverStream<Result<XtreamPlaylistItem, TuliproxError>>>> {
+    let config = app_config.config.load();
+    let storage_path = build_input_storage_path(&input.name, &config.storage_dir);
+    let path = xtream_get_file_path(&storage_path, XtreamCluster::Live);
+    try_iter_raw_playlist::<Xtream, u32, _>(app_config, &path, |_| true).await
 }
 
 /// Resolves a Mixer candidate against the selected Source in the caller's `sources` snapshot.
