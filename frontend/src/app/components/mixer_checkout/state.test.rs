@@ -50,10 +50,55 @@ fn select_row(state: &mut CheckoutState, sources: &[SourceChoice], input: &str, 
 }
 
 #[test]
+fn mixer_checkout_saves_an_empty_independent_draft_and_can_reopen_channels() {
+    let mut state = CheckoutState::start_with_mixer(None, false, None, vec![]);
+    state.edit(Edit::MixerName("Empty Mix".into())).unwrap();
+    assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Categories);
+    assert_eq!(state.navigate(Navigation::Next).unwrap(), MixerCheckoutStep::Test);
+    assert_eq!(state.navigate(Navigation::ContinueWithoutTest).unwrap(), MixerCheckoutStep::Confirmation);
+    assert_eq!(state.navigate(Navigation::Reopen(MixerCheckoutStep::Channels)).unwrap(), MixerCheckoutStep::Channels);
+    assert_eq!(state.draft().unwrap().mixer().name, "Empty Mix");
+    assert!(state.navigate(Navigation::Reopen(MixerCheckoutStep::Confirmation)).is_err());
+}
+
+#[test]
+fn mixer_checkout_search_reaches_beyond_the_first_thousand_rows() {
+    let mut state = with_channel(&fixture());
+    let request = state.load_input("input-a", &fixture()).unwrap();
+    let mut rows: Vec<_> = (0..1000).map(|i| row("input-a", &i.to_string())).collect();
+    rows.push(UiPlaylistItem { title: "Late News".into(), ..row("input-a", "9999") });
+    assert!(state.complete_catalog(&request, Ok(rows)));
+    let Catalog::Ready(rows) = &state.input_catalog("input-a").unwrap().catalog else { panic!("loaded catalog") };
+    let matches = catalog_matches(rows, "  LATE news ", 32);
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].pair.stream_id.as_ref(), "9999");
+}
+
+#[test]
+fn mixer_checkout_new_definition_can_test_using_the_saved_input_source_key() {
+    let sources = fixture();
+    let selected = candidate("other", "007");
+    let references = vec![MixerInputRefDto { source_key: "remote".into(), input_name: "other".into() }];
+    let mut state = saved_probe_draft(None, &selected, references);
+    assert!(state.can_test_candidate(&selected, &sources));
+    let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
+    assert_eq!(attempt.source_index, 1);
+}
+
+#[test]
+fn mixer_checkout_unregistered_connected_input_is_empty_without_a_request() {
+    let mut state = CheckoutState::start_with_mixer(None, false, None, vec![Arc::from("pending")]);
+    assert!(state.load_input("pending", &fixture()).is_none());
+    assert!(matches!(state.input_catalog("pending").unwrap().catalog, Catalog::Unsaved));
+    assert!(state.load_input("input-a", &fixture()).is_none());
+    assert!(state.input_catalog("input-a").is_none());
+}
+
+#[test]
 fn canvas_mixer_checkout_loads_connected_input_from_another_source() {
     let sources = fixture();
     let initial = sources[0].mixers.first().cloned();
-    let state = CheckoutState::start_with_mixer(0, false, &sources, initial, vec![Arc::from("other")]);
+    let state = CheckoutState::start_with_mixer(Some(0), false, initial, vec![Arc::from("other")]);
     let mut state = state;
 
     assert!(state.draft().is_some());
@@ -64,7 +109,7 @@ fn canvas_mixer_checkout_loads_connected_input_from_another_source() {
 #[test]
 fn canvas_mixer_checkout_reviews_a_foreign_source_candidate_up_to_confirmation() {
     let sources = fixture();
-    let mut state = CheckoutState::start_with_mixer(0, false, &sources, None, vec![Arc::from("other")]);
+    let mut state = CheckoutState::start_with_mixer(Some(0), false, None, vec![Arc::from("other")]);
     state.edit(Edit::MixerName("Local Mix".into())).unwrap();
     state.edit(Edit::AddChannel).unwrap();
     state.edit(Edit::ChannelName(0, "News".into())).unwrap();
@@ -271,7 +316,7 @@ fn mixer_checkout_probe_uses_exact_saved_candidate_and_scope_revision() {
 }
 
 fn saved_probe_draft(
-    sources: &[SourceChoice],
+    source_index: Option<usize>,
     selected: &MixerLiveCandidateDto,
     input_refs: Vec<MixerInputRefDto>,
 ) -> CheckoutState {
@@ -281,7 +326,7 @@ fn saved_probe_draft(
         live: vec![MixerLiveChannelDto { name: "News".into(), candidates: vec![selected.clone()] }],
         ..Default::default()
     };
-    let mut state = CheckoutState::start_with_mixer(0, true, sources, Some(mixer), vec![selected.input.clone()]);
+    let mut state = CheckoutState::start_with_mixer(source_index, true, Some(mixer), vec![selected.input.clone()]);
     state.navigate(Navigation::Next).unwrap();
     assert_eq!(state.navigate(Navigation::Next), Ok(MixerCheckoutStep::Test));
     state
@@ -292,7 +337,7 @@ fn mixer_checkout_probes_a_wired_foreign_candidate_in_its_source() {
     let sources = fixture();
     let selected = candidate("other", "007");
     let wires = vec![MixerInputRefDto { source_key: "remote".into(), input_name: "other".into() }];
-    let mut state = saved_probe_draft(&sources, &selected, wires);
+    let mut state = saved_probe_draft(Some(0), &selected, wires);
     let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
     assert_eq!(attempt.source_index, 1, "measure the provider from the Input's saved Source wire");
     assert_eq!(state.source, Some(0), "probing does not move the Mixer to the Input's Source");
@@ -307,7 +352,7 @@ fn mixer_checkout_does_not_redirect_a_probe_when_the_owner_lists_the_input() {
     let sources = fixture();
     let selected = candidate("input-a", "007");
     let wires = vec![MixerInputRefDto { source_key: "remote".into(), input_name: "input-a".into() }];
-    let mut state = saved_probe_draft(&sources, &selected, wires);
+    let mut state = saved_probe_draft(Some(0), &selected, wires);
     let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
     assert_eq!(attempt.source_index, 0, "keep the existing measurement scope when the owner lists the Input");
 }
@@ -322,7 +367,7 @@ fn mixer_checkout_does_not_infer_a_probe_source_without_a_resolving_wire() {
         vec![MixerInputRefDto { source_key: "owner".into(), input_name: "other".into() }],
         vec![MixerInputRefDto { source_key: "remote".into(), input_name: "input-a".into() }],
     ] {
-        let mut state = saved_probe_draft(&sources, &selected, wires);
+        let mut state = saved_probe_draft(Some(0), &selected, wires);
         let attempt = state.begin_probe(&selected, Some("scope-r1"), &sources).unwrap();
         assert_eq!(attempt.source_index, 0, "keep the Source-local request rather than searching by name");
     }

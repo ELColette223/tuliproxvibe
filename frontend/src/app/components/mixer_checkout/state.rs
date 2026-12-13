@@ -16,12 +16,13 @@ use std::{
 pub(super) struct SourceChoice {
     source_key: String,
     pub inputs: Vec<Arc<str>>,
-    pub targets: Vec<String>,
+    #[cfg(test)]
     pub mixers: Vec<MixerDto>,
 }
 
 pub(super) fn source_choices(config: &SourcesConfigDto) -> Vec<SourceChoice> {
-    let registered: HashSet<&str> = config.inputs.iter().map(|input| input.name.as_ref()).collect();
+    let registered: HashSet<&str> =
+        config.inputs.iter().filter(|input| input.input_type.is_xtream()).map(|input| input.name.as_ref()).collect();
     config
         .sources
         .iter()
@@ -37,7 +38,7 @@ pub(super) fn source_choices(config: &SourcesConfigDto) -> Vec<SourceChoice> {
                     })
                     .cloned()
                     .collect(),
-                targets: source.targets.iter().map(|target| target.name.clone()).collect(),
+                #[cfg(test)]
                 mixers: source.mixers.clone(),
             }
         })
@@ -54,8 +55,10 @@ pub(super) struct CatalogRequest {
 pub(super) enum Catalog {
     #[default]
     Idle,
+    Unsaved,
     Loading,
-    Ready(Vec<CatalogRow>),
+    Ready(std::rc::Rc<Vec<CatalogRow>>),
+    Forbidden,
     Failed,
 }
 
@@ -66,9 +69,22 @@ pub(super) struct InputCatalog {
     pub picked: Option<MixerLiveCandidateDto>,
 }
 
+#[derive(PartialEq)]
 pub(super) struct CatalogRow {
     pub pair: MixerLiveCandidateDto,
     pub title: Arc<str>,
+}
+
+pub(super) fn catalog_matches<'a>(rows: &'a [CatalogRow], query: &str, limit: usize) -> Vec<&'a CatalogRow> {
+    let query = query.trim().to_lowercase();
+    rows.iter()
+        .filter(|row| {
+            query.is_empty()
+                || row.title.to_lowercase().contains(&query)
+                || row.pair.stream_id.to_lowercase().contains(&query)
+        })
+        .take(limit)
+        .collect()
 }
 
 #[derive(Clone, PartialEq)]
@@ -112,6 +128,7 @@ pub(super) enum Edit {
 pub(super) enum Navigation {
     Next,
     Back,
+    Reopen(MixerCheckoutStep),
     ContinueWithoutTest,
 }
 
@@ -130,7 +147,7 @@ impl From<MixerCheckoutError> for CheckoutIssue {
 #[derive(Default)]
 pub(super) struct CheckoutState {
     pub source: Option<usize>,
-    pub mixer_index: Option<usize>,
+    is_existing: bool,
     draft: Option<MixerCheckoutDraft>,
     generation: u64,
     pub active_input: Option<Arc<str>>,
@@ -143,30 +160,26 @@ impl CheckoutState {
     pub fn draft(&self) -> Option<&MixerCheckoutDraft> { self.draft.as_ref() }
 
     pub fn start_with_mixer(
-        source_index: usize,
+        source_index: Option<usize>,
         is_existing: bool,
-        sources: &[SourceChoice],
         mixer: Option<MixerDto>,
         inputs: Vec<Arc<str>>,
     ) -> Self {
-        let mut state = Self::default();
-        let Some(source) = sources.get(source_index) else { return state };
-        let allowed_inputs = if inputs.is_empty() { source.inputs.clone() } else { inputs };
+        let source_id = Arc::from(source_index.map_or_else(String::new, |index| index.to_string()));
         let mixer = mixer.unwrap_or_default();
-        state.source = Some(source_index);
-        state.mixer_index = None;
-        state.draft = Some(if is_existing {
-            MixerCheckoutDraft::for_existing(Arc::from(source_index.to_string()), allowed_inputs, mixer)
+        let draft = if is_existing {
+            MixerCheckoutDraft::for_existing(source_id, inputs, mixer)
         } else {
-            MixerCheckoutDraft::new(Arc::from(source_index.to_string()), allowed_inputs, mixer)
-        });
-        state
+            MixerCheckoutDraft::new(source_id, inputs, mixer)
+        };
+        Self { source: source_index, is_existing, draft: Some(draft), ..Self::default() }
     }
 
+    #[cfg(test)]
     pub fn select_source(&mut self, index: Option<usize>, sources: &[SourceChoice]) {
         let selected = index.and_then(|index| sources.get(index).map(|source| (index, source)));
         self.source = selected.map(|(index, _)| index);
-        self.mixer_index = None;
+        self.is_existing = false;
         self.draft = selected.map(|(index, source)| {
             MixerCheckoutDraft::new(Arc::from(index.to_string()), source.inputs.iter().cloned(), MixerDto::default())
         });
@@ -185,17 +198,31 @@ impl CheckoutState {
         self.active_input.as_deref().and_then(|input| self.input_catalogs.get(input))
     }
 
+    #[cfg(test)]
     pub fn load_input(&mut self, input: &str, sources: &[SourceChoice]) -> Option<CatalogRequest> {
         if self.draft.as_ref()?.step() != MixerCheckoutStep::Channels {
             return None;
         }
-        let draft = self.draft.as_ref()?;
-        let allowed_input = sources
-            .iter()
-            .flat_map(|source| &source.inputs)
-            .find(|name| name.as_ref() == input && draft.allows_input(name.as_ref()))?
-            .clone();
-        let input = allowed_input;
+        if !self.draft.as_ref()?.allows_input(input) {
+            return None;
+        }
+        let registered = sources.iter().any(|source| source.inputs.iter().any(|name| name.as_ref() == input));
+        self.load_connected_catalog(input, registered)
+    }
+
+    pub fn load_connected_catalog(&mut self, input: &str, registered: bool) -> Option<CatalogRequest> {
+        if self
+            .draft
+            .as_ref()
+            .is_none_or(|draft| draft.step() != MixerCheckoutStep::Channels || !draft.allows_input(input))
+        {
+            return None;
+        }
+        let input: Arc<str> = input.into();
+        if !registered {
+            self.input_catalogs.entry(input).or_default().catalog = Catalog::Unsaved;
+            return None;
+        }
         if self
             .input_catalogs
             .get(&input)
@@ -223,6 +250,7 @@ impl CheckoutState {
         }
         let picked = catalog.picked.take();
         catalog.catalog = match result {
+            Err(Error::Forbidden(_) | Error::Unauthorized) => Catalog::Forbidden,
             Err(_) => Catalog::Failed,
             Ok(rows) => {
                 let mut seen = HashSet::new();
@@ -241,7 +269,7 @@ impl CheckoutState {
                     })
                     .collect();
                 catalog.picked = picked.filter(|picked| rows.iter().any(|row| row.pair == *picked));
-                Catalog::Ready(rows)
+                Catalog::Ready(std::rc::Rc::new(rows))
             }
         };
         true
@@ -258,7 +286,20 @@ impl CheckoutState {
 
     pub fn picked_pair(&self) -> Option<&MixerLiveCandidateDto> { self.active_catalog()?.picked.as_ref() }
 
+    pub fn origin_title(&self, candidate: &MixerLiveCandidateDto) -> Option<&str> {
+        let Catalog::Ready(rows) = &self.input_catalog(&candidate.input)?.catalog else { return None };
+        rows.iter().find(|row| row.pair == *candidate && !row.title.is_empty()).map(|row| row.title.as_ref())
+    }
+
     pub fn probe_running(&self) -> bool { self.active_probe.is_some() }
+
+    pub fn can_test_candidate(&self, candidate: &MixerLiveCandidateDto, sources: &[SourceChoice]) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            probe_source_index(sources, self.source, draft.mixer(), &candidate.input)
+                .and_then(|index| sources.get(index))
+                .is_some_and(|source| source.inputs.contains(&candidate.input))
+        })
+    }
 
     pub fn probe_status(&self, candidate: &MixerLiveCandidateDto) -> ProbeStatus {
         if self.active_probe.as_ref().is_some_and(|attempt| &attempt.candidate == candidate) {
@@ -285,8 +326,7 @@ impl CheckoutState {
         {
             return None;
         }
-        let owner = self.source?;
-        let source_index = probe_source_index(sources, owner, draft.mixer(), &candidate.input)?;
+        let source_index = probe_source_index(sources, self.source, draft.mixer(), &candidate.input)?;
         self.generation += 1;
         let attempt = ProbeAttempt {
             generation: self.generation,
@@ -344,7 +384,7 @@ impl CheckoutState {
         let mut next = draft.mixer().clone();
         match edit {
             Edit::AddCandidate(..) => return Ok(()),
-            Edit::MixerName(name) if self.mixer_index.is_none() => next.name = name,
+            Edit::MixerName(name) if !self.is_existing => next.name = name,
             Edit::MixerName(_) => return Ok(()),
             Edit::AddChannel => next.live.push(MixerLiveChannelDto { name: String::new(), candidates: vec![] }),
             Edit::ChannelName(index, name) => {
@@ -413,6 +453,7 @@ impl CheckoutState {
                 draft.advance()?
             }
             Navigation::Back => draft.back().unwrap_or(MixerCheckoutStep::Channels),
+            Navigation::Reopen(step) => draft.reopen(step)?,
             Navigation::ContinueWithoutTest => draft.continue_without_probe()?,
         };
         if previous == MixerCheckoutStep::Test && next != MixerCheckoutStep::Test {
@@ -424,21 +465,26 @@ impl CheckoutState {
 
 /// Preserve the original measurement scope for Source-local Inputs. A foreign Input can use the
 /// existing probe endpoint only when one saved canvas wire identifies its Source unambiguously.
-fn probe_source_index(sources: &[SourceChoice], owner: usize, mixer: &MixerDto, input: &Arc<str>) -> Option<usize> {
-    if sources.get(owner)?.inputs.contains(input) {
-        return Some(owner);
+fn probe_source_index(
+    sources: &[SourceChoice],
+    owner: Option<usize>,
+    mixer: &MixerDto,
+    input: &Arc<str>,
+) -> Option<usize> {
+    if owner.and_then(|index| sources.get(index)).is_some_and(|source| source.inputs.contains(input)) {
+        return owner;
     }
     let mut wires = mixer.input_refs.iter().filter(|wire| &wire.input_name == input);
-    let Some(wire) = wires.next().filter(|wire| !wire.source_key.is_empty()) else { return Some(owner) };
+    let Some(wire) = wires.next().filter(|wire| !wire.source_key.is_empty()) else { return owner };
     if wires.next().is_some() {
-        return Some(owner);
+        return owner;
     }
     let mut matching = sources.iter().enumerate().filter(|(_, source)| source.source_key == wire.source_key);
-    let Some((index, source)) = matching.next() else { return Some(owner) };
+    let Some((index, source)) = matching.next() else { return owner };
     if matching.next().is_none() && source.inputs.contains(input) {
         Some(index)
     } else {
-        Some(owner)
+        owner
     }
 }
 

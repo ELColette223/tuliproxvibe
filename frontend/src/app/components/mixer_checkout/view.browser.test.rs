@@ -75,7 +75,7 @@ export function startMixerMock(config, token, saveStatus) {
                     activeConfig = JSON.stringify({...JSON.parse(activeConfig), sources: body});
                     return new Response(null, {status: 200});
                 }
-                return json({error: 'Fixture stale Source revision'}, {}, 412);
+                return json({error: 'Reload Sources before saving: the revision changed.'}, {}, 409);
             }
             if (request.method === 'POST' && pathname.endsWith('/api/v1/config/mixer/probe')) {
                 const body = await request.json();
@@ -175,30 +175,21 @@ fn fixture_config() -> AppConfigDto {
         ["input-a", "input-b"].map(|name| ConfigInputDto { name: Arc::from(name), ..Default::default() }).to_vec();
     config.sources.sources.push(ConfigSourceDto {
         source_key: "source-input-a".into(),
-        inputs: vec![Arc::from("input-a")],
-        mixers: vec![shared::model::MixerDto {
-            name: "Existing Mix".into(),
-            input_refs: vec![
-                shared::model::MixerInputRefDto {
-                    source_key: "source-input-a".into(),
-                    input_name: Arc::from("input-a"),
-                },
-                shared::model::MixerInputRefDto {
-                    source_key: "source-input-b".into(),
-                    input_name: Arc::from("input-b"),
-                },
-            ],
-            live: vec![shared::model::MixerLiveChannelDto {
-                name: "Existing News".into(),
-                candidates: vec![shared::model::MixerLiveCandidateDto {
-                    input: Arc::from("input-a"),
-                    stream_id: Arc::from("old-id"),
-                }],
-            }],
-            ..Default::default()
-        }],
+        inputs: vec![Arc::from("input-a"), Arc::from("input-b")],
+        mixers: vec![],
+        // A Mixer Target: an ordinary Target that carries its mix and owns its Outputs.
         targets: vec![shared::model::ConfigTargetDto {
             name: "Keep this Target".into(),
+            mix: Some(shared::model::MixerTargetDto {
+                live: vec![shared::model::MixerLiveChannelDto {
+                    name: "Existing News".into(),
+                    candidates: vec![shared::model::MixerLiveCandidateDto {
+                        input: Arc::from("input-a"),
+                        stream_id: Arc::from("old-id"),
+                    }],
+                }],
+                ..Default::default()
+            }),
             output: vec![TargetOutputDto::Xtream(Default::default())],
             ..Default::default()
         }],
@@ -286,9 +277,12 @@ fn MixerHarness(props: &HarnessProps) -> Html {
     }
 }
 
+/// Ordinary Targets and Mixer Targets: both are Target blocks.
+const TARGET_BLOCKS: &str = ".tp__source-editor__block-Target, .tp__source-editor__block-TargetMixer";
+
 fn canvas_wire_snapshot(canvas: &Element) -> Result<(Vec<String>, Vec<String>), JsValue> {
     let mut targets = Vec::new();
-    let nodes = canvas.query_selector_all(".tp__source-editor__block-Target")?;
+    let nodes = canvas.query_selector_all(TARGET_BLOCKS)?;
     for index in 0..nodes.length() {
         let target =
             nodes.item(index).ok_or_else(|| JsValue::from_str("missing Target node"))?.dyn_into::<Element>()?;
@@ -358,20 +352,50 @@ async fn input(root: &Element, selector: &str, value: &str) -> Result<(), JsValu
     Ok(())
 }
 
+fn assert_reviewed_mixer_payload(payload: &serde_json::Value) {
+    let config = fixture_config();
+    let expected = serde_json::to_value(&config.sources).unwrap();
+    let mut reviewed = config.sources.sources[1].targets[0].mix.clone().unwrap();
+    reviewed.live.push(shared::model::MixerLiveChannelDto {
+        name: "News".into(),
+        candidates: vec![shared::model::MixerLiveCandidateDto {
+            input: "input-a".into(),
+            stream_id: "stable-007".into(),
+        }],
+    });
+    reviewed
+        .categories
+        .push(shared::model::MixerCategoryDto { name: "Favorites".into(), channels: vec!["News".into()] });
+    for index in 0..2 {
+        for key in ["source_key", "inputs"] {
+            assert_eq!(payload["sources"][index][key], expected["sources"][index][key]);
+        }
+        assert!(
+            payload["sources"][index]["mixers"] == serde_json::json!([])
+                || payload["sources"][index]["mixers"].is_null()
+        );
+    }
+    assert_eq!(payload["sources"][0]["targets"], expected["sources"][0]["targets"], "the ordinary Target is untouched");
+    let mixer_target = &payload["sources"][1]["targets"][0];
+    assert_eq!(mixer_target["mix"], serde_json::to_value(reviewed).unwrap(), "the reviewed mix is saved on its Target");
+    assert_eq!(mixer_target["output"], expected["sources"][1]["targets"][0]["output"]);
+    assert_eq!(mixer_target["name"], "Keep this Target");
+}
+
 async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     let canvas = wait_for(root, ".tp__source-editor__canvas").await?;
-    let targets_before = canvas.query_selector_all(".tp__source-editor__block-Target")?.length();
+    let targets_before = canvas.query_selector_all(TARGET_BLOCKS)?.length();
     let outputs_before = canvas
         .query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?
         .length();
     assert_eq!(targets_before, 2, "both Targets render in the graph before checkout");
     assert_eq!(outputs_before, 2, "only Target-owned Outputs render before checkout");
-    let target_nodes = canvas.query_selector_all(".tp__source-editor__block-Target")?;
-    for index in 0..target_nodes.length() {
-        let target =
-            target_nodes.item(index).ok_or_else(|| JsValue::from_str("missing Target node"))?.dyn_into::<Element>()?;
-        let target_id = target.id().replace("block-", "");
-        let paths = canvas.query_selector_all("path[id^='conn-']")?;
+    let ordinary = canvas
+        .query_selector(".tp__source-editor__block[title='Preserve this other Target']")?
+        .ok_or_else(|| JsValue::from_str("missing ordinary Target"))?;
+    let ordinary_id = ordinary.id().replace("block-", "");
+    let paths = canvas.query_selector_all("path[id^='conn-']")?;
+    let incoming = |target_id: &str| -> Result<u32, JsValue> {
         let mut incoming = 0;
         for index in 0..paths.length() {
             let Some(path) = paths.item(index) else { continue };
@@ -379,25 +403,26 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
                 incoming += 1;
             }
         }
-        assert_eq!(incoming, 1, "each Target keeps only its direct Source input connection");
-    }
+        Ok(incoming)
+    };
+    assert_eq!(incoming(&ordinary_id)?, 1, "an ordinary Target keeps its direct Source input connection");
     assert_eq!(
-        canvas.query_selector_all(".tp__source-editor__block-Mixer")?.length(),
+        canvas.query_selector_all(".tp__source-editor__block-TargetMixer")?.length(),
         1,
-        "the configured Mixer must be a real canvas block"
+        "the configured Mixer is a Target block"
     );
-    let mixer_block = wait_for(&canvas, ".tp__source-editor__block-Mixer .tp__source-editor__block-content").await?;
+    let mixer_block =
+        wait_for(&canvas, ".tp__source-editor__block-TargetMixer .tp__source-editor__block-content").await?;
     mixer_block.dyn_into::<HtmlElement>()?.dispatch_event(&Event::new("dblclick")?)?;
     settle().await;
     wait_for(root, ".tp__mixer-checkout-overlay [data-mixer-input='input-a']").await?;
     wait_for(root, ".tp__mixer-checkout-overlay [data-mixer-input='input-b']").await?;
-    assert!(root.text_content().unwrap_or_default().contains("Existing Mix"));
     assert!(root.text_content().unwrap_or_default().contains("Keep this Target"));
     assert_eq!(requests(), "", "opening checkout must not read catalogs until an Input column is selected");
     assert_eq!(catalog_inputs(), "", "no catalog is fetched before choosing an Input column");
     assert!(root.text_content().unwrap_or_default().contains("Preserve this other Target"));
     assert_eq!(
-        canvas.query_selector_all(".tp__source-editor__block-Target")?.length(),
+        canvas.query_selector_all(TARGET_BLOCKS)?.length(),
         targets_before,
         "opening Mixer leaves Target blocks visible"
     );
@@ -423,11 +448,10 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     assert_eq!(catalog_inputs(), "input-a");
     click(root, "[data-mixer-input='input-b'] [data-mixer-action='load']").await?;
     assert_eq!(catalog_inputs(), "input-a,input-b", "both connected Sources have independent Live catalogs");
-    click(root, "[data-mixer-input='input-a'] [data-mixer-action='load']").await?;
-    click(root, "[data-mixer-catalog] [role='combobox']").await?;
-    click(&gloo_utils::document().body().unwrap().into(), "[role='listbox'] [role='option']").await?;
+    click(root, "[data-mixer-input='input-a'] [data-mixer-action='pick-origin']").await?;
     click(root, "[data-mixer-action='add-channel']").await?;
-    input(root, "#mixer-channel-0", "News").await?;
+    // The saved channel keeps position 0; the new channel is the next one.
+    input(root, "#mixer-channel-1", "News").await?;
     click(root, "[data-mixer-action='add-candidate']:enabled").await?;
     click(root, "[data-mixer-action='next']").await?;
     assert!(root.query_selector("#mixer-assignment-0")?.is_some(), "Categories step should expose channel assignment");
@@ -438,7 +462,7 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     assert!(root.text_content().unwrap_or_default().contains("Test"), "Test step must be visible before Confirmation");
     click(root, "[data-mixer-action='continue-without-test']").await?;
     let confirmation = root.text_content().unwrap_or_default();
-    for expected in ["Confirmation", "Existing Mix", "News", "input-a"] {
+    for expected in ["Confirmation", "Keep this Target", "News", "input-a"] {
         assert!(confirmation.contains(expected), "missing {expected} from Confirmation: {confirmation}");
     }
     assert_eq!(save_requests(), "[]", "reviewing all steps must not persist without explicit Save");
@@ -462,7 +486,7 @@ async fn new_canvas_mixer_accepts_inputs_from_multiple_sources_and_keeps_target_
     settle().await;
 
     let canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
-    let targets_before = canvas.query_selector_all(".tp__source-editor__block-Target")?.length();
+    let targets_before = canvas.query_selector_all(TARGET_BLOCKS)?.length();
     let target = canvas
         .query_selector(".tp__source-editor__block[title='Keep this Target']")?
         .ok_or_else(|| JsValue::from_str("missing first Target"))?;
@@ -472,11 +496,11 @@ async fn new_canvas_mixer_accepts_inputs_from_multiple_sources_and_keeps_target_
     let input_b = canvas
         .query_selector(".tp__source-editor__block[title='input-b']")?
         .ok_or_else(|| JsValue::from_str("missing Input B"))?;
-    let brick = wait_for(&root, ".tp__source-editor__brick[data-block-type='Mixer']").await?;
+    let brick = wait_for(&root, ".tp__source-editor__brick[data-block-type='TargetMixer']").await?;
     drag_mixer_tile_to_canvas(&brick, &canvas);
     settle().await;
-    let mixers = canvas.query_selector_all(".tp__source-editor__block-Mixer")?;
-    assert_eq!(mixers.length(), 2, "dropping the Mixer tile adds a distinct block beside the saved Mixer");
+    let mixers = canvas.query_selector_all(".tp__source-editor__block-TargetMixer")?;
+    assert_eq!(mixers.length(), 2, "dropping the Mixer tile adds a distinct Target beside the saved Mixer Target");
     let mixer = mixers.item(1).ok_or_else(|| JsValue::from_str("missing new Mixer"))?.dyn_into::<Element>()?;
     let mixer_id = mixer.id().replace("block-", "");
     let target_id = target.id().replace("block-", "");
@@ -499,7 +523,11 @@ async fn new_canvas_mixer_accepts_inputs_from_multiple_sources_and_keeps_target_
         assert!(catalog_inputs().is_empty(), "wiring {input_name} only edits the draft and does not load a catalog");
     }
 
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), targets_before);
+    assert_eq!(
+        canvas.query_selector_all(TARGET_BLOCKS)?.length(),
+        targets_before + 1,
+        "the Mixer tile adds one Target and nothing between Inputs and Targets"
+    );
     assert_eq!(target.closest(".tp__source-editor__canvas")?.is_some(), true, "Target remains independently editable");
     assert_eq!(canvas.query_selector_all(".tp__source-editor__block-OutputXtream")?.length(), initial_outputs);
     assert!(canvas
@@ -523,20 +551,20 @@ async fn mixer_checkout_opens_from_canvas_block_and_cancel_preserves_targets_wit
     settle().await;
 
     let canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
-    let mixer = wait_for(&canvas, ".tp__source-editor__block-Mixer").await?;
-    let targets_before = canvas.query_selector_all(".tp__source-editor__block-Target")?.length();
+    let mixer = wait_for(&canvas, ".tp__source-editor__block-TargetMixer").await?;
+    let targets_before = canvas.query_selector_all(TARGET_BLOCKS)?.length();
     assert_eq!(targets_before, 2);
-    double_click(&root, ".tp__source-editor__block-Mixer .tp__source-editor__block-content").await?;
+    double_click(&root, ".tp__source-editor__block-TargetMixer .tp__source-editor__block-content").await?;
     let overlay = wait_for(&root, ".tp__mixer-checkout-overlay").await?;
-    assert!(overlay.text_content().unwrap_or_default().contains("Existing Mix"));
+    assert!(overlay.text_content().unwrap_or_default().contains("Keep this Target"));
     let text = overlay.text_content().unwrap_or_default();
-    for step in ["Mixer name", "Categories", "Test", "Confirmation"] {
+    for step in ["Channels", "Categories", "Test", "Confirmation"] {
         assert!(text.contains(step), "missing checkout step {step}: {text}");
     }
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), targets_before);
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Mixer")?.length(), 1);
+    assert_eq!(canvas.query_selector_all(TARGET_BLOCKS)?.length(), targets_before);
+    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-TargetMixer")?.length(), 1);
     assert_eq!(requests(), "", "opening a new canvas Mixer and its checkout must not write or fetch catalogs");
-    click(&overlay, "button").await?;
+    click(&overlay, "[data-mixer-action='cancel']").await?;
     assert!(root.query_selector(".tp__mixer-checkout-overlay")?.is_none());
     assert!(canvas.contains(Some(&mixer)));
     assert_eq!(save_requests(), "[]", "Cancel must not persist the draft");
@@ -562,15 +590,15 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
     assert!(root.query_selector("[data-mixer-action='next']")?.is_none());
     click(&root, "[data-mixer-action='continue-without-test']").await?;
     let text = root.text_content().unwrap_or_default();
-    for expected in ["Confirmation", "saved or applied", "Local Mix", "News", "input-a", "stable-007"] {
+    for expected in ["Confirmation", "does not update playlists", "News", "input-a", "Provider News", "stable-007"] {
         assert!(text.contains(expected), "missing {expected} in {text}");
     }
     for forbidden in ["fixture.invalid", "provider-id"] {
         assert!(!text.contains(forbidden));
     }
     assert!(root.query_selector("input, select, [data-mixer-action='next'], [data-mixer-action='save']")?.is_none());
-    click(&root, "[data-mixer-action='finish']").await?;
-    wait_for(&root, ".tp__source-editor__block-Mixer").await?;
+    click(&root, "[data-mixer-action='cancel']").await?;
+    wait_for(&root, ".tp__source-editor__block-TargetMixer").await?;
     assert!(root.query_selector("#mixer-name, .tp__mixer-checkout-overlay")?.is_none());
     assert_eq!(requests(), "POST /api/v1/playlist/live");
 
@@ -653,13 +681,7 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
         let attempts: Vec<serde_json::Value> = serde_json::from_str(&save_requests()).unwrap();
         assert_eq!(attempts.len(), 1, "explicit Save must emit exactly one Sources POST");
         assert_eq!(attempts[0]["revision"], "sources-r1");
-        let mut expected = serde_json::to_value(fixture_config().sources).unwrap();
-        expected["sources"][1]["mixers"] = serde_json::json!([{
-            "name": "Local Mix",
-            "live": [{"name": "News", "candidates": [{"input": "input-a", "stream_id": "stable-007"}]}]
-        }]);
-        assert_eq!(attempts[0]["body"], expected, "save changes only the selected Source's Mixers");
-        assert!(root.query_selector("[data-mixer-action='save']")?.is_some());
+        assert_reviewed_mixer_payload(&attempts[0]["body"]);
         Ok(())
     }
     .await;
@@ -734,7 +756,7 @@ async fn first_save_after_equal_config_refresh_posts_the_reviewed_sources_revisi
     let handle =
         yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
     let outcome = async {
-        wait_for(&root, "[data-open-source-mixer='1:new']:enabled").await?;
+        wait_for(&root, ".tp__source-editor__block-TargetMixer").await?;
         click(&root, "#reload-mixer-config").await?;
         wait_for(&root, "[data-mixer-config-loads='2']").await?;
         assert_eq!(config_reads(), 2);
@@ -779,27 +801,9 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     let requests: serde_json::Value =
         serde_json::from_str(&save_requests()).map_err(|error| JsValue::from_str(&error.to_string()))?;
     let saved = &requests[0]["body"];
-    let expected =
-        serde_json::to_value(&fixture_config().sources).map_err(|error| JsValue::from_str(&error.to_string()))?;
-    assert_eq!(saved["sources"][0]["source_key"], expected["sources"][0]["source_key"]);
-    assert_eq!(saved["sources"][1]["source_key"], expected["sources"][1]["source_key"]);
-    assert_eq!(saved["sources"][0]["targets"], expected["sources"][0]["targets"]);
-    assert_eq!(saved["sources"][1]["targets"], expected["sources"][1]["targets"]);
-    assert_eq!(saved["sources"][1]["source_key"], expected["sources"][1]["source_key"]);
-    let saved_mixer = &saved["sources"][1]["mixers"][0];
-    assert_eq!(
-        saved_mixer["input_refs"],
-        serde_json::json!([
-            {"source_key":"source-input-a", "input_name":"input-a"},
-            {"source_key":"source-input-b", "input_name":"input-b"}
-        ])
-    );
-    assert_eq!(saved["sources"][0]["inputs"], expected["sources"][0]["inputs"]);
-    assert_eq!(saved["sources"][1]["inputs"], expected["sources"][1]["inputs"]);
-    let mixers = saved["sources"][1]["mixers"].as_array().unwrap();
-    assert_eq!(mixers.len(), 2, "the existing Mixer and the saved new Mixer both belong to Source 2");
+    assert_reviewed_mixer_payload(saved);
     let canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), 2);
+    assert_eq!(canvas.query_selector_all(TARGET_BLOCKS)?.length(), 2);
     assert_eq!(
         canvas
             .query_selector_all(".tp__source-editor__block-OutputM3u, .tp__source-editor__block-OutputXtream")?
@@ -810,7 +814,7 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
     assert!(text.contains("Keep this Target") && text.contains("Preserve this other Target"));
     click(&root, "#reload-mixer-config").await?;
     wait_for(&root, "#reload-mixer-config[data-mixer-config-loads='2']").await?;
-    assert_eq!(canvas.query_selector_all(".tp__source-editor__block-Target")?.length(), 2);
+    assert_eq!(canvas.query_selector_all(TARGET_BLOCKS)?.length(), 2);
     let reloaded_canvas = wait_for(&root, ".tp__source-editor__canvas").await?;
     let reloaded_snapshot = canvas_wire_snapshot(&reloaded_canvas)?;
     assert_eq!(
@@ -824,8 +828,7 @@ async fn mixer_checkout_save_preserves_target_configuration_exactly() -> Result<
 
 #[wasm_bindgen_test(async)]
 async fn mixer_checkout_browser_saves_only_on_click_and_retains_draft_after_stale_revision() -> Result<(), JsValue> {
-    let config = fixture_config();
-    start_mock(&probe_config(true), &source_write_token("mixer-test", "mixer-test"), 412);
+    start_mock(&probe_config(true), &source_write_token("mixer-test", "mixer-test"), 409);
     let _mock = MockGuard;
     let document = gloo_utils::document();
     let root = document.create_element("div")?;
@@ -843,16 +846,11 @@ async fn mixer_checkout_browser_saves_only_on_click_and_retains_draft_after_stal
         let error = wait_for(&root, "[role='alert']").await?.text_content().unwrap_or_default();
         assert!(error.contains("Reload"), "stale write should explain the next action: {error}");
         let attempts: Vec<serde_json::Value> = serde_json::from_str(&save_requests()).unwrap();
-        assert_eq!(attempts.len(), 1, "do not automatically retry a 412");
+        assert_eq!(attempts.len(), 1, "do not automatically retry a conflict");
         assert_eq!(attempts[0]["revision"], "sources-r1");
-        let mut expected = serde_json::to_value(config.sources).unwrap();
-        expected["sources"][1]["mixers"] = serde_json::json!([{
-            "name": "Local Mix",
-            "live": [{"name": "News", "candidates": [{"input": "input-a", "stream_id": "stable-007"}]}]
-        }]);
-        assert_eq!(attempts[0]["body"], expected, "only the selected Source's Mixer list may change");
+        assert_reviewed_mixer_payload(&attempts[0]["body"]);
         let text = root.text_content().unwrap_or_default();
-        assert!(text.contains("Confirmation") && text.contains("Local Mix"));
+        assert!(text.contains("Confirmation") && text.contains("Keep this Target"));
         Ok(())
     }
     .await;

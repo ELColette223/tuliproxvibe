@@ -1,14 +1,16 @@
 use crate::app::components::{Block, BlockType, Connection};
 
 /// Determines whether two blocks can be connected based on explicit editor rules.
-/// Allowed: Xtream Input -> Mixer, Input -> Target, Mixer -> Target, Target -> Output.
-/// A Target can have multiple Inputs or Mixer feeds.
+/// Allowed: Input -> Target, Xtream Input -> Mixer Target, Target -> Output.
+/// A Mixer Target is a Target: it accepts Xtream Inputs only and owns its Outputs.
+/// A Target can have multiple Inputs.
 /// An Output is terminal and has at most one upstream Target.
 /// A Target can connect to:
 ///   - 1x `OutputM3u`
 ///   - 1x `OutputXtream`
 ///   - 1x `OutputHdhomerun`
 ///   - up to 4x `OutputStrm`
+/// A Mixer saved by the previous format keeps its block between Xtream Inputs and Targets.
 pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connection], blocks: &[Block]) -> bool {
     // Prevent self-connection
     if from_block.id == to_block.id {
@@ -19,9 +21,14 @@ pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connecti
     let from_is_mixer = from_block.block_type.is_mixer();
     let to_is_output = to_block.block_type.is_output();
     let to_is_mixer = to_block.block_type.is_mixer();
+    let to_is_mixer_target = to_block.block_type.is_mixer_target();
     // Only the Xtream input tile (Xtream and Xtream Batch) feeds a Mixer.
     let feeds_mixer = from_block.block_type == BlockType::InputXtream && to_is_mixer;
-    let feeds_target = (from_block.block_type.is_input() || from_is_mixer) && to_block.block_type.is_target();
+    let feeds_target = if to_is_mixer_target {
+        from_block.block_type == BlockType::InputXtream
+    } else {
+        (from_block.block_type.is_input() || from_is_mixer) && to_block.block_type.is_target()
+    };
     let feeds_output = from_is_target && to_is_output;
     if !(feeds_mixer || feeds_target || feeds_output) {
         return false;
@@ -84,7 +91,10 @@ mod tests {
 
     fn block(id: u16, block_type: BlockType) -> Block {
         let instance = if block_type.is_target() {
-            BlockInstance::Target(Rc::new(ConfigTargetDto::default()))
+            BlockInstance::Target(Rc::new(ConfigTargetDto {
+                mix: block_type.is_mixer_target().then(shared::model::MixerTargetDto::default),
+                ..ConfigTargetDto::default()
+            }))
         } else if block_type.is_mixer() {
             BlockInstance::Mixer { draft_id: format!("mixer-{id}") }
         } else if block_type.is_output() {
@@ -97,13 +107,50 @@ mod tests {
     }
 
     #[test]
+    fn mixer_tile_creates_a_mixer_target_and_the_old_mixer_tile_is_gone() {
+        assert!(
+            crate::app::components::BlockSpec::from_drag_data("Mixer").is_none(),
+            "no new block between Inputs and Targets"
+        );
+        let spec = crate::app::components::BlockSpec::from_drag_data("TargetMixer").expect("Mixer tile");
+        assert_eq!(spec.block_type, BlockType::TargetMixer);
+    }
+
+    #[test]
+    fn mixer_target_is_fed_only_by_xtream_inputs_and_owns_its_outputs() {
+        let xtream = block(1, BlockType::InputXtream);
+        let media_server = block(2, BlockType::InputMediaServer);
+        let mixer_target = block(3, BlockType::TargetMixer);
+        let ordinary = block(4, BlockType::Target);
+        let old_mixer = block(5, BlockType::Mixer);
+        let output = block(6, BlockType::OutputXtream);
+        let blocks = [
+            xtream.clone(),
+            media_server.clone(),
+            mixer_target.clone(),
+            ordinary.clone(),
+            old_mixer.clone(),
+            output.clone(),
+        ];
+        let mut edges = vec![];
+
+        assert!(can_connect(&xtream, &mixer_target, &edges, &blocks), "Xtream Inputs feed a Mixer Target");
+        assert!(!can_connect(&media_server, &mixer_target, &edges, &blocks), "a Mixer Target accepts Xtream only");
+        assert!(!can_connect(&old_mixer, &mixer_target, &edges, &blocks), "nothing sits in front of a Mixer Target");
+        assert!(!can_connect(&ordinary, &mixer_target, &edges, &blocks), "Targets never feed a Mixer Target");
+        assert!(!can_connect(&mixer_target, &ordinary, &edges, &blocks), "a Mixer Target feeds no other Target");
+        edges.push(Connection { from: xtream.id, to: mixer_target.id });
+        assert!(can_connect(&xtream, &mixer_target, &[], &blocks), "a Mixer Target accepts several Inputs");
+        assert!(can_connect(&mixer_target, &output, &edges, &blocks), "a Mixer Target owns its Outputs");
+        assert!(can_connect(&media_server, &ordinary, &edges, &blocks), "an ordinary Target keeps media-server Inputs");
+    }
+
+    #[test]
     fn mixer_mixes_inputs_and_feeds_a_target_without_altering_its_publication() {
-        let mixer_spec = crate::app::components::BlockSpec::from_drag_data("Mixer");
-        assert!(mixer_spec.is_some(), "Mixer must be a canvas tile");
         let source_one_input = block(1, BlockType::InputXtream);
         let source_two_input = block(2, BlockType::InputXtream);
         let target = block(3, BlockType::Target);
-        let mixer = block(4, mixer_spec.unwrap().block_type);
+        let mixer = block(4, BlockType::Mixer);
         let target_output = block(5, BlockType::OutputXtream);
         let spare_output = block(6, BlockType::OutputM3u);
         let blocks = [

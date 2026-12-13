@@ -359,8 +359,9 @@ fn channels_step_requires_a_named_channel_with_candidates() {
     let mut mixer = draft.mixer().clone();
     mixer.live.clear();
     draft.replace_mixer(mixer).unwrap();
-    assert_eq!(draft.advance(), Err(MixerCheckoutError::MissingChannels));
-    assert_eq!(draft.step(), MixerCheckoutStep::Channels);
+    assert_eq!(draft.advance(), Ok(MixerCheckoutStep::Categories));
+    assert_eq!(draft.advance(), Ok(MixerCheckoutStep::Test));
+    assert_eq!(draft.continue_without_probe(), Ok(MixerCheckoutStep::Confirmation));
 }
 
 #[test]

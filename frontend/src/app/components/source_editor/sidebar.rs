@@ -21,9 +21,9 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_exposes_mixer_separately_from_targets_and_outputs() {
-        assert_eq!(BLOCK_TYPES_MIXER, [BlockType::Mixer]);
-        assert!(BLOCK_TYPES_MIXER.iter().all(|block_type| !block_type.is_target() && !block_type.is_output()));
+    fn sidebar_offers_the_mixer_as_a_target() {
+        assert_eq!(BLOCK_TYPES_TARGET, [BlockType::Target, BlockType::TargetMixer]);
+        assert!(BLOCK_TYPES_TARGET.iter().all(|block_type| block_type.is_target() && !block_type.is_mixer()));
     }
 
     #[test]
@@ -42,8 +42,8 @@ mod tests {
     }
 }
 
-pub const BLOCK_TYPES_TARGET: [BlockType; 1] = [BlockType::Target];
-pub const BLOCK_TYPES_MIXER: [BlockType; 1] = [BlockType::Mixer];
+/// The Mixer is a Target type: it is created among Targets, never between Inputs and a Target.
+pub const BLOCK_TYPES_TARGET: [BlockType; 2] = [BlockType::Target, BlockType::TargetMixer];
 
 pub const BLOCK_TYPES_OUTPUT: [BlockType; 5] = [
     BlockType::OutputXtream,
@@ -240,11 +240,6 @@ pub fn SourceEditorSidebar(props: &SourceEditorSidebarProps) -> Html {
                             <CollapsePanel title={translate.t("LABEL.TARGETS")}>
                                 <div class="tp__source-editor__sidebar-bricks-group">
                                     { group(&BLOCK_TYPES_TARGET) }
-                                </div>
-                            </CollapsePanel>
-                            <CollapsePanel title={translate.t("MIXER_CHECKOUT.TITLE")}>
-                                <div class="tp__source-editor__sidebar-bricks-group">
-                                    { group(&BLOCK_TYPES_MIXER) }
                                 </div>
                             </CollapsePanel>
                             <CollapsePanel title={translate.t("LABEL.OUTPUT")}>

@@ -12,11 +12,17 @@ pub enum MixerCheckoutStep {
     Confirmation,
 }
 
+impl MixerCheckoutStep {
+    pub const ORDER: [Self; 4] = [Self::Channels, Self::Categories, Self::Test, Self::Confirmation];
+
+    pub fn index(self) -> usize { self as usize }
+}
+
 /// Validation errors use zero-based positions in the current draft.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MixerCheckoutError {
-    #[error("At least one live channel is required")]
-    MissingChannels,
+    #[error("Advance from the current step before opening a later step")]
+    StepNotReached,
     #[error("Live channel {channel} does not exist")]
     UnknownChannel { channel: usize },
     #[error("Live channel {channel} needs a name")]
@@ -224,6 +230,15 @@ impl MixerCheckoutDraft {
         Ok(MixerCheckoutSave { revision: revision.to_owned(), sources })
     }
 
+    /// Reopen an earlier step without changing selections or bypassing forward validation.
+    pub fn reopen(&mut self, step: MixerCheckoutStep) -> Result<MixerCheckoutStep, MixerCheckoutError> {
+        if step.index() > self.step.index() {
+            return Err(MixerCheckoutError::StepNotReached);
+        }
+        self.step = step;
+        Ok(step)
+    }
+
     /// Move back one step without discarding any selections; return `None` at Channels.
     pub fn back(&mut self) -> Option<MixerCheckoutStep> {
         self.step = match self.step {
@@ -260,9 +275,6 @@ impl MixerCheckoutDraft {
     }
 
     fn validate_channels(&self) -> Result<(), MixerCheckoutError> {
-        if self.mixer.live.is_empty() {
-            return Err(MixerCheckoutError::MissingChannels);
-        }
         for (channel, live) in self.mixer.live.iter().enumerate() {
             if live.name.trim().is_empty() {
                 return Err(MixerCheckoutError::MissingChannelName { channel });
