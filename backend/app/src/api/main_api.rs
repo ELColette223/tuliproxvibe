@@ -1276,6 +1276,7 @@ mod tests {
                 sources: vec![],
                 mixers: vec![],
                 target_mixers: std::collections::HashMap::new(),
+                target_mixes: std::collections::HashMap::new(),
             };
             Arc::new(AppConfig {
                 config: Arc::new(ArcSwap::from_pointee(Config::default())),

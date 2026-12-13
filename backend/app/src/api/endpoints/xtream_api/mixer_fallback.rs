@@ -1,7 +1,7 @@
 use crate::api::model::AppState;
 use shared::{
     defaults::TS_EXT,
-    model::{MixerLiveCandidateDto, PlaylistItemType, StreamProperties, XtreamPlaylistItem},
+    model::{MixerLiveCandidateDto, MixerLiveChannelDto, PlaylistItemType, StreamProperties, XtreamPlaylistItem},
 };
 use std::sync::Arc;
 use tuliprox_core::{
@@ -30,23 +30,29 @@ pub(super) async fn measured_ts_alternatives(
     if !standard_ts(published) || !target.enabled {
         return Vec::new();
     }
-    let Some(mixer_name) = sources.target_mixers.get(&target.name) else { return Vec::new() };
     let Some(source_index) = sources.sources.iter().position(|source| {
         source.targets.iter().any(|configured| configured.id == target.id && configured.name == target.name)
     }) else {
         return Vec::new();
     };
-    let Some(mixer) = sources
-        .mixers
-        .get(source_index)
-        .and_then(|mixers| mixers.iter().find(|mixer| mixer.enabled && mixer.name == *mixer_name))
-    else {
-        return Vec::new();
+    // A Mixer Target carries its mix; a legacy-bound Target names a source-local Mixer.
+    let live: Vec<MixerLiveChannelDto> = if let Some(mix) = sources.mixer_target(&target.name) {
+        mix.live.clone()
+    } else {
+        let Some(mixer_name) = sources.target_mixers.get(&target.name) else { return Vec::new() };
+        let Some(mixer) = sources
+            .mixers
+            .get(source_index)
+            .and_then(|mixers| mixers.iter().find(|mixer| mixer.enabled && mixer.name == *mixer_name))
+        else {
+            return Vec::new();
+        };
+        mixer.live.clone()
     };
     let is_representative = |candidate: &MixerLiveCandidateDto| {
         candidate.input == published.input_name && candidate.stream_id == published.input_stream_id
     };
-    let mut definitions = mixer.live.iter().filter(|definition| {
+    let mut definitions = live.iter().filter(|definition| {
         definition.name == published.name.as_ref() && definition.candidates.iter().any(is_representative)
     });
     let Some(definition) = definitions.next() else { return Vec::new() };

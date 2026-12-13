@@ -384,6 +384,8 @@ pub struct ConfigMixer {
     pub categories: Vec<shared::model::MixerCategoryDto>,
     /// Qualified input wires from the canvas, in configuration order.
     pub input_refs: Vec<shared::model::MixerInputRefDto>,
+    /// An empty wire list does not fall back to legacy candidates when explicitly configured.
+    pub explicit_input_wiring: bool,
     /// Target destinations from the canvas, independent of the legacy Target binding.
     pub targets: Vec<String>,
 }
@@ -396,7 +398,7 @@ impl ConfigMixer {
 
     /// Explicit wire order, falling back to the candidate Inputs of older Mixers.
     pub fn feed_input_names(&self) -> Vec<Arc<str>> {
-        if self.input_refs.is_empty() {
+        if self.input_refs.is_empty() && !self.explicit_input_wiring {
             self.live
                 .iter()
                 .flat_map(|channel| &channel.candidates)
@@ -416,6 +418,7 @@ impl From<&MixerDto> for ConfigMixer {
             live: dto.live.clone(),
             categories: dto.categories.clone(),
             input_refs: dto.input_refs.clone(),
+            explicit_input_wiring: dto.explicit_input_wiring,
             targets: dto.targets.clone(),
         }
     }
@@ -464,6 +467,8 @@ pub struct SourcesConfig {
     pub mixers: Vec<Vec<ConfigMixer>>,
     /// Explicit Mixer chosen by a target name. Targets are globally unique after source preparation.
     pub target_mixers: HashMap<String, Arc<str>>,
+    /// Live mix of each Mixer Target (`targets[].mix`), by Target name.
+    pub target_mixes: HashMap<String, shared::model::MixerTargetDto>,
     /// Member name (input or alias) mapped to its main input name. Derived
     /// from `inputs` when the config is loaded; rebuild it after changing `inputs`.
     pub group_lookup: HashMap<Arc<str>, Arc<str>>,
@@ -500,6 +505,7 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
         let mut sources = Vec::new();
         let mut mixers = Vec::new();
         let mut target_mixers = HashMap::new();
+        let mut target_mixes = HashMap::new();
         for source_dto in &dto.sources {
             // Validate that all input references exist
             for input_name in &source_dto.inputs {
@@ -510,6 +516,9 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
             for target in &source_dto.targets {
                 if let Some(mixer) = target.mixer.as_deref() {
                     target_mixers.insert(target.name.clone(), Arc::from(mixer));
+                }
+                if let Some(mix) = &target.mix {
+                    target_mixes.insert(target.name.clone(), mix.clone());
                 }
             }
             mixers.push(source_dto.mixers.iter().map(ConfigMixer::from).collect());
@@ -524,6 +533,7 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
             sources,
             mixers,
             target_mixers,
+            target_mixes,
             group_lookup,
         })
     }
@@ -608,6 +618,9 @@ impl SourcesConfig {
     pub fn get_target_by_name(&self, name: &str) -> Option<&Arc<ConfigTarget>> {
         self.sources.iter().flat_map(|source| &source.targets).find(|target| target.name == name)
     }
+
+    /// The Live mix of the Mixer Target called `name`; `None` for an ordinary Target.
+    pub fn mixer_target(&self, name: &str) -> Option<&shared::model::MixerTargetDto> { self.target_mixes.get(name) }
 
     /// Whether `id_or_name` refers to `target`: matches by target name first,
     /// otherwise if no target has `id_or_name` as its name, matches by numeric target id.
@@ -707,12 +720,12 @@ impl SourcesConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigProvider, SourcesConfig};
+    use super::{ConfigMixer, ConfigProvider, SourcesConfig};
     use shared::model::{
         ConfigInputAliasDto, ConfigInputDto, ConfigProviderDto, ConfigSourceDto, ConfigTargetDto, MixerCategoryDto,
         MixerDto, MixerLiveCandidateDto, MixerLiveChannelDto, ProviderUrlSelectionPolicy, SourcesConfigDto,
     };
-    use std::net::IpAddr;
+    use std::{net::IpAddr, sync::Arc};
 
     fn sources_dto() -> SourcesConfigDto {
         SourcesConfigDto {
@@ -743,9 +756,7 @@ mod tests {
                     candidates: vec![MixerLiveCandidateDto { input: "first-input".into(), stream_id: "100".into() }],
                 }],
                 categories: vec![MixerCategoryDto { name: "Sports".to_string(), channels: vec!["Sports".to_string()] }],
-                input_refs: Vec::new(),
-                targets: Vec::new(),
-                outputs: Vec::new(),
+                ..Default::default()
             }],
             targets: vec![ConfigTargetDto {
                 name: "target".to_string(),
@@ -759,6 +770,47 @@ mod tests {
         assert_eq!(mixer.name.as_ref(), "Sports Mix");
         assert_eq!(mixer.live[0].candidates[0].stream_id.as_ref(), "100");
         assert_eq!(sources.target_mixers.get("target").map(AsRef::as_ref), Some("Sports Mix"));
+    }
+
+    #[test]
+    fn mixer_disconnected_at_runtime_does_not_reuse_old_candidate_inputs() {
+        let mut dto: MixerDto = serde_json::from_value(serde_json::json!({
+            "name": "News",
+            "live": [{"name": "News", "candidates": [{"input": "old", "stream_id": "1"}]}],
+            "targets": ["TV"]
+        }))
+        .unwrap();
+        assert_eq!(ConfigMixer::from(&dto).feed_input_names(), [Arc::<str>::from("old")]);
+        dto.explicit_input_wiring = true;
+        assert!(ConfigMixer::from(&dto).feed_input_names().is_empty());
+    }
+
+    #[test]
+    fn source_runtime_exposes_the_mix_of_a_mixer_target() {
+        let mut dto = sources_dto();
+        dto.sources = vec![
+            ConfigSourceDto {
+                source_key: "mixed".into(),
+                inputs: vec!["first-input".into()],
+                mixers: Vec::new(),
+                targets: vec![ConfigTargetDto {
+                    name: "Mixer TV".into(),
+                    mix: Some(shared::model::MixerTargetDto::default()),
+                    ..Default::default()
+                }],
+            },
+            ConfigSourceDto {
+                source_key: "plain".into(),
+                inputs: vec!["first-input".into()],
+                mixers: Vec::new(),
+                targets: vec![ConfigTargetDto { name: "Plain TV".into(), ..Default::default() }],
+            },
+        ];
+
+        let sources = SourcesConfig::try_from(&dto).expect("sources load");
+        assert_eq!(sources.mixer_target("Mixer TV"), Some(&shared::model::MixerTargetDto::default()));
+        assert!(sources.mixer_target("Plain TV").is_none());
+        assert!(sources.target_mixers.is_empty(), "a Mixer Target is not a legacy binding");
     }
 
     #[test]

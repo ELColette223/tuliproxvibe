@@ -24,7 +24,11 @@ use tuliprox_core::{
 };
 use tuliprox_repository::target_stream_item::{classify_virtual_id, ResolvedStreamTarget};
 
-async fn publish_measured_mixer(env: &GroupPlaybackEnv) -> (VirtualId, MixerDto, Arc<SourcesConfig>) {
+/// `mixer_target` registers the mix on the Target (`targets[].mix`); otherwise the legacy `mixer` binding.
+async fn publish_measured_mixer(
+    env: &GroupPlaybackEnv,
+    mixer_target: bool,
+) -> (VirtualId, MixerDto, Arc<SourcesConfig>) {
     let state = &env.app_state;
     let app_config = &state.app_config;
     let mixer = MixerDto {
@@ -38,8 +42,15 @@ async fn publish_measured_mixer(env: &GroupPlaybackEnv) -> (VirtualId, MixerDto,
         ..MixerDto::default()
     };
     let mut sources = (**app_config.sources.load()).clone();
-    sources.mixers = vec![vec![ConfigMixer::from(&mixer)]];
-    sources.target_mixers.insert(env.target.name.clone(), Arc::from(mixer.name.as_str()));
+    if mixer_target {
+        sources.target_mixes.insert(
+            env.target.name.clone(),
+            shared::model::MixerTargetDto { live: mixer.live.clone(), ..Default::default() },
+        );
+    } else {
+        sources.mixers = vec![vec![ConfigMixer::from(&mixer)]];
+        sources.target_mixers.insert(env.target.name.clone(), Arc::from(mixer.name.as_str()));
+    }
     app_config.sources.store(Arc::new(sources));
     let measurement_sources = app_config.sources.load_full();
 
@@ -111,6 +122,15 @@ async fn publish_measured_mixer(env: &GroupPlaybackEnv) -> (VirtualId, MixerDto,
 
 #[tokio::test]
 async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_target_vid() {
+    live_retries_with_the_measured_sufficient_alternative(false).await;
+}
+
+#[tokio::test]
+async fn xtream_mixer_target_live_retries_with_the_measured_sufficient_alternative() {
+    live_retries_with_the_measured_sufficient_alternative(true).await;
+}
+
+async fn live_retries_with_the_measured_sufficient_alternative(mixer_target: bool) {
     let env = GroupPlaybackEnv::builder(&["primary", "fast-but-small", "sufficient"])
         .origin_status("primary", 503)
         .origin_body("fast-but-small", "video/mp2t", member_ts(0x201, 100))
@@ -119,7 +139,7 @@ async fn xtream_mixer_live_retries_with_sufficient_bandwidth_without_changing_ta
         .await;
     let state = &env.app_state;
     let app_config = &state.app_config;
-    let (vid, mixer, measurement_sources) = publish_measured_mixer(&env).await;
+    let (vid, mixer, measurement_sources) = publish_measured_mixer(&env, mixer_target).await;
     let target_path = get_target_storage_path(&app_config.config.load(), &env.target.name).unwrap();
     let mapping_path = get_target_id_mapping_file(&target_path);
     let mapping_before = std::fs::read(&mapping_path).unwrap();

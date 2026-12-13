@@ -61,6 +61,15 @@ fn mixer_live_definitions_for_target<E: EventSink, M: MetadataUpdateSink, P: Plu
     sources.mixers.get(source_index)?.iter().find(|mixer| mixer.name == *mixer_name).map(|mixer| mixer.live.clone())
 }
 
+/// The Live mix a Mixer Target publishes (`targets[].mix`). The Target consumes every Input of its
+/// Source; the mix only decides which rows reach its own Outputs.
+fn mixer_target_definitions<E: EventSink, M: MetadataUpdateSink, P: PluginHost>(
+    ctx: &PlaylistProcessingContext<E, M, P>,
+    target: &ConfigTarget,
+) -> Option<Vec<shared::model::MixerLiveChannelDto>> {
+    ctx.config.sources.load().mixer_target(&target.name).map(|mix| mix.live.clone())
+}
+
 fn clone_mixer_playlists<'a>(
     playlists: &[FetchedPlaylist<'a>],
     selected_inputs: &[Arc<str>],
@@ -76,11 +85,17 @@ fn clone_mixer_playlists<'a>(
 
 fn mixer_feeds_source(
     mixer: &tuliprox_core::model::ConfigMixer,
+    sources: &tuliprox_core::model::SourcesConfig,
     source: &tuliprox_core::model::ConfigSource,
     user_targets: &ProcessTargets,
 ) -> bool {
     for target in &source.targets {
-        if mixer.feeds_target(&target.name) && is_target_enabled(target, user_targets) {
+        // A legacy Mixer feeds neither a Target bound to a Mixer nor a Mixer Target, which has its own Inputs.
+        if mixer.feeds_target(&target.name)
+            && !sources.target_mixers.contains_key(&target.name)
+            && sources.mixer_target(&target.name).is_none()
+            && is_target_enabled(target, user_targets)
+        {
             return true;
         }
     }
@@ -96,7 +111,7 @@ pub(crate) fn mixer_feed_input_names(
 ) -> Vec<Arc<str>> {
     let mut names = Vec::new();
     for mixer in sources.mixers.iter().flatten() {
-        if mixer_feeds_source(mixer, source, user_targets) {
+        if mixer_feeds_source(mixer, sources, source, user_targets) {
             names.extend(mixer.feed_input_names());
         }
     }
@@ -1037,9 +1052,12 @@ pub(crate) async fn prepare_playlist_for_target<
         .transpose()
         .map_err(|err| vec![err])?;
     let mixer_selected = mixer_playlists.is_some();
+    // A Mixer Target consumes the Inputs of its own Source, so a Mixer saved by the previous
+    // format never feeds it. That also keeps such rows out when a sibling Target consumes the feed.
+    let mixer_target = ctx.config.sources.load().mixer_target(&target.name).is_some();
     // A Mixer wired to this Target on the canvas feeds it beside the Target's own inputs.
     // The legacy Target `mixer` selection keeps its exclusive behavior.
-    let wired = if mixer_selected { None } else { wired_mixer_feed_for_target(ctx, target) };
+    let wired = if mixer_selected || mixer_target { None } else { wired_mixer_feed_for_target(ctx, target) };
     if let Some(feed) = wired.as_ref().filter(|_| ctx.replace_target_contents) {
         require_mixer_feed_for_replacement(ctx, feed, playlists)?;
     }
@@ -1066,6 +1084,11 @@ pub(crate) async fn prepare_playlist_for_target<
             target_input_names.push(playlist.input.name.as_ref());
             origins.push(playlist.input);
         }
+    }
+    // A cached feed for another Target in this Source does not authorize clearing this
+    // Target's publication. A successfully loaded, intentionally empty Input still counts.
+    if mixer_target && ctx.replace_target_contents && origins.is_empty() {
+        return Err(vec![TuliproxError::RepositoryPlaylist("no usable inputs for Mixer Target")]);
     }
     let target_overrides =
         Arc::new(TargetOverrideSet::load_for_target(input_overrides, &ctx.config, target, &target_input_names).await);
@@ -1209,6 +1232,8 @@ pub(crate) async fn prepare_playlist_for_target<
         }
     }
     let new_playlist = if let Some(definitions) = mixer_live_definitions_for_target(ctx, target) {
+        mixer_media_catalog(replace_live_with_mixer_catalog(new_playlist, &definitions))
+    } else if let Some(definitions) = mixer_target_definitions(ctx, target) {
         mixer_media_catalog(replace_live_with_mixer_catalog(new_playlist, &definitions))
     } else if let Some(feed) = wired.as_ref() {
         merge_wired_mixer_media(new_playlist, feed)

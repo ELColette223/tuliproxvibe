@@ -84,6 +84,7 @@ pub(in crate::api::endpoints::v1_api_playlist::tests) fn test_app_config(
         sources: vec![source],
         mixers: vec![],
         target_mixers: std::collections::HashMap::new(),
+        target_mixes: std::collections::HashMap::new(),
         templates: None,
     };
 

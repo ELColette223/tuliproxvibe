@@ -308,6 +308,7 @@ impl AppConfig {
         // The legacy binding continues to use the Source's own suppliers. Canvas feeds only
         // add named Xtream Inputs to the existing Target catalogue; they do not add any rows.
         let mixer_names: HashSet<_> = if !sources.target_mixers.contains_key(target_name)
+            && sources.mixer_target(target_name).is_none()
             && sources.get_target_by_name(target_name).is_some_and(|target| target.enabled)
         {
             sources

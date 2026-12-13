@@ -6,7 +6,7 @@ use crate::{
     error::TuliproxError,
     model::{
         ConfigFavouritesDto, ConfigRenameDto, ConfigSortDto, ConfigWatchDto, CurationConfigDto,
-        HdHomeRunDeviceOverview, PatternTemplate, Prepare, PrepareAll, ProcessingOrder, TargetType,
+        HdHomeRunDeviceOverview, MixerTargetDto, PatternTemplate, Prepare, PrepareAll, ProcessingOrder, TargetType,
     },
 };
 
@@ -47,6 +47,10 @@ pub struct ConfigTargetDto {
     /// Optional source-local Mixer selected for this target. A missing value preserves the source's normal inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixer: Option<String>,
+    /// Makes this a Mixer Target: it unifies its Xtream Inputs and publishes through its own
+    /// Outputs. Absent for an ordinary Target. Not the legacy `mixer` name selection above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<MixerTargetDto>,
     #[serde(default, skip_serializing_if = "is_default_processing_order")]
     pub processing_order: ProcessingOrder,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +83,7 @@ impl Default for ConfigTargetDto {
             mapping: None,
             favourites: None,
             mixer: None,
+            mix: None,
             processing_order: ProcessingOrder::default(),
             watch: None,
             use_memory_cache: false,
@@ -99,6 +104,12 @@ impl ConfigTargetDto {
         validate_managed_channel_refs(self.managed_channels.iter().map(|binding| &binding.plugin))
             .map_err(TuliproxError::ConfigTarget)?;
         self.id = id;
+        if self.mix.is_some() && self.mixer.is_some() {
+            return Err(TuliproxError::ConfigTarget(format!(
+                "Target '{}' cannot combine 'mix' with the legacy 'mixer' selection",
+                self.name
+            )));
+        }
         if self.output.is_empty() {
             return Err(TuliproxError::ConfigTarget(format!("Missing output format for {}", self.name)));
         }

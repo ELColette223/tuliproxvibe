@@ -246,18 +246,44 @@ fn remove_target_and_mixer_wires(config: &mut SourcesConfigDto, target_name: &st
     if target_name.is_empty() {
         return;
     }
-    for source in &mut config.sources {
+    config.sources.retain_mut(|source| {
+        let previous_len = source.targets.len();
         source.targets.retain(|target| target.name != target_name);
         for mixer in &mut source.mixers {
             mixer.targets.retain(|name| name.trim() != target_name);
         }
-    }
+        source.targets.len() == previous_len
+            || !(source.targets.is_empty() && source.inputs.is_empty() && source.mixers.is_empty())
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::remove_target_and_mixer_wires;
     use shared::model::SourcesConfigDto;
+
+    #[test]
+    fn deleting_the_last_mixer_fed_target_drops_its_empty_source() {
+        let mut config: SourcesConfigDto = serde_json::from_value(serde_json::json!({
+            "inputs": [],
+            "sources": [
+                {
+                    "source_key": "mix", "inputs": [], "targets": [],
+                    "mixers": [{"name": "Draft", "targets": ["Remove"]}]
+                },
+                {
+                    "source_key": "publication", "inputs": [],
+                    "targets": [{"name": "Remove", "output": [{"type": "xtream"}]}]
+                }
+            ]
+        }))
+        .unwrap();
+        remove_target_and_mixer_wires(&mut config, "Remove");
+        assert_eq!(config.sources.len(), 1);
+        assert_eq!(config.sources[0].source_key, "mix");
+        assert!(config.sources[0].mixers[0].targets.is_empty());
+        config.prepare(false, None, None).expect("removing the Target leaves only the valid empty Mixer");
+    }
 
     #[test]
     fn deleting_a_target_removes_only_its_mixer_wires_across_sources() {

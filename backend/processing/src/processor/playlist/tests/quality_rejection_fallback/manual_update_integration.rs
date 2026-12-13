@@ -100,7 +100,25 @@ async fn explicit_mixer_wire_feeds_an_existing_target_without_replacing_direct_i
         targets: vec!["mixed".into(), "filtered".into()],
         ..Default::default()
     });
-    assert_mixer_feed_reaches_wired_targets(wired_feed).await;
+    assert_mixer_feed_reaches_wired_targets(wired_feed, false).await;
+}
+
+#[tokio::test]
+async fn mixer_only_targets_read_the_saved_feed_without_fetching_the_provider() {
+    use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
+    use tuliprox_core::model::ConfigMixer;
+
+    let wired_feed = ConfigMixer::from(&MixerDto {
+        name: "Remote Mix".into(),
+        live: vec![MixerLiveChannelDto {
+            name: "Mixed channel".into(),
+            candidates: vec![MixerLiveCandidateDto { input: "remote".into(), stream_id: "200".into() }],
+        }],
+        input_refs: vec![MixerInputRefDto { source_key: "remote-source".into(), input_name: "remote".into() }],
+        targets: vec!["mixed".into(), "filtered".into()],
+        ..Default::default()
+    });
+    assert_mixer_feed_reaches_wired_targets(wired_feed, true).await;
 }
 
 #[tokio::test]
@@ -118,12 +136,11 @@ async fn mixer_without_saved_wires_feeds_the_inputs_of_its_live_candidates() {
         targets: vec!["mixed".into(), "filtered".into()],
         ..Default::default()
     });
-    assert_mixer_feed_reaches_wired_targets(checkout_only).await;
+    assert_mixer_feed_reaches_wired_targets(checkout_only, false).await;
 }
 
-/// `feed` lives on the Source that only declares `remote`. It must reach the `mixed` Target and the
-/// `filtered` Target of the Source that declares `direct`; the unwired `plain` Target keeps `direct` only.
-async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::ConfigMixer) {
+/// `feed` on the `remote` Source must reach the two wired Targets with or without a direct Input.
+async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::ConfigMixer, mixer_only: bool) {
     use tuliprox_repository::load_m3u_target_storage;
 
     let temp = tempfile::tempdir().unwrap();
@@ -166,17 +183,24 @@ async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::Con
     let plain = target(2, "plain");
     let mut filtered = target(3, "filtered");
     Arc::make_mut(&mut filtered).filter = get_filter(r#"Name = "Mixed channel""#, None).expect("filter").into();
+    let mut receiving = ConfigSource { inputs: vec!["direct".into()], targets: vec![mixed.clone(), filtered.clone()] };
+    let mut sources = Vec::new();
+    let mut mixers = Vec::new();
+    if mixer_only {
+        sources.push(ConfigSource { inputs: std::mem::take(&mut receiving.inputs), targets: vec![plain.clone()] });
+        mixers.push(Vec::new());
+    } else {
+        receiving.targets.push(plain.clone());
+    }
+    sources.push(receiving);
+    mixers.push(Vec::new());
+    sources.push(ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() });
+    mixers.push(vec![feed]);
     ctx.config.sources.store(Arc::new(SourcesConfig {
         group_lookup: build_group_lookup(&inputs),
         inputs,
-        sources: vec![
-            ConfigSource {
-                inputs: vec!["direct".into()],
-                targets: vec![mixed.clone(), plain.clone(), filtered.clone()],
-            },
-            ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() },
-        ],
-        mixers: vec![Vec::new(), vec![feed]],
+        sources,
+        mixers,
         ..Default::default()
     }));
 
@@ -184,8 +208,8 @@ async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::Con
     assert!(errors.is_empty(), "fixture inputs and Targets should process: {errors:?}");
     let direct_item = ("direct-0", "direct", "100");
     let mixed_item = ("Mixed channel", "remote", "200");
-    let expected_outputs =
-        [(&plain, vec![direct_item]), (&mixed, vec![mixed_item, direct_item]), (&filtered, vec![mixed_item])];
+    let mixed_items = if mixer_only { vec![mixed_item] } else { vec![mixed_item, direct_item] };
+    let expected_outputs = [(&plain, vec![direct_item]), (&mixed, mixed_items), (&filtered, vec![mixed_item])];
     for (target, expected) in expected_outputs {
         let stored = load_m3u_target_storage(&ctx.config, target).await.unwrap();
         let mut items = stored
@@ -195,6 +219,198 @@ async fn assert_mixer_feed_reaches_wired_targets(feed: tuliprox_core::model::Con
         items.sort_unstable();
         assert_eq!(items, expected, "{} output", target.name);
     }
+}
+
+/// A Mixer Target (`targets[].mix`) consumes its Source Inputs and publishes one row per mix channel.
+#[tokio::test]
+async fn mixer_target_publishes_each_mix_channel_from_its_first_available_origin() {
+    use shared::model::{MixerLiveCandidateDto, MixerLiveChannelDto, MixerTargetDto};
+    use tuliprox_repository::load_m3u_target_storage;
+
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = processing_context(temp.path());
+    let mut inputs = Vec::new();
+    for (id, name, stream_id) in [(1, "direct", 100), (2, "remote", 200)] {
+        let mut input = test_input(
+            "http://127.0.0.1:0",
+            ConfigInputUpdateQualityDto::default(),
+            3600,
+            &[XtreamCluster::Video, XtreamCluster::Series],
+        );
+        let configured = Arc::make_mut(&mut input);
+        configured.id = id;
+        configured.name = name.intern();
+        let mut group = baseline_group_with_count(XtreamCluster::Live, 1, name, stream_id, 1);
+        let header = &mut group.channels[0].header;
+        header.input_name = Arc::clone(&input.name);
+        header.gen_uuid();
+        let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+        assert!(error.is_none(), "could not seed {name}: {error:?}");
+        seed_valid_cluster_cache(&ctx, &input).await;
+        inputs.push(input);
+    }
+    let candidate =
+        |input: &str, stream_id: &str| MixerLiveCandidateDto { input: input.into(), stream_id: stream_id.into() };
+    let channel =
+        |name: &str, candidates: Vec<MixerLiveCandidateDto>| MixerLiveChannelDto { name: name.into(), candidates };
+    let target = |id, name: &str| {
+        let mut target = xtream_target(false);
+        let dto = Arc::make_mut(&mut target);
+        dto.id = id;
+        dto.name = name.into();
+        dto.output = vec![TargetOutput::M3u(M3uTargetOutput {
+            filename: Some(format!("{name}.m3u")),
+            include_type_in_url: false,
+            mask_redirect_url: false,
+            filter: None,
+        })];
+        target
+    };
+    let mixed = target(1, "mixed");
+    let plain = target(2, "plain");
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        inputs,
+        sources: vec![
+            ConfigSource { inputs: vec!["remote".into(), "direct".into()], targets: vec![mixed.clone()] },
+            ConfigSource { inputs: vec!["direct".into()], targets: vec![plain.clone()] },
+        ],
+        target_mixes: std::collections::HashMap::from([(
+            "mixed".to_owned(),
+            MixerTargetDto {
+                live: vec![
+                    channel("Mixed channel", vec![candidate("direct", "100"), candidate("remote", "200")]),
+                    // The first origin is missing, so the next configured origin supplies the channel.
+                    channel("Fallback channel", vec![candidate("remote", "999"), candidate("remote", "200")]),
+                ],
+                ..Default::default()
+            },
+        )]),
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    async fn published(
+        config: &tuliprox_core::model::AppConfig,
+        target: &ConfigTarget,
+    ) -> Vec<(String, String, String)> {
+        let mut rows: Vec<_> = load_m3u_target_storage(config, target)
+            .await
+            .unwrap()
+            .iter()
+            .map(|(_, item)| {
+                (
+                    item.name.as_ref().to_owned(),
+                    item.input_name.as_ref().to_owned(),
+                    item.input_stream_id.as_ref().to_owned(),
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+    assert_eq!(
+        published(&ctx.config, &mixed).await,
+        [
+            ("Fallback channel".to_owned(), "remote".to_owned(), "200".to_owned()),
+            ("Mixed channel".to_owned(), "direct".to_owned(), "100".to_owned()),
+        ],
+        "one row per mix channel, under the mix name and the first origin that has it"
+    );
+    assert_eq!(
+        published(&ctx.config, &plain).await,
+        [("direct-0".to_owned(), "direct".to_owned(), "100".to_owned())],
+        "an ordinary Target beside the Mixer Target keeps its own row"
+    );
+}
+
+/// A Mixer Target consumes only the Inputs of its own Source. A Mixer saved by the previous format that still
+/// names the Mixer Target in `targets` must not add another Source's Input to it.
+#[tokio::test]
+async fn mixer_target_is_not_fed_by_a_mixer_saved_by_the_previous_format() {
+    use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto, MixerTargetDto};
+    use tuliprox_core::model::ConfigMixer;
+    use tuliprox_repository::load_m3u_target_storage;
+
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = processing_context(temp.path());
+    let mut inputs = Vec::new();
+    for (id, name, stream_id) in [(1, "direct", 100), (2, "remote", 200)] {
+        let mut input = test_input(
+            "http://127.0.0.1:0",
+            ConfigInputUpdateQualityDto::default(),
+            3600,
+            &[XtreamCluster::Video, XtreamCluster::Series],
+        );
+        let configured = Arc::make_mut(&mut input);
+        configured.id = id;
+        configured.name = name.intern();
+        let mut group = baseline_group_with_count(XtreamCluster::Live, 1, name, stream_id, 1);
+        let header = &mut group.channels[0].header;
+        header.input_name = Arc::clone(&input.name);
+        header.gen_uuid();
+        let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, vec![group]).await;
+        assert!(error.is_none(), "could not seed {name}: {error:?}");
+        seed_valid_cluster_cache(&ctx, &input).await;
+        inputs.push(input);
+    }
+    let candidate =
+        |input: &str, stream_id: &str| MixerLiveCandidateDto { input: input.into(), stream_id: stream_id.into() };
+    let mut target = xtream_target(false);
+    let configured = Arc::make_mut(&mut target);
+    configured.id = 1;
+    configured.name = "mixed".into();
+    configured.output = vec![TargetOutput::M3u(M3uTargetOutput {
+        filename: Some("mixed.m3u".into()),
+        include_type_in_url: false,
+        mask_redirect_url: false,
+        filter: None,
+    })];
+    let mixed = target;
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        group_lookup: build_group_lookup(&inputs),
+        inputs,
+        sources: vec![
+            ConfigSource { inputs: vec!["direct".into()], targets: vec![mixed.clone()] },
+            ConfigSource { inputs: vec!["remote".into()], targets: Vec::new() },
+        ],
+        mixers: vec![
+            Vec::new(),
+            vec![ConfigMixer::from(&MixerDto {
+                name: "Old Mix".into(),
+                input_refs: vec![MixerInputRefDto { source_key: "remote".into(), input_name: "remote".into() }],
+                targets: vec!["mixed".into()],
+                ..Default::default()
+            })],
+        ],
+        target_mixes: std::collections::HashMap::from([(
+            "mixed".to_owned(),
+            MixerTargetDto {
+                // `remote` is the first choice, but it is not an Input of the Mixer Target's Source.
+                live: vec![MixerLiveChannelDto {
+                    name: "Mixed channel".into(),
+                    candidates: vec![candidate("remote", "200"), candidate("direct", "100")],
+                }],
+                ..Default::default()
+            },
+        )]),
+        ..Default::default()
+    }));
+
+    let (_, errors) = process_sources(&ctx).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let rows: Vec<_> = load_m3u_target_storage(&ctx.config, &mixed)
+        .await
+        .unwrap()
+        .iter()
+        .map(|(_, item)| (item.name.as_ref().to_owned(), item.input_name.as_ref().to_owned()))
+        .collect();
+    assert_eq!(
+        rows,
+        [("Mixed channel".to_owned(), "direct".to_owned())],
+        "the previous-format Mixer must not bring another Source's Input to the Mixer Target"
+    );
 }
 
 #[tokio::test]
@@ -433,6 +649,65 @@ async fn assert_wired_mixer_series_publication(
 
 #[tokio::test]
 async fn unreadable_mixer_feed_blocks_replacement_like_a_failed_input() {
+    assert_missing_mixer_feed_preserves_publication(false).await;
+}
+
+#[tokio::test]
+async fn mixer_only_target_keeps_its_publication_without_a_saved_playlist() {
+    assert_missing_mixer_feed_preserves_publication(true).await;
+}
+
+#[tokio::test]
+async fn mixer_target_replacement_cannot_use_the_feed_of_an_ordinary_sibling() {
+    use shared::model::{MixerDto, MixerInputRefDto, MixerTargetDto};
+    use tuliprox_core::model::ConfigMixer;
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut ctx = processing_context(temp.path());
+    ctx.replace_target_contents = true;
+    let mut remote = test_input("http://127.0.0.1:0", ConfigInputUpdateQualityDto::default(), 3600, &[]);
+    Arc::make_mut(&mut remote).name = "remote".intern();
+    let mut group = baseline_group_with_count(XtreamCluster::Live, 1, "Legacy", 100, 1);
+    group.channels[0].header.input_name = remote.name.clone();
+    group.channels[0].header.gen_uuid();
+    let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &remote, vec![group]).await;
+    assert!(error.is_none(), "{error:?}");
+
+    let mixed = xtream_target(true);
+    let sibling = Arc::new(ConfigTarget { id: 2, name: "legacy-sibling".into(), ..mixed.as_ref().clone() });
+    let cache = Arc::new(PlaylistStorageState::new());
+    ctx.playlist_state = Some(cache.clone());
+    seed_xtream_target(&ctx, &mixed, &cache).await;
+    ctx.config.sources.store(Arc::new(SourcesConfig {
+        inputs: vec![Arc::clone(&remote)],
+        sources: vec![
+            ConfigSource { inputs: vec![], targets: vec![Arc::clone(&mixed), Arc::clone(&sibling)] },
+            ConfigSource { inputs: vec![remote.name.clone()], targets: vec![] },
+        ],
+        mixers: vec![
+            vec![],
+            vec![ConfigMixer::from(&MixerDto {
+                name: "Legacy feed".into(),
+                input_refs: vec![MixerInputRefDto {
+                    source_key: "remote-source".into(),
+                    input_name: remote.name.clone(),
+                }],
+                targets: vec![sibling.name.clone()],
+                ..Default::default()
+            })],
+        ],
+        target_mixes: HashMap::from([(mixed.name.clone(), MixerTargetDto::default())]),
+        ..Default::default()
+    }));
+    let config = Arc::clone(&ctx.config);
+    let (_, stats, errors) = process_source(0, Arc::new(ctx)).await;
+    assert!(errors.iter().any(|error| error.message().contains("no usable inputs")), "{errors:?}");
+    assert_eq!(stats.iter().map(|target| target.success).collect::<Vec<_>>(), [false, true]);
+    assert_target_counts(&config, &mixed, [2, 2, 2]).await;
+    assert_target_counts(&config, &sibling, [1, 0, 0]).await;
+}
+
+async fn assert_missing_mixer_feed_preserves_publication(mixer_only: bool) {
     use shared::model::{MixerDto, MixerInputRefDto, MixerLiveCandidateDto, MixerLiveChannelDto};
     use tuliprox_core::model::ConfigMixer;
 
@@ -460,6 +735,9 @@ async fn unreadable_mixer_feed_blocks_replacement_like_a_failed_input() {
     seed_xtream_target(&ctx, &destination, &cache).await;
     install_source(&ctx, &direct, &destination);
     let mut sources = (*ctx.config.sources.load_full()).clone();
+    if mixer_only {
+        sources.sources[0].inputs.clear();
+    }
     sources.inputs.push(remote.clone());
     sources.sources.push(ConfigSource { inputs: vec![remote.name.clone()], targets: Vec::new() });
     sources.mixers = vec![

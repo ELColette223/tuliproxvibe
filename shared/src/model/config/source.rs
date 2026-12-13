@@ -61,21 +61,13 @@ pub struct ConfigSourceDto {
 }
 
 impl ConfigSourceDto {
-    pub fn prepare(&mut self, index: u16, _include_computed: bool) -> Result<u16, TuliproxError> {
-        let current_index = index;
+    fn prepare(&mut self) {
         if self.source_key.is_empty() {
             self.source_key = generate_random_string(32);
         }
-        if self.inputs.is_empty() {
-            return Err(TuliproxError::ConfigSource(format!(
-                "At least one input should be defined at source: {index}"
-            )));
-        }
-        // Trim all input names
         for input in &mut self.inputs {
             *input = input.trim().intern();
         }
-        Ok(current_index)
     }
 }
 
@@ -103,7 +95,38 @@ impl SourcesConfigDto {
         let provider_names = self.prepare_providers()?;
         self.prepare_sources(include_computed, hdhr_config, &provider_names, templates_to_use)?;
         self.check_unique_target_names()?;
-        self.prepare_mixer_targets()
+        self.prepare_mixer_targets()?;
+        self.validate_source_routes()
+    }
+
+    fn validate_source_routes(&self) -> Result<(), TuliproxError> {
+        let mixer_destinations: HashSet<&str> = self
+            .sources
+            .iter()
+            .flat_map(|source| &source.mixers)
+            .flat_map(|mixer| mixer.targets.iter().map(String::as_str))
+            .collect();
+        for (index, source) in self.sources.iter().enumerate().filter(|(_, source)| source.inputs.is_empty()) {
+            if source.targets.is_empty() && source.mixers.is_empty() {
+                return Err(TuliproxError::ConfigSource(format!(
+                    "At least one input should be defined at source: {index}"
+                )));
+            }
+            for target in &source.targets {
+                // A Mixer Target may be configured before its Inputs are connected.
+                if target.mix.is_some() {
+                    continue;
+                }
+                // Legacy Mixer bindings consume only the Source's own Inputs, never a canvas feed.
+                if target.mixer.is_some() || !mixer_destinations.contains(target.name.as_str()) {
+                    return Err(TuliproxError::ConfigSource(format!(
+                        "Target '{}' at source {index} needs an Input or a Mixer connection",
+                        target.name
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn prepare_providers(&mut self) -> Result<HashSet<String>, TuliproxError> {
@@ -131,7 +154,6 @@ impl SourcesConfigDto {
         prepared_templates: Option<&[PatternTemplate]>,
     ) -> Result<(), TuliproxError> {
         // prepare sources and set id's
-        let mut source_index: u16 = 0;
         let mut input_index: u16 = 0;
         let mut target_index: u16 = 1;
         let mut input_credentials = HashMap::new();
@@ -171,12 +193,22 @@ impl SourcesConfigDto {
         }
 
         for source in &mut self.sources {
-            source_index = source.prepare(source_index, include_computed)?;
+            source.prepare();
 
             // Validate referenced inputs
             for name in &source.inputs {
                 if !self.inputs.iter().any(|i| &i.name == name) {
                     return Err(TuliproxError::ConfigSource(format!("Source references unknown input: '{name}'")));
+                }
+            }
+            if let Some(mixer_target) = source.targets.iter().find(|target| target.mix.is_some()) {
+                for name in &source.inputs {
+                    if self.inputs.iter().any(|input| input.name == *name && !input.input_type.is_xtream()) {
+                        return Err(TuliproxError::ConfigSource(format!(
+                            "Mixer Target '{}' accepts only Xtream inputs, but '{}' is not one",
+                            mixer_target.name, name
+                        )));
+                    }
                 }
             }
 
@@ -194,14 +226,19 @@ impl SourcesConfigDto {
                 for input_ref in &mixer.input_refs {
                     let referenced_source =
                         self.sources.iter().find(|candidate| candidate.source_key == input_ref.source_key);
-                    let is_valid = referenced_source.is_some_and(|referenced_source| {
-                        referenced_source.inputs.contains(&input_ref.input_name)
-                            && self.inputs.iter().any(|input| input.name == input_ref.input_name)
-                    });
-                    if !is_valid {
+                    let input = self.inputs.iter().find(|input| input.name == input_ref.input_name);
+                    if input.is_none()
+                        || !referenced_source.is_some_and(|source| source.inputs.contains(&input_ref.input_name))
+                    {
                         return Err(TuliproxError::ConfigSource(format!(
                             "Mixer input reference '{}' does not resolve to a registered Input in Source key '{}'",
                             input_ref.input_name, input_ref.source_key
+                        )));
+                    }
+                    if input.is_some_and(|input| !input.input_type.is_xtream()) {
+                        return Err(TuliproxError::ConfigSource(format!(
+                            "Mixer input reference '{}' must refer to an Xtream Input",
+                            input_ref.input_name
                         )));
                     }
                 }
@@ -349,6 +386,167 @@ sources:
         let error = sources.prepare(false, None, None).expect_err("a Mixer wire cannot point to a missing Target");
         assert!(error.to_string().contains("Mixer 'Sports Mix' references unknown Target 'Missing TV'"), "{error}");
         assert_eq!(target_refs, ["Local TV", "Remote TV"], "trim wire endpoints the same way as Target names");
+    }
+
+    fn mixer_only_target_sources() -> SourcesConfigDto {
+        serde_saphyr::from_str(
+            r"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: https://provider.example
+    username: fixture-user
+    password: fixture-password
+sources:
+  - source_key: ingress
+    inputs: [provider-a]
+    targets: []
+  - source_key: mix
+    inputs: []
+    mixers:
+      - name: Sports Mix
+        input_refs: [{source_key: ingress, input_name: provider-a}]
+        targets: [Sports TV]
+    targets: []
+  - source_key: publication
+    inputs: []
+    targets: [{name: Sports TV, output: [{type: xtream}]}]
+",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn mixer_only_target_prepares_without_a_direct_input() {
+        let mut sources = mixer_only_target_sources();
+        sources.prepare(false, None, None).expect("the Mixer wire supplies the Target");
+        assert!(sources.sources[2].inputs.is_empty());
+        assert!(sources.sources[2].targets[0].mixer.is_none());
+    }
+
+    #[test]
+    fn mixer_only_target_still_requires_an_output() {
+        let mut sources = mixer_only_target_sources();
+        sources.sources[2].targets[0].output.clear();
+        let error = sources.prepare(false, None, None).expect_err("Output must be configured");
+        assert_eq!(error.kind(), crate::error::ErrorKind::ConfigTarget, "{error}");
+        assert!(error.to_string().contains("Missing output format for Sports TV"), "{error}");
+    }
+
+    #[test]
+    fn mixer_only_target_does_not_supply_unwired_targets_in_the_same_source() {
+        let mut sources = mixer_only_target_sources();
+        let mut unwired = sources.sources[2].targets[0].clone();
+        unwired.name = "Unwired TV".to_owned();
+        sources.sources[2].targets.push(unwired);
+        let error = sources.prepare(false, None, None).expect_err("a sibling Target has no path");
+        assert_eq!(error.kind(), crate::error::ErrorKind::ConfigSource, "{error}");
+    }
+
+    #[test]
+    fn mixer_only_target_requires_xtream_for_explicit_input_wires() {
+        let mut sources = mixer_only_target_sources();
+        sources.inputs[0].input_type = InputType::Jellyfin;
+        sources.inputs[0].enabled = false;
+        let error = sources.prepare(false, None, None).expect_err("a media-server Input cannot feed the Mixer");
+        assert!(error.to_string().contains("Mixer input reference 'provider-a' must refer to an Xtream Input"));
+    }
+
+    #[test]
+    fn mixer_without_inputs_prepares_as_a_saved_definition() {
+        let mut sources: SourcesConfigDto =
+            serde_saphyr::from_str("inputs: []\nsources: [{inputs: [], targets: [], mixers: [{name: Empty Mix}]}]")
+                .unwrap();
+        sources.prepare(false, None, None).expect("a named Mixer can be configured before adding Inputs");
+        assert!(sources.sources[0].inputs.is_empty());
+        assert!(sources.sources[0].mixers[0].input_refs.is_empty());
+    }
+
+    fn mixer_target_sources() -> SourcesConfigDto {
+        serde_saphyr::from_str(
+            r"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: https://provider.example
+    username: fixture-user
+    password: fixture-password
+sources:
+  - inputs: [provider-a]
+    targets:
+      - name: Sports TV
+        mix:
+          live:
+            - name: Sports
+              candidates: [{input: provider-a, stream_id: '100'}]
+          categories: [{name: Sports, channels: [Sports]}]
+        output: [{type: xtream}]
+",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn mixer_target_is_a_target_that_carries_its_mix() {
+        let mut sources = mixer_target_sources();
+        sources.prepare(false, None, None).expect("a Mixer Target is an ordinary Target with a mix");
+        let target = &sources.sources[0].targets[0];
+        assert!(target.mixer.is_none(), "the Mixer Target does not use the legacy binding");
+        assert_eq!(target.mix.as_ref().unwrap().live[0].name, "Sports");
+        let reloaded: SourcesConfigDto = serde_saphyr::from_str(&serde_saphyr::to_string(&sources).unwrap()).unwrap();
+        assert_eq!(reloaded, sources, "the mix survives a save and reload");
+    }
+
+    #[test]
+    fn ordinary_target_without_a_mix_is_unchanged() {
+        let sources: SourcesConfigDto = serde_saphyr::from_str(
+            "inputs: [{name: provider-a, type: xtream, url: 'https://provider.example'}]\n\
+             sources: [{inputs: [provider-a], targets: [{name: TV, output: [{type: m3u}]}]}]",
+        )
+        .unwrap();
+        assert!(sources.sources[0].targets[0].mix.is_none());
+        let yaml = serde_saphyr::to_string(&sources).unwrap();
+        assert!(!yaml.contains("mix"), "an ordinary Target never writes a mix key: {yaml}");
+    }
+
+    #[test]
+    fn mixer_target_without_inputs_can_be_saved_before_wiring() {
+        let mut sources: SourcesConfigDto = serde_saphyr::from_str(
+            "inputs: []\nsources: [{inputs: [], targets: [{name: New Mix, mix: {}, output: [{type: m3u}]}]}]",
+        )
+        .unwrap();
+        sources.prepare(false, None, None).expect("the mix is configured before Inputs are connected");
+        let target = &sources.sources[0].targets[0];
+        assert!(target.mix.is_some(), "an empty mix still marks the Mixer Target");
+        let yaml = serde_saphyr::to_string(target).unwrap();
+        assert!(yaml.contains("mix: {}"), "{yaml}");
+    }
+
+    #[test]
+    fn mixer_target_still_requires_an_output_and_xtream_inputs() {
+        let mut sources = mixer_target_sources();
+        sources.sources[0].targets[0].output.clear();
+        let error = sources.prepare(false, None, None).expect_err("Output must be configured");
+        assert!(error.to_string().contains("Missing output format for Sports TV"), "{error}");
+
+        let mut sources = mixer_target_sources();
+        sources.inputs[0].input_type = InputType::Jellyfin;
+        sources.inputs[0].enabled = false;
+        let error = sources.prepare(false, None, None).expect_err("a media-server Input cannot feed a Mixer Target");
+        assert!(
+            error
+                .to_string()
+                .contains("Mixer Target 'Sports TV' accepts only Xtream inputs, but 'provider-a' is not one"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn mixer_target_rejects_the_legacy_binding() {
+        let mut sources = mixer_target_sources();
+        sources.sources[0].targets[0].mixer = Some("Old Mix".to_owned());
+        let error = sources.prepare(false, None, None).expect_err("two Mixer modes are ambiguous");
+        assert!(error.to_string().contains("cannot combine 'mix' with the legacy 'mixer' selection"), "{error}");
     }
 
     #[test]

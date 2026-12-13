@@ -1710,6 +1710,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mixer_only_target_saves_sources_without_a_direct_input_or_playlist_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.yml");
+        let initial = "inputs: []\nsources: []\n";
+        tokio::fs::write(&path, initial).await.unwrap();
+        let config =
+            crate::model::Config { backup_dir: Some(dir.path().to_string_lossy().into_owned()), ..Default::default() };
+        let (sender, mut updates) = tokio::sync::mpsc::channel(1);
+        let state = crate::api::model::create_test_app_state_with_manual_update_sender(config, sender);
+        let root = dir.path().to_string_lossy().into_owned();
+        let mut paths = (*state.app_config.paths.load_full()).clone();
+        paths.home_path.clone_from(&root);
+        paths.config_path.clone_from(&root);
+        paths.storage_path = root;
+        paths.sources_file_path = path.to_string_lossy().into_owned();
+        state.app_config.paths.store(Arc::new(paths));
+        let sources: SourcesConfigDto = serde_saphyr::from_str(
+            r"
+inputs:
+  - name: provider-a
+    type: xtream
+    url: http://127.0.0.1:1
+    username: fixture-user
+    password: fixture-password
+sources:
+  - source_key: ingress
+    inputs: [provider-a]
+    targets: []
+  - source_key: mix
+    inputs: []
+    mixers:
+      - name: News
+        input_refs: [{source_key: ingress, input_name: provider-a}]
+        targets: [News TV]
+    targets: []
+  - source_key: egress
+    inputs: []
+    targets: [{name: News TV, output: [{type: xtream}]}]
+",
+        )
+        .unwrap();
+        let revision = super::read_file_revision(path.to_str().unwrap()).await.unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(HEADER_IF_MATCH, HeaderValue::from_str(&revision).unwrap());
+        let mut invalid = sources.clone();
+        invalid.sources[2].targets[0].output.clear();
+        let response =
+            super::save_config_sources(axum::extract::State(state.clone()), headers.clone(), axum::Json(invalid))
+                .await
+                .into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("Missing output format for News TV"));
+        assert_eq!(tokio::fs::read_to_string(&path).await.unwrap(), initial);
+
+        let response = super::save_config_sources(
+            axum::extract::State(state.clone()),
+            headers.clone(),
+            axum::Json(sources.clone()),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers().contains_key(super::HEADER_CONFIG_SOURCES_REVISION));
+        assert!(matches!(updates.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+
+        let runtime = state.app_config.sources.load_full();
+        assert!(runtime.sources[2].inputs.is_empty());
+        assert_eq!(runtime.sources[2].targets[0].name, "News TV");
+        assert!(runtime.target_mixers.is_empty());
+        assert!(runtime.mixers[1][0].feeds_target("News TV"));
+        let response =
+            super::save_config_sources(axum::extract::State(state), headers, axum::Json(sources)).await.into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
     async fn save_config_sources_uses_names_and_does_not_deadlock_on_mutation_lock() {
         use crate::api::model::create_test_app_state;
         use std::time::Duration;

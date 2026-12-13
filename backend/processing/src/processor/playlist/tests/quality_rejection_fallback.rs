@@ -497,6 +497,7 @@ fn install_source<E: EventSink>(
         sources: vec![ConfigSource { inputs: vec![Arc::clone(&input.name)], targets: vec![Arc::clone(target)] }],
         mixers: Vec::new(),
         target_mixers: HashMap::new(),
+        target_mixes: HashMap::new(),
     }));
 }
 

@@ -460,7 +460,7 @@ async fn xtream_player_api_stream_with_query(
         && stream_req.context == ApiStreamContext::Live
         && stream_ext == Some(TS_EXT)
         && pli.item_type == PlaylistItemType::Live
-        && sources.target_mixers.contains_key(&target.name)
+        && (sources.target_mixers.contains_key(&target.name) || sources.mixer_target(&target.name).is_some())
         && user.proxy.is_reverse(pli.item_type)
         && content_allowed
         && user_allows_entry_output(&user, HlsEntryOutputScope::ItemType(pli.item_type));

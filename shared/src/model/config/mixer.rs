@@ -1,5 +1,5 @@
 use crate::{
-    defaults::{default_as_true, is_true},
+    defaults::{default_as_true, is_false, is_true},
     model::config::target::TargetOutputDto,
     utils::arc_str_serde,
 };
@@ -17,6 +17,9 @@ pub struct MixerDto {
     pub categories: Vec<MixerCategoryDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input_refs: Vec<MixerInputRefDto>,
+    /// When set, an empty `input_refs` means disconnected instead of legacy implicit wiring.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub explicit_input_wiring: bool,
     /// Names of the Targets this Mixer feeds (Mixer -> Target wires from the Source Editor canvas).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<String>,
@@ -24,6 +27,16 @@ pub struct MixerDto {
     /// It does not create canvas wires or affect publication; only Targets own Outputs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<TargetOutputDto>,
+}
+
+/// Live mix of a Mixer Target. Its name, enabled flag, Inputs and Outputs are the Target's own.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MixerTargetDto {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<MixerLiveChannelDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<MixerCategoryDto>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash)]
@@ -34,6 +47,11 @@ pub struct MixerInputRefDto {
     pub input_name: Arc<str>,
 }
 
+impl MixerDto {
+    #[must_use]
+    pub fn has_explicit_input_wiring(&self) -> bool { self.explicit_input_wiring || !self.input_refs.is_empty() }
+}
+
 impl Default for MixerDto {
     fn default() -> Self {
         Self {
@@ -42,6 +60,7 @@ impl Default for MixerDto {
             live: Vec::new(),
             categories: Vec::new(),
             input_refs: Vec::new(),
+            explicit_input_wiring: false,
             targets: Vec::new(),
             outputs: Vec::new(),
         }
@@ -96,6 +115,34 @@ mod tests {
         assert_eq!(saved["input_refs"][0]["input_name"], "Servidor 1");
         assert_eq!(saved["input_refs"][1]["source_key"], "source-b-key");
         assert_eq!(saved["input_refs"][1]["input_name"], "NAX");
+    }
+
+    #[test]
+    fn mixer_target_mix_round_trips_empty_and_configured() {
+        let empty: MixerTargetDto = serde_saphyr::from_str("{}").unwrap();
+        assert_eq!(empty, MixerTargetDto::default());
+        assert_eq!(serde_json::to_value(&empty).unwrap(), serde_json::json!({}));
+
+        let mixer: MixerTargetDto = serde_json::from_value(serde_json::json!({
+            "live": [{"name": "Sports", "candidates": [{"input": "a", "stream_id": "1"}]}],
+            "categories": [{"name": "Sports", "channels": ["Sports"]}]
+        }))
+        .unwrap();
+        let reloaded: MixerTargetDto = serde_json::from_value(serde_json::to_value(&mixer).unwrap()).unwrap();
+        assert_eq!(reloaded, mixer);
+    }
+
+    #[test]
+    fn mixer_explicit_empty_inputs_round_trip_separately_from_legacy_wiring() {
+        let legacy: MixerDto = serde_saphyr::from_str("name: Legacy\ninput_refs: []").unwrap();
+        assert!(!legacy.has_explicit_input_wiring());
+
+        let disconnected: MixerDto = serde_saphyr::from_str("name: Disconnected\nexplicit_input_wiring: true").unwrap();
+        assert!(disconnected.has_explicit_input_wiring());
+        assert!(disconnected.input_refs.is_empty());
+        let reloaded: MixerDto = serde_saphyr::from_str(&serde_saphyr::to_string(&disconnected).unwrap()).unwrap();
+        assert_eq!(reloaded, disconnected);
+        assert!(reloaded.has_explicit_input_wiring());
     }
 
     #[test]
