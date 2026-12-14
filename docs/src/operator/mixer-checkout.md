@@ -56,7 +56,9 @@ if anything is incomplete. Navigation never writes configuration.
      exact check that blocked a redirect. Expected rejections, such as a busy provider slot or a stale revision, log
      at `debug`. The probe does not log provider addresses, credentials, or response bodies.
    - See the [probe contract](../rest-api-cookbook.md#test-a-mixer-live-candidate) for sampling limits and error codes.
-     Testing is optional and does not reconfigure playback, update a playlist or save the draft.
+     Testing is optional and does not reconfigure playback, update a playlist or save the draft. For saved Mixer
+     channels, [Playlist → Stats → Mixer status](playlist-analytics.md#26-mixer-status-live-channels-and-recommended-servers)
+     shows the last retained test for each origin without making a new test request.
 4. **Confirmation**: Review the Mixer name, channels, candidate priority, and categories. With `SourceWrite`, select
    **Save** to commit the definition, the Mixer wires, and the other pending canvas edits in one Sources save. This
    does not run a playlist update. **Back** retains the draft. **Close** or **Cancel** discards unconfirmed checkout

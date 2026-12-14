@@ -6,7 +6,7 @@ use super::{
 use crate::{
     hooks::use_service_context,
     i18n::YewI18n,
-    model::t_fmt,
+    model::{mixer_status_model::format_mbps, t_fmt},
     services::{get_token, MixerProbeFailure, MixerProbeMetrics, MixerProbeQos, MixerProbeRedirectReason},
 };
 use futures::{
@@ -393,20 +393,6 @@ fn failure_message(translate: &YewI18n, failure: MixerProbeFailure) -> String {
         t_fmt(translate, "MIXER_CHECKOUT.PROBE_METADATA_REASON", &[("reason", &reason)])
     } else {
         reason
-    }
-}
-
-fn format_mbps(bps: u64) -> String {
-    if (1..500).contains(&bps) {
-        return "<0.001 Mbps".into();
-    }
-    let millimbps = (bps / 1000) + u64::from(bps % 1000 >= 500);
-    let fraction = format!("{:03}", millimbps % 1000);
-    let fraction = fraction.trim_end_matches('0');
-    if fraction.is_empty() {
-        format!("{} Mbps", millimbps / 1000)
-    } else {
-        format!("{}.{fraction} Mbps", millimbps / 1000)
     }
 }
 

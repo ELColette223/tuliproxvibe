@@ -694,7 +694,7 @@ pub fn Home() -> Html {
                                        { html_if!(can_read_playlist, {
                                        <Panel class="tp__full-width" value={ViewType::PlaylistStats.intern()} active={view_page.clone()}>
                                          <ErrorBoundary name={translate.t("LABEL.PLAYLIST_STATS")}>
-                                           <PlaylistStatsView/>
+                                           <PlaylistStatsView active={view_page == ViewType::PlaylistStats.intern()} />
                                          </ErrorBoundary>
                                        </Panel>
                                        })}
