@@ -509,7 +509,8 @@ impl MixerProbeCache {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MixerQosClass {
     Insufficient,
     Acceptable,
@@ -518,15 +519,19 @@ pub enum MixerQosClass {
 
 impl MixerProbeMeasurement {
     #[must_use]
-    pub fn classify(&self) -> MixerQosClass {
-        let required = self.required_bitrate_bps.filter(|bitrate| *bitrate > 0).unwrap_or(u64::MAX);
-        if self.throughput_bps < required {
+    pub fn classify(&self) -> MixerQosClass { self.classify_known().unwrap_or(MixerQosClass::Insufficient) }
+
+    /// Unknown and zero bitrate carry no information about playback headroom.
+    #[must_use]
+    pub fn classify_known(&self) -> Option<MixerQosClass> {
+        let required = self.required_bitrate_bps.filter(|bitrate| *bitrate > 0)?;
+        Some(if self.throughput_bps < required {
             MixerQosClass::Insufficient
-        } else if self.throughput_bps >= required.saturating_mul(2) {
+        } else if self.throughput_bps / 2 >= required {
             MixerQosClass::Good
         } else {
             MixerQosClass::Acceptable
-        }
+        })
     }
 }
 
