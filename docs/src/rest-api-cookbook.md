@@ -368,6 +368,13 @@ probe handler and do not produce a probe outcome entry.
 | `503` | `mixer_probe_cancelled` | An in-flight probe was cancelled. |
 | `504` | `mixer_probe_timeout` | The read or metadata analysis exceeded its deadline. |
 
+### Read a Mixer Target's status without testing its providers
+
+Get the playlist scope revision from `GET /api/v1/playlist/analytics`. With `playlist.read`, send that revision as
+`If-Match` to `GET /api/v1/playlist/analytics/{target_id}/mixer-status`. The result compares configured Live channels,
+retained origin tests, and the saved output catalogue without contacting providers. See
+[Mixer Status API](operator/playlist-analytics.md#get-apiv1playlistanalyticstarget_idmixer-status) for fields, expiry, and errors.
+
 ## Example 11: Dry-run a filter expression against a target
 
 ```bash

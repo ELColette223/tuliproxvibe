@@ -85,6 +85,31 @@ An overview table summarizes metrics across every configured target:
 
 ---
 
+### 2.6 Mixer Status: Live channels and recommended servers
+
+Select a Mixer Target, then open **Mixer status**. A Target with `mix: {}` still offers this view; an ordinary Target
+named `mix` does not. **Back to stats** returns to the same selected Target.
+
+- The channel list follows the configured Live mix. Filter by channel, category, or Input, and expand a row for each
+  origin's configured priority, exact stream ID, last test, bandwidth and bitrate in Mbps, and time to first byte in ms.
+- **Published** means the saved Xtream catalogue (or M3U if the Target has no Xtream output) has a matching Live row
+  with the same name and exact Input/stream ID. This is not proof that a client is playing it. A missing, unreadable,
+  or unsupported catalogue is shown separately. With no configured Live mix, the view shows the saved Live count if
+  available and does not invent origin groups for those channels.
+- **Recommended** means the best fresh Good or Acceptable origin for that channel, in that order. Ties keep the
+  configured priority. An Input in maintenance is not recommended, and a disabled Target has no recommendations.
+  A missing measurement, unknown bitrate or failed test does not mean the channel is offline.
+- **Servers in this Mixer** counts the channels each Input contributes to, is recommended for, has a recent failure
+  on, or has no recent test for. The totals describe only the selected Mixer and do not rank servers globally.
+
+The last verified test per origin is retained in bounded memory, including typed failures. A bandwidth sample expires
+60 seconds after it was taken; reusing it from cache or refreshing the view does not extend that time. Expired results
+remain visible as historical observations, but cannot influence recommendations. A restart, a Sources reload or cache
+eviction clears the affected observations. The status store is separate from the player's existing fallback cache.
+
+**Refresh status** reads the latest results only. To obtain another measurement, use **Test channel** in
+[Mixer checkout](mixer-checkout.md). Opening or refreshing Status neither contacts a provider nor updates the playlist.
+
 ## 3. Status Classification Rules
 
 Each target displays one of four operational status badges:
@@ -128,6 +153,23 @@ Returns summary analytics, next scheduled update times, and execution details fo
 
 - **Permission**: `playlist.read`
 - **Response**: JSON array wrapped in `{"targets": [...]}`. Targets without prior updates return `analytics: null`.
+  `is_mixer` identifies Mixer Targets independently of the saved analytics; the response carries the playlist scope
+  revision in `X-Tuliprox-Playlist-Scope-Revision`.
+
+### `GET /api/v1/playlist/analytics/{target_id}/mixer-status`
+
+In authenticated mode, requires `playlist.read`. Send the playlist scope revision from analytics in `If-Match`.
+The read-only, `no-store` response contains `target_id`, `target_name`, `enabled`, `published_live_count` (or `null`),
+`channels`, and `servers`. Each origin has `input`, the exact `stream_id`, a maintenance flag, and `last_test`
+(`null`, or an object with `finished_at_ms`, `valid_for_ms`, and exactly one of `measurement` and `failure`).
+Rates are in bits/s, latency is in ms, and wall timestamps are Unix milliseconds. `valid_for_ms` is the remaining
+monotonic lifetime when the response is generated; zero means the retained test is expired. `recommended_origin`
+and `published_origin` are zero-based indexes into that channel's `origins` array or `null`. An eligible measurement
+has a one-based `rank`. No upstream URLs, credentials, or provider response bodies are included.
+
+Returns `404` for an unknown or non-Mixer Target, `428` without `If-Match`, and `412` if the scope is stale or Sources
+change during the read. `503` means the bounded catalogue scan is busy; retry the request. This route does not run
+probes, allocate provider connections, write playlists or change playback precedence.
 
 ### `GET /api/v1/playlist/analytics/{target_id}/unmapped.csv`
 

@@ -224,6 +224,260 @@ async fn playlist_analytics_lists_all_targets_with_analytics_and_schedules() {
 }
 
 #[tokio::test]
+async fn mixer_status_requires_playlist_read_and_does_not_select_another_target() {
+    use shared::{model::MixerTargetDto, utils::HEADER_PLAYLIST_SCOPE_REVISION};
+    let fixture = setup_fixture().await;
+    let mut sources = (*fixture._app_state.app_config.sources.load_full()).clone();
+    sources.target_mixes.insert("target-beta".into(), MixerTargetDto::default());
+    let revision = sources.playlist_update_scope().revision();
+    fixture._app_state.app_config.sources.store(Arc::new(sources));
+
+    let response = fixture.get("/playlist/analytics").await;
+    assert_eq!(response.headers().get(HEADER_PLAYLIST_SCOPE_REVISION).unwrap(), revision.as_str());
+    let analytics: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(analytics["targets"][0]["is_mixer"], false);
+    assert_eq!(analytics["targets"][1]["is_mixer"], true, "an empty Mixer is still a Mixer");
+
+    let get = |id, bearer, scope: Option<&str>| {
+        let mut request = Request::builder().method("GET").uri(format!("/playlist/analytics/{id}/mixer-status"));
+        if let Some(bearer) = bearer {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+        }
+        if let Some(scope) = scope {
+            request = request.header(header::IF_MATCH, scope);
+        }
+        fixture.router.clone().oneshot(request.body(Body::empty()).unwrap())
+    };
+    assert_eq!(get(2, None, Some(&revision)).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(get(2, Some(&fixture.epg_only), Some(&revision)).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(get(2, Some(&fixture.reader), None).await.unwrap().status(), StatusCode::PRECONDITION_REQUIRED);
+    assert_eq!(get(2, Some(&fixture.reader), Some("old")).await.unwrap().status(), StatusCode::PRECONDITION_FAILED);
+    assert_eq!(get(1, Some(&fixture.reader), Some(&revision)).await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert_eq!(get(99, Some(&fixture.reader), Some(&revision)).await.unwrap().status(), StatusCode::NOT_FOUND);
+    let response = get(2, Some(&fixture.reader), Some(&revision)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let status: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(status["target_id"], 2);
+    assert_eq!(status["channels"], serde_json::json!([]));
+    assert_eq!(status["published_live_count"], serde_json::Value::Null);
+    assert_eq!(fixture._app_state.active_provider.get_provider_connections_count(), 0);
+    let beta_path =
+        crate::repository::get_target_storage_path(&fixture._app_state.app_config.config.load(), "target-beta")
+            .unwrap();
+    assert_eq!(std::fs::read_dir(beta_path).unwrap().count(), 0, "viewing status does not write a catalogue");
+}
+
+#[tokio::test]
+async fn mixer_status_ranks_only_fresh_sustainable_origins_of_the_selected_mixer() {
+    use crate::api::model::{MixerProbeFailure, MixerProbeObservation, MixerProbeOutcome};
+    use shared::model::{MixerCategoryDto, MixerLiveCandidateDto, MixerLiveChannelDto, MixerTargetDto};
+    use std::time::Duration;
+    use tokio::time::Instant;
+    use tuliprox_core::MixerProbeMeasurement;
+
+    let fixture = setup_fixture().await;
+    let state = &fixture._app_state;
+    let origin = |input: &str| MixerLiveCandidateDto { input: input.into(), stream_id: "007".into() };
+    let candidates = ["in-a", "in-b", "in-c", "in-expired", "in-unknown"].map(origin);
+    let mut sources = (*state.app_config.sources.load_full()).clone();
+    let target_beta = Arc::clone(&sources.sources[0].targets[1]);
+    let target_gamma = Arc::clone(&sources.sources[0].targets[2]);
+    sources.sources[0].targets.truncate(1);
+    let inputs = candidates.iter().map(|candidate| candidate.input.clone()).collect::<Vec<_>>();
+    sources.sources.push(ConfigSource { inputs: inputs.clone(), targets: vec![target_beta] });
+    sources.sources.push(ConfigSource { inputs, targets: vec![target_gamma] });
+    sources.target_mixes.insert(
+        "target-beta".into(),
+        MixerTargetDto {
+            live: vec![MixerLiveChannelDto { name: "News".into(), candidates: candidates.to_vec() }],
+            categories: vec![MixerCategoryDto { name: "Local news".into(), channels: vec!["News".into()] }],
+        },
+    );
+    sources.target_mixes.insert(
+        "target-gamma".into(),
+        MixerTargetDto {
+            live: vec![MixerLiveChannelDto { name: "Sports".into(), candidates: vec![candidates[0].clone()] }],
+            categories: vec![],
+        },
+    );
+    let sources = Arc::new(sources);
+    state.app_config.sources.store(sources.clone());
+    let now = Instant::now();
+    let measured = |bits, required, elapsed| MixerProbeOutcome::Measured {
+        sample: MixerProbeMeasurement { throughput_bps: bits, required_bitrate_bps: required, ttff_ms: 21 },
+        measured_at_ms: 40,
+        measured_at: now - Duration::from_secs(elapsed),
+        cached: false,
+        bitrate_estimated: false,
+    };
+    let record = |source_index, origin: &MixerLiveCandidateDto, outcome| {
+        state
+            .mixer_measurements
+            .begin_observation(&sources, source_index, &origin.input, &origin.stream_id)
+            .finish(MixerProbeObservation { finished_at_ms: 100, finished_at: now, outcome });
+    };
+    record(1, &candidates[0], measured(1_000_000, Some(1_000_000), 0));
+    record(1, &candidates[1], measured(2_000_000, Some(1_000_000), 0));
+    record(
+        1,
+        &candidates[2],
+        MixerProbeOutcome::Failed(MixerProbeFailure {
+            code: "mixer_probe_upstream_status",
+            stage: Some("http"),
+            upstream_status: Some(404),
+            redirect_reason: None,
+        }),
+    );
+    record(1, &candidates[3], measured(9_000_000, Some(1_000_000), 65));
+    record(1, &candidates[4], measured(7_000_000, None, 0));
+    record(2, &candidates[0], measured(7_000_000, Some(1_000_000), 0));
+
+    let revision = sources.playlist_update_scope().revision();
+    for (id, expected_channel, expected_best) in [(2, "News", 1), (3, "Sports", 0)] {
+        let request = Request::builder()
+            .uri(format!("/playlist/analytics/{id}/mixer-status"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", fixture.reader))
+            .header(header::IF_MATCH, &revision)
+            .body(Body::empty())
+            .unwrap();
+        let response = fixture.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let status: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let channels = status["channels"].as_array().unwrap();
+        assert_eq!(channels.len(), 1);
+        let channel = &channels[0];
+        assert_eq!(channel["name"], expected_channel);
+        assert_eq!(channel["recommended_origin"], expected_best);
+        assert_eq!(channel["publication"], "no_catalog");
+        if id == 2 {
+            assert_eq!(channel["categories"], serde_json::json!(["Local news"]));
+            assert_eq!(channel["sustainable_origins"], 2);
+            assert_eq!(channel["origins"][2]["last_test"]["failure"]["upstream_status"], 404);
+            assert_eq!(channel["origins"][3]["last_test"]["valid_for_ms"], 0);
+            assert_eq!(channel["origins"][4]["last_test"]["measurement"]["qos"], serde_json::Value::Null);
+            assert_eq!(status["servers"][0]["input"], "in-b");
+            assert_eq!(status["servers"][0]["recommended_channels"], 1);
+        } else {
+            assert_eq!(channel["origins"].as_array().unwrap().len(), 1);
+            assert_eq!(channel["origins"][0]["last_test"]["measurement"]["throughput_bps"], 7_000_000);
+        }
+        assert!(!String::from_utf8_lossy(&bytes).contains("://"));
+    }
+    assert_eq!(state.active_provider.get_provider_connections_count(), 0);
+}
+
+#[tokio::test]
+async fn mixer_status_matches_only_the_selected_targets_saved_live_origin() {
+    use crate::repository::{m3u_get_file_path_for_db, xtream_get_file_path, xtream_get_storage_path, BPlusTree};
+    use shared::model::{
+        M3uPlaylistItem, MixerLiveCandidateDto, MixerLiveChannelDto, MixerTargetDto, PlaylistItem, PlaylistItemHeader,
+        PlaylistItemType, VirtualId, XtreamCluster, XtreamPlaylistItem,
+    };
+    let fixture = setup_fixture().await;
+    let state = &fixture._app_state;
+    let mut sources = (*state.app_config.sources.load_full()).clone();
+    let origin = MixerLiveCandidateDto { input: "input-a".into(), stream_id: "007".into() };
+    sources.sources[0].inputs = vec![origin.input.clone()];
+    for name in ["target-alpha", "target-beta"] {
+        sources.target_mixes.insert(
+            name.into(),
+            MixerTargetDto {
+                live: vec![MixerLiveChannelDto { name: "News".into(), candidates: vec![origin.clone()] }],
+                categories: vec![],
+            },
+        );
+    }
+    let revision = sources.playlist_update_scope().revision();
+    state.app_config.sources.store(Arc::new(sources));
+    let config = state.app_config.config.load_full();
+    let alpha = m3u_get_file_path_for_db(&crate::repository::get_target_storage_path(&config, "target-alpha").unwrap());
+    let beta = xtream_get_file_path(&xtream_get_storage_path(&config, "target-beta").unwrap(), XtreamCluster::Live);
+    std::fs::create_dir_all(alpha.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(beta.parent().unwrap()).unwrap();
+    let mut xtream = BPlusTree::new();
+    xtream.insert(
+        1_u32,
+        XtreamPlaylistItem::from(&PlaylistItem {
+            header: PlaylistItemHeader {
+                id: "7".into(),
+                input_stream_id: "7".into(),
+                input_name: origin.input.clone(),
+                name: "News".into(),
+                item_type: PlaylistItemType::Live,
+                xtream_cluster: XtreamCluster::Live,
+                ..Default::default()
+            },
+        }),
+    );
+    xtream.store(&beta).unwrap();
+    let mut m3u = BPlusTree::new();
+    m3u.insert(
+        1_u32,
+        M3uPlaylistItem {
+            virtual_id: VirtualId::new(1),
+            provider_id: "7".into(),
+            name: "News".into(),
+            chno: 1,
+            logo: "".into(),
+            logo_small: "".into(),
+            group: "Mixer".into(),
+            title: "News".into(),
+            parent_code: "".into(),
+            audio_track: "".into(),
+            time_shift: "".into(),
+            rec: "".into(),
+            url: "http://fixture.invalid/placeholder".into(),
+            epg_channel_id: None,
+            input_name: origin.input,
+            item_type: PlaylistItemType::Live,
+            t_stream_url: "".into(),
+            t_resource_url: None,
+            t_catchup_source: None,
+            t_catchup_mode: None,
+            source_ordinal: 0,
+            additional_properties: None,
+            input_stream_id: origin.stream_id,
+            upstream_user_agent: None,
+            input_url: "".into(),
+        },
+    );
+    m3u.store(&alpha).unwrap();
+    let status = |id| {
+        let request = Request::builder()
+            .uri(format!("/playlist/analytics/{id}/mixer-status"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", fixture.reader))
+            .header(header::IF_MATCH, &revision)
+            .body(Body::empty())
+            .unwrap();
+        let response = fixture.router.clone().oneshot(request);
+        async move {
+            let response = response.await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("fixture.invalid"));
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        }
+    };
+    let first = status(1).await;
+    assert_eq!(first["published_live_count"], 1);
+    assert_eq!(first["channels"][0]["publication"], "published");
+    assert_eq!(first["channels"][0]["published_origin"], 0);
+    let second = status(2).await;
+    assert_eq!(second["published_live_count"], 1);
+    assert_eq!(second["channels"][0]["publication"], "no_matching_row", "007 is not 7");
+    assert!(second["channels"][0]["published_origin"].is_null());
+
+    std::fs::write(&beta, b"invalid catalogue").unwrap();
+    let unavailable = status(2).await;
+    assert_eq!(unavailable["channels"][0]["publication"], "unavailable");
+    assert!(unavailable["published_live_count"].is_null());
+    assert_eq!(state.active_provider.get_provider_connections_count(), 0);
+}
+
+#[tokio::test]
 async fn unmapped_csv_endpoint_returns_200_with_headers_and_body() {
     let fixture = setup_fixture().await;
     let response = fixture.get("/playlist/analytics/1/unmapped.csv").await;

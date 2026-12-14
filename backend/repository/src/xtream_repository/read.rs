@@ -316,13 +316,20 @@ pub async fn iter_raw_xtream_target_playlist(
     target: &ConfigTarget,
     cluster: XtreamCluster,
 ) -> Option<LockedReceiverStream<Result<XtreamPlaylistItem, TuliproxError>>> {
-    let config = app_config.config.load();
-    let storage_path = xtream_get_storage_path(&config, target.name.as_str())?;
-    let xtream_path = xtream_get_file_path(&storage_path, cluster);
+    try_iter_saved_xtream_target(app_config, target, cluster).await.ok().flatten()
+}
 
-    // Xtream partitions by cluster at the file level, so every item in this
-    // database already belongs to `cluster` and no per-item filter is needed.
-    iter_raw_playlist::<Xtream, u32, _>(app_config, &xtream_path, |_| true).await
+/// Read only the saved output, distinguishing a missing database from an unreadable one.
+pub async fn try_iter_saved_xtream_target(
+    app_config: &AppConfig,
+    target: &ConfigTarget,
+    cluster: XtreamCluster,
+) -> io::Result<Option<LockedReceiverStream<Result<XtreamPlaylistItem, TuliproxError>>>> {
+    let config = app_config.config.load_full();
+    let storage_path = xtream_get_storage_path(&config, &target.name)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "invalid target storage path"))?;
+    let path = xtream_get_file_path(&storage_path, cluster);
+    try_iter_raw_playlist::<Xtream, u32, _>(app_config, &path, |_| true).await
 }
 
 pub async fn iter_raw_xtream_input_playlist(

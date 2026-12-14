@@ -84,6 +84,8 @@ pub struct TargetAnalyticsEntryDto {
     pub target_id: u16,
     pub name: String,
     #[serde(default)]
+    pub is_mixer: bool,
+    #[serde(default)]
     pub outputs: Vec<TargetType>,
     #[serde(default)]
     pub next_scheduled: Option<i64>,
@@ -100,6 +102,12 @@ pub struct TargetAnalyticsResponseDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_analytics_without_the_mixer_flag_remains_compatible() {
+        let entry: TargetAnalyticsEntryDto = serde_json::from_str(r#"{"target_id":4,"name":"mix"}"#).unwrap();
+        assert!(!entry.is_mixer, "name alone must not expose Mixer status");
+    }
 
     #[test]
     fn test_target_analytics_dto_serde_round_trip() {
@@ -148,6 +156,7 @@ mod tests {
             targets: vec![TargetAnalyticsEntryDto {
                 target_id: 1,
                 name: "Main Target".to_string(),
+                is_mixer: false,
                 outputs: vec![TargetType::M3u, TargetType::Xtream],
                 next_scheduled: Some(1_700_003_600),
                 analytics: Some(dto),

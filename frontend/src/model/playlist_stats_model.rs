@@ -43,6 +43,7 @@ pub fn t_fmt_split(
 pub struct UiTargetAnalyticsEntry {
     pub target_id: u16,
     pub name: String,
+    pub is_mixer: bool,
     pub outputs: Rc<Vec<TargetType>>,
     pub next_scheduled: Option<i64>,
     pub analytics: Option<Rc<TargetAnalyticsDto>>,
@@ -54,6 +55,7 @@ impl From<TargetAnalyticsEntryDto> for UiTargetAnalyticsEntry {
         Self {
             target_id: dto.target_id,
             name: dto.name,
+            is_mixer: dto.is_mixer,
             outputs: Rc::new(dto.outputs),
             next_scheduled: dto.next_scheduled,
             analytics,
@@ -438,6 +440,7 @@ mod tests {
         let t1 = Rc::new(UiTargetAnalyticsEntry::from(TargetAnalyticsEntryDto {
             target_id: 1,
             name: "Target 1 (No Analytics)".into(),
+            is_mixer: false,
             outputs: Vec::new(),
             next_scheduled: None,
             analytics: None,
@@ -445,6 +448,7 @@ mod tests {
         let t2 = Rc::new(UiTargetAnalyticsEntry::from(TargetAnalyticsEntryDto {
             target_id: 2,
             name: "Target 2 (Has Analytics)".into(),
+            is_mixer: false,
             outputs: Vec::new(),
             next_scheduled: None,
             analytics: Some(make_test_analytics(true, None)),
@@ -452,6 +456,7 @@ mod tests {
         let t3 = Rc::new(UiTargetAnalyticsEntry::from(TargetAnalyticsEntryDto {
             target_id: 3,
             name: "Target 3 (Has Analytics)".into(),
+            is_mixer: false,
             outputs: Vec::new(),
             next_scheduled: None,
             analytics: Some(make_test_analytics(true, None)),
