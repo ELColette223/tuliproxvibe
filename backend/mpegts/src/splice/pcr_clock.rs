@@ -1,9 +1,28 @@
-use crate::{packet::TsPacket, transport_stream_buffer::decode_pcr};
+use crate::{
+    packet::{TsPacket, TS_PACKET_SIZE},
+    transport_stream_buffer::decode_pcr,
+};
 use std::time::Duration;
 
 pub(crate) const PCR_HZ: u64 = 27_000_000;
 /// PCR wraps at 2^33 * 300.
 pub(crate) const PCR_MODULUS: u64 = (1 << 33) * 300;
+
+pub(super) fn packet_pcr(packet: TsPacket<'_>) -> Option<u64> {
+    if !packet.has_pcr() {
+        return None;
+    }
+    // A declared adaptation length that overruns the packet would let bytes outside the
+    // field masquerade as a PCR. `has_pcr` already requires room for the six PCR bytes.
+    if packet.adaptation_len()? > TS_PACKET_SIZE - 5 {
+        return None;
+    }
+    let pcr_bytes = packet.0.get(6..12)?;
+    let ext = (u16::from(pcr_bytes[4] & 1) << 8) | u16::from(pcr_bytes[5]);
+    (ext <= 299).then(|| decode_pcr(pcr_bytes))
+}
+
+pub(super) fn pcr_delta(last: u64, next: u64) -> u64 { (next + PCR_MODULUS - last) % PCR_MODULUS }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PcrProgress {
@@ -38,25 +57,15 @@ impl PcrClock {
 
     /// Observes one packet. If it carries a PCR on the bound PID, advances or resets the clock.
     pub(crate) fn observe(&mut self, packet: TsPacket<'_>) -> PcrProgress {
-        if !packet.has_pcr() {
-            return PcrProgress::None;
-        }
-        let Some(pcr_bytes) = packet.0.get(6..12) else {
-            return PcrProgress::None;
-        };
-        let pcr_ext = (u16::from(pcr_bytes[4] & 1) << 8) | u16::from(pcr_bytes[5]);
-        if pcr_ext > 299 {
-            return PcrProgress::None;
-        }
+        let Some(pcr) = packet_pcr(packet) else { return PcrProgress::None };
         let pid = packet.pid();
         if *self.pcr_pid.get_or_insert(pid) != pid {
             return PcrProgress::None;
         }
-        let pcr = decode_pcr(pcr_bytes);
         let Some(last) = self.last_pcr.replace(pcr) else {
             return PcrProgress::First { pcr };
         };
-        let delta = (pcr + PCR_MODULUS - last) % PCR_MODULUS;
+        let delta = pcr_delta(last, pcr);
         if packet.discontinuity() || delta > PCR_HZ {
             // A jump forward or backward, or an explicit discontinuity flag, resets the timeline.
             self.media_time = Duration::ZERO;
