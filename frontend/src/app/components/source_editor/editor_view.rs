@@ -3331,8 +3331,8 @@ mod tests {
             live: vec![shared::model::MixerLiveChannelDto {
                 name: "Esporte".into(),
                 candidates: vec![
-                    shared::model::MixerLiveCandidateDto { input: "server-a".into(), stream_id: "1".into() },
                     shared::model::MixerLiveCandidateDto { input: "server-b".into(), stream_id: "1".into() },
+                    shared::model::MixerLiveCandidateDto { input: "server-a".into(), stream_id: "1".into() },
                 ],
             }],
             ..selection.initial_mixer.clone()
@@ -3353,7 +3353,7 @@ mod tests {
         assert!(mix_source.mixers.is_empty(), "nothing is stored between the Inputs and the Target");
         assert_eq!(mix_source.targets.len(), 1);
         let mix_target = &mix_source.targets[0];
-        assert_eq!(mix_target.mix.as_ref().unwrap().live[0].name, "Esporte");
+        assert_eq!(mix_target.mix.as_ref().unwrap().live, reviewed.live, "save uses the reviewed origin priority");
         assert_eq!(mix_target.output.len(), 1);
         let tv_source =
             saved.sources.iter().find(|source| source.targets.iter().any(|target| target.name == "tv")).unwrap();

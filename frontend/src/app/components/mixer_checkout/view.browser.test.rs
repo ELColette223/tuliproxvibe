@@ -14,7 +14,10 @@ use shared::model::{
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::wasm_bindgen_test;
-use web_sys::{Element, Event, EventInit, HtmlElement, HtmlInputElement, HtmlSelectElement, MouseEvent};
+use web_sys::{
+    Element, Event, EventInit, HtmlElement, HtmlInputElement, HtmlSelectElement, KeyboardEvent, KeyboardEventInit,
+    MouseEvent,
+};
 use yew::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
@@ -22,7 +25,10 @@ let originalFetch;
 let originalLanguage;
 let originalToken;
 let requests;
+let catalogInputs;
+let catalogRows;
 let probeGate;
+let aborts;
 let saveRequests;
 let configReads;
 let equalConfigRefreshes;
@@ -32,7 +38,9 @@ export function startMixerMock(config, token, saveStatus) {
     originalToken = localStorage.getItem('tuliprox.token');
     requests = [];
     catalogInputs = [];
+    catalogRows = 1;
     probeGate = null;
+    aborts = 0;
     saveRequests = [];
     configReads = 0;
     equalConfigRefreshes = 0;
@@ -82,13 +90,23 @@ export function startMixerMock(config, token, saveStatus) {
                 if (request.headers.get('Authorization') !== 'Bearer ' + token ||
                     request.headers.get('If-Match') !== 'playlist-r2' ||
                     Object.keys(body).sort().join(',') !== 'input,source_index,stream_id' ||
-                    body.source_index !== 1 || body.input !== 'input-a' || body.stream_id !== 'stable-007') {
+                    body.source_index !== 1 || ![
+                        'input-a:stable-007', 'input-b:stable-008', 'input-a:old-id'
+                    ].includes(`${body.input}:${body.stream_id}`)) {
                     throw new Error('Incorrect Mixer probe identity or precondition');
                 }
-                if (probeGate) await probeGate.promise;
+                if (probeGate) {
+                    const abort = () => { aborts++; };
+                    request.signal.addEventListener('abort', abort, {once: true});
+                    try { await probeGate.promise; }
+                    finally { request.signal.removeEventListener('abort', abort); }
+                }
+                if (body.input === 'input-b') {
+                    return json({error: 'mixer_probe_upstream_status', stage: 'http', upstream_status: 404}, {}, 502);
+                }
                 const cached = ++probes > 1;
                 return json({cached, measured_at_ms: 1700000000000, throughput_bps: 8000000,
-                    ttff_ms: 45, required_bitrate_bps: 128000});
+                    ttff_ms: 45, required_bitrate_bps: 128000, qos: 'good', bitrate_estimated: false});
             }
         }
         const expected = /\/api\/v1\/playlist\/live$/;
@@ -100,10 +118,20 @@ export function startMixerMock(config, token, saveStatus) {
         if (!['input-a', 'input-b'].includes(body.Input)) throw new Error('Expected a connected Input');
         const row = [123, 'provider-id', 'Provider News', 'Provider News', 'Group', '',
             'https://fixture.invalid/not-for-display', 'Live', 'Live', 1, 0, body.Input, body.Input === 'input-a' ? 'stable-007' : 'stable-008'];
-        return new Response(JSON.stringify([row]), {headers: {'Content-Type': 'application/json'}});
+        const rows = [row];
+        if (body.Input === 'input-a') {
+            for (let index = 1; index < catalogRows; index++) {
+                const title = `Browse fixture ${index}`;
+                rows.push([123 + index, 'provider-id', title, title, 'Group', '', row[6],
+                    'Live', 'Live', 1, 0, body.Input, `long-${index}`]);
+            }
+        }
+        return new Response(JSON.stringify(rows), {headers: {'Content-Type': 'application/json'}});
     };
 }
+export function setMixerCatalogRows(count) { catalogRows = count; }
 export function mixerRequests() { return requests.join(','); }
+export function mixerProbeAborts() { return aborts; }
 export function mixerCatalogInputs() { return catalogInputs.join(','); }
 export function mixerSaveRequests() { return JSON.stringify(saveRequests); }
 export function mixerConfigReads() { return configReads; }
@@ -142,8 +170,12 @@ export function stopMixerMock() {
 extern "C" {
     #[wasm_bindgen(js_name = startMixerMock)]
     fn start_mock(config: &str, token: &str, save_status: u16);
+    #[wasm_bindgen(js_name = setMixerCatalogRows)]
+    fn set_catalog_rows(count: u32);
     #[wasm_bindgen(js_name = mixerRequests)]
     fn requests() -> String;
+    #[wasm_bindgen(js_name = mixerProbeAborts)]
+    fn probe_aborts() -> u32;
     #[wasm_bindgen(js_name = mixerCatalogInputs)]
     fn catalog_inputs() -> String;
     #[wasm_bindgen(js_name = mixerSaveRequests)]
@@ -279,6 +311,8 @@ fn MixerHarness(props: &HarnessProps) -> Html {
 
 /// Ordinary Targets and Mixer Targets: both are Target blocks.
 const TARGET_BLOCKS: &str = ".tp__source-editor__block-Target, .tp__source-editor__block-TargetMixer";
+const NEWS_PROBE: &str = "#mixer-test-channel-panel [data-mixer-probe-input='input-a']";
+const NEWS_SECOND_PROBE: &str = "#mixer-test-channel-panel [data-mixer-probe-input='input-b']";
 
 fn canvas_wire_snapshot(canvas: &Element) -> Result<(Vec<String>, Vec<String>), JsValue> {
     let mut targets = Vec::new();
@@ -311,6 +345,17 @@ async fn wait_for(root: &Element, selector: &str) -> Result<Element, JsValue> {
 }
 
 async fn settle() { TimeoutFuture::new(0).await; }
+
+fn add_catalog_fixture_styles(root: &Element) -> Result<(), JsValue> {
+    let style = gloo_utils::document().create_element("style")?;
+    style.set_text_content(Some(concat!(
+        ".tp__mixer-input-catalog__viewport{height:160px;width:400px;overflow:auto}",
+        ".tp__mixer-input-catalog__rows{position:relative;margin:0;padding:0;list-style:none}",
+        ".tp__mixer-input-catalog__rows>li{position:absolute;inset-inline:0;block-size:var(--mixer-row-height)}",
+    )));
+    root.append_child(&style)?;
+    Ok(())
+}
 
 async fn double_click(root: &Element, selector: &str) -> Result<(), JsValue> {
     let element = wait_for(root, selector).await?.dyn_into::<HtmlElement>()?;
@@ -358,10 +403,10 @@ fn assert_reviewed_mixer_payload(payload: &serde_json::Value) {
     let mut reviewed = config.sources.sources[1].targets[0].mix.clone().unwrap();
     reviewed.live.push(shared::model::MixerLiveChannelDto {
         name: "News".into(),
-        candidates: vec![shared::model::MixerLiveCandidateDto {
-            input: "input-a".into(),
-            stream_id: "stable-007".into(),
-        }],
+        candidates: vec![
+            shared::model::MixerLiveCandidateDto { input: "input-a".into(), stream_id: "stable-007".into() },
+            shared::model::MixerLiveCandidateDto { input: "input-b".into(), stream_id: "stable-008".into() },
+        ],
     });
     reviewed
         .categories
@@ -418,8 +463,8 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     wait_for(root, ".tp__mixer-checkout-overlay [data-mixer-input='input-a']").await?;
     wait_for(root, ".tp__mixer-checkout-overlay [data-mixer-input='input-b']").await?;
     assert!(root.text_content().unwrap_or_default().contains("Keep this Target"));
-    assert_eq!(requests(), "", "opening checkout must not read catalogs until an Input column is selected");
-    assert_eq!(catalog_inputs(), "", "no catalog is fetched before choosing an Input column");
+    assert_eq!(catalog_inputs(), "", "opening checkout does not read catalogs");
+    assert!(!requests().contains("POST /api/v1/config/mixer/probe"));
     assert!(root.text_content().unwrap_or_default().contains("Preserve this other Target"));
     assert_eq!(
         canvas.query_selector_all(TARGET_BLOCKS)?.length(),
@@ -444,18 +489,46 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     if root.query_selector("#mixer-name")?.is_some() {
         input(root, "#mixer-name", "Local Mix").await?;
     }
-    click(root, "[data-mixer-input='input-a'] [data-mixer-action='load']").await?;
-    assert_eq!(catalog_inputs(), "input-a");
-    click(root, "[data-mixer-input='input-b'] [data-mixer-action='load']").await?;
-    assert_eq!(catalog_inputs(), "input-a,input-b", "both connected Sources have independent Live catalogs");
-    click(root, "[data-mixer-input='input-a'] [data-mixer-action='pick-origin']").await?;
+    assert!(
+        root.query_selector("#mixer-active-channel-name")?.is_none(),
+        "opening a saved channel is navigation, not rename"
+    );
     click(root, "[data-mixer-action='add-channel']").await?;
-    // The saved channel keeps position 0; the new channel is the next one.
-    input(root, "#mixer-channel-1", "News").await?;
-    click(root, "[data-mixer-action='add-candidate']:enabled").await?;
-    click(root, "[data-mixer-action='next']").await?;
-    assert!(root.query_selector("#mixer-assignment-0")?.is_some(), "Categories step should expose channel assignment");
+    input(root, "#mixer-active-channel-name", "News").await?;
+    click(root, "[data-mixer-action='search-channel']").await?;
+    let pick_a = "[data-mixer-input='input-a'] [data-mixer-stream-id='stable-007'][aria-disabled='false']";
+    let pick_b = "[data-mixer-input='input-b'] [data-mixer-stream-id='stable-008'][aria-disabled='false']";
+    wait_for(root, pick_a).await?;
+    wait_for(root, pick_b).await?;
+    assert_eq!(catalog_inputs(), "input-a,input-b", "the shared search opens both saved catalogs");
+    click(root, pick_b).await?;
+    click(root, pick_a).await?;
+    // Save must preserve the reviewed priority, not selection order.
+    let origins_toggle = wait_for(root, "[data-mixer-action='toggle-origins']").await?.dyn_into::<HtmlElement>()?;
+    if origins_toggle.offset_height() > 0 {
+        origins_toggle.click();
+        settle().await;
+    }
+    click(root, "[data-mixer-origin-input='input-a'] [data-mixer-action='move-origin-up']").await?;
+    let first = wait_for(root, ".tp__mixer-workspace__origins > li:first-child").await?;
+    assert_eq!(first.get_attribute("data-mixer-origin-input").as_deref(), Some("input-a"));
+    assert_eq!(wait_for(root, pick_a).await?.get_attribute("aria-pressed").as_deref(), Some("true"));
+    assert!(root.text_content().unwrap_or_default().contains("Selected sources: 2"));
+    input(root, "#mixer-catalog-search", "stable-007").await?;
+    assert!(root.query_selector(pick_b)?.is_none());
+    click(root, "[data-mixer-action='prev-channel']").await?;
+    assert_eq!(wait_for(root, pick_a).await?.get_attribute("aria-pressed").as_deref(), Some("false"));
+    click(root, "[data-mixer-action='next-channel']").await?;
+    assert_eq!(wait_for(root, pick_a).await?.get_attribute("aria-pressed").as_deref(), Some("true"));
+    assert_eq!(wait_for(root, "#mixer-catalog-search").await?.dyn_into::<HtmlInputElement>()?.value(), "stable-007");
+    assert!(root.query_selector("#mixer-active-channel-name")?.is_none(), "switching channels does not focus rename");
+    assert_eq!(catalog_inputs(), "input-a,input-b", "typing and switching channels reuse the same saved catalogs");
+    click(root, "[data-mixer-step='2']:enabled").await?;
+    assert_eq!(root.query_selector("[aria-current='step'] button[data-mixer-step='2']")?.is_some(), true);
+    assert!(!requests().contains("POST /api/v1/config/mixer/probe"), "navigating must not probe automatically");
+    click(root, "[data-mixer-step='1']:enabled").await?;
     click(root, "[data-mixer-action='add-category']").await?;
+    assert!(root.query_selector("#mixer-assignment-0")?.is_some(), "Categories step should expose channel assignment");
     input(root, "#mixer-category-0", "Favorites").await?;
     select(root, "#mixer-assignment-0", "News").await?;
     click(root, "[data-mixer-action='next']").await?;
@@ -472,6 +545,61 @@ async fn open_test_step(root: &Element) -> Result<(), JsValue> {
     click(root, "[data-mixer-action='back']").await?;
     assert!(root.query_selector("#mixer-assignment-0")?.is_some(), "category draft survives backward navigation");
     Ok(())
+}
+
+#[wasm_bindgen_test(async)]
+async fn mixer_checkout_browser_scrolls_the_entire_saved_catalog_and_keeps_its_place() -> Result<(), JsValue> {
+    start_mock("", "", 412);
+    let _mock = MockGuard;
+    set_catalog_rows(1001);
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle = yew::Renderer::<MixerHarness>::with_root(root.clone()).render();
+    let outcome = async {
+        double_click(&root, ".tp__source-editor__block-TargetMixer .tp__source-editor__block-content").await?;
+        // Trunk's SCSS is not part of the WASM test harness; model only the scroll geometry here.
+        add_catalog_fixture_styles(&root)?;
+        click(&root, "[data-mixer-action='open-catalogs']").await?;
+        let query = wait_for(&root, "#mixer-catalog-search").await?.dyn_into::<HtmlInputElement>()?;
+        assert!(query.value().is_empty());
+        let catalog =
+            wait_for(&root, "[data-mixer-input='input-a'] [data-mixer-catalog]").await?.dyn_into::<HtmlElement>()?;
+        assert!(catalog.query_selector("[data-mixer-stream-id='long-60']")?.is_none());
+        catalog.set_scroll_top(60 * 40);
+        catalog.dispatch_event(&Event::new("scroll")?)?;
+        let sixty_first = wait_for(&catalog, "[data-mixer-stream-id='long-60']").await?.dyn_into::<HtmlElement>()?;
+        sixty_first.focus()?;
+        let options = KeyboardEventInit::new();
+        options.set_key("End");
+        options.set_bubbles(true);
+        let end_key: Event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &options)?.into();
+        sixty_first.dispatch_event(&end_key)?;
+        let last = wait_for(&catalog, "[data-mixer-stream-id='long-1000']").await?.dyn_into::<HtmlElement>()?;
+        settle().await;
+        assert_eq!(
+            document.active_element().unwrap().get_attribute("data-mixer-stream-id").as_deref(),
+            Some("long-1000")
+        );
+        assert!(catalog.query_selector_all("[data-mixer-stream-id]")?.length() < 20);
+        last.click();
+        settle().await;
+        assert_eq!(last.get_attribute("aria-pressed").as_deref(), Some("true"));
+        let position = catalog.scroll_top();
+        click(&root, "[data-mixer-action='add-channel']").await?;
+        click(&root, "[data-mixer-action='prev-channel']").await?;
+        assert_eq!(catalog.scroll_top(), position);
+        assert!(query.value().is_empty());
+        assert_eq!(last.get_attribute("aria-pressed").as_deref(), Some("true"));
+        assert_eq!(catalog_inputs(), "input-a,input-b");
+        click(&root, "[data-mixer-action='cancel']").await?;
+        assert_eq!(save_requests(), "[]");
+        Ok(())
+    }
+    .await;
+    handle.destroy();
+    root.remove();
+    outcome
 }
 
 #[wasm_bindgen_test(async)]
@@ -600,7 +728,7 @@ async fn mixer_checkout_browser_previews_a_saved_live_candidate_without_testing_
     click(&root, "[data-mixer-action='cancel']").await?;
     wait_for(&root, ".tp__source-editor__block-TargetMixer").await?;
     assert!(root.query_selector("#mixer-name, .tp__mixer-checkout-overlay")?.is_none());
-    assert_eq!(requests(), "POST /api/v1/playlist/live");
+    assert_eq!(requests(), "POST /api/v1/playlist/live,POST /api/v1/playlist/live");
 
     handle.destroy();
     root.remove();
@@ -656,16 +784,17 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
         let probes = || requests().matches("POST /api/v1/config/mixer/probe").count();
         assert_eq!(requests().matches("POST /api/v1/config/sources").count(), 0);
         assert_eq!(probes(), 0, "entering Test or reloading config must not contact the origin");
-        click(&root, "[data-mixer-action='probe']:enabled").await?;
+        let news = wait_for(&root, NEWS_PROBE).await?;
+        click(&news, "[data-mixer-action='probe']:enabled").await?;
         let fresh_metrics = wait_for(&root, "[data-mixer-probe-metrics]").await?.text_content().unwrap_or_default();
-        for expected in ["New HTTP sample", "8000000 bps", "45 ms", "128000 bps"] {
+        for expected in ["New HTTP sample", "8 Mbps", "45 ms", "0.128 Mbps", "Good"] {
             assert!(fresh_metrics.contains(expected), "missing {expected} in {fresh_metrics}");
         }
         assert_eq!(probes(), 1);
         click(&root, "[data-mixer-action='retry-probe']:enabled").await?;
         let cached_metrics = wait_for(&root, "[data-mixer-probe-metrics]").await?.text_content().unwrap_or_default();
         assert!(cached_metrics.contains("Cached HTTP sample"), "missing cached marker in {cached_metrics}");
-        for expected in ["8000000 bps", "45 ms", "128000 bps"] {
+        for expected in ["8 Mbps", "45 ms", "0.128 Mbps", "Good"] {
             assert!(cached_metrics.contains(expected), "missing {expected} in {cached_metrics}");
         }
         assert_eq!(probes(), 2);
@@ -682,6 +811,56 @@ async fn mixer_checkout_browser_retries_the_exact_probe_and_displays_cached_metr
         assert_eq!(attempts.len(), 1, "explicit Save must emit exactly one Sources POST");
         assert_eq!(attempts[0]["revision"], "sources-r1");
         assert_reviewed_mixer_payload(&attempts[0]["body"]);
+        Ok(())
+    }
+    .await;
+    handle.destroy();
+    root.remove();
+    outcome
+}
+
+#[wasm_bindgen_test(async)]
+async fn mixer_checkout_browser_tests_a_channel_without_waiting_for_the_other_origins() -> Result<(), JsValue> {
+    let token = source_write_token("mixer-test", "mixer-test");
+    start_mock(&probe_config(true), &token, 200);
+    let _mock = MockGuard;
+    let document = gloo_utils::document();
+    let root = document.create_element("div")?;
+    document.body().ok_or_else(|| JsValue::from_str("missing body"))?.append_child(&root)?;
+    let handle =
+        yew::Renderer::<MixerHarness>::with_root_and_props(root.clone(), HarnessProps { authenticated: true }).render();
+    let outcome = async {
+        open_test_step(&root).await?;
+        defer_probe();
+        click(&root, "[data-mixer-action='probe-channel']:enabled").await?;
+        let probes = || requests().matches("POST /api/v1/config/mixer/probe").count();
+        for _ in 0..100 {
+            if probes() == 2 {
+                break;
+            }
+            TimeoutFuture::new(20).await;
+        }
+        assert_eq!(probes(), 2, "both independent inputs reach Fetch before either completes");
+        assert!(root.query_selector("[data-mixer-action='probe-channel']:disabled")?.is_some());
+        click(&root, ".tp__mixer-test__channels li:first-child button").await?;
+        assert_eq!(probes(), 2, "selecting a different test channel does not start work");
+        click(&root, "[data-mixer-action='probe-channel']:enabled").await?;
+        for _ in 0..100 {
+            if probes() == 3 {
+                break;
+            }
+            TimeoutFuture::new(20).await;
+        }
+        assert_eq!(probes(), 3, "a second channel may start while the previous one is held");
+        click(&root, ".tp__mixer-test__channels li:last-child button").await?;
+        resolve_probe();
+        let first = wait_for(&root, NEWS_PROBE).await?;
+        let second = wait_for(&root, NEWS_SECOND_PROBE).await?;
+        wait_for(&first, "[data-mixer-qos='good']").await?;
+        wait_for(&second, "[data-mixer-action='retry-probe']:enabled").await?;
+        assert!(second.text_content().unwrap_or_default().contains("HTTP 404"));
+        assert!(second.query_selector("[data-mixer-qos]")?.is_none(), "a failed sample has no quality grade");
+        assert_eq!(save_requests(), "[]");
         Ok(())
     }
     .await;
@@ -727,15 +906,21 @@ async fn mixer_checkout_browser_discards_pending_probe_when_another_tab_switches
     let outcome = async {
         open_test_step(&root).await?;
         defer_probe();
-        click(&root, "[data-mixer-action='probe']:enabled").await?;
-        wait_for(&root, "[data-mixer-action='probe']:disabled").await?;
+        let news = wait_for(&root, NEWS_PROBE).await?;
+        click(&news, "[data-mixer-action='probe']:enabled").await?;
+        wait_for(&news, "[data-mixer-action='probe']:disabled").await?;
         assert_eq!(requests().matches("POST /api/v1/config/mixer/probe").count(), 1);
         change_credential(&replacement);
-        // Invalidate the visible attempt while the old HTTP response is still pending.
-        let invalidated = wait_for(&root, ".tp__source-editor").await;
+        // The fetch must be aborted, not just ignored after resolving.
+        for _ in 0..100 {
+            if probe_aborts() == 1 {
+                break;
+            }
+            TimeoutFuture::new(20).await;
+        }
+        assert_eq!(probe_aborts(), 1);
         resolve_probe();
         settle().await;
-        invalidated?;
         assert!(root.query_selector("[data-mixer-probe-metrics], [data-mixer-action='retry-probe']")?.is_none());
         assert_eq!(requests().matches("POST /api/v1/config/mixer/probe").count(), 1);
         Ok(())

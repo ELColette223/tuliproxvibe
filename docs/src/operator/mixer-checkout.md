@@ -17,29 +17,46 @@ gets its filter, sort and mapping. The checkout itself edits only the mix.
 
 ## Review and save a draft in four steps
 
-1. **Channels**: Name the new Mixer and add a named channel. Existing Mixer names stay fixed to preserve legacy
-   bindings. Only Xtream and Xtream Batch inputs are offered. Each connected input has its own column and
-   saved Live catalog; open an input's list and pick a row to select the exact input and stream ID, then select
-   **Add selected candidate** on the draft channel. Catalogs load lazily and stay cached while the draft is open.
-   Candidates are listed in the order added; the exact input and stable stream ID identify each one. Two inputs may
-   carry the same ID without conflict. Remove an entry and add it again to change its position. An empty catalog and a
-   failed read are shown separately; retry a failed read without changing any playlist. A candidate may come from
-   another Source. When a saved Mixer has no `input_refs`, checkout also offers the registered Xtream or Xtream Batch
-   Inputs referenced by its saved candidates, as long as a Source still lists those Inputs. These extra columns do not
-   add canvas wires.
+Select any step in the header to open it directly. Opening **Test** does not run a probe and does not require a trip
+through **Categories**. **Confirmation** checks the whole draft first and returns you to the channel or category to fix
+if anything is incomplete. Navigation never writes configuration.
+
+1. **Channels**: Name a new Mixer Target. Use **Channel to edit** to search the final channels, the arrows beside
+   it to move to the previous or next channel, or **Add channel** to create one. **Rename** opens the name field
+   and the separate **Remove channel** action. Switching channels does not reset the catalog search or scroll position.
+   - **Open catalogs** reads the saved Live catalogs without a search. **Search all Inputs by title or stream ID**
+     filters all connected catalogs, including ones not yet open. **Find “channel name”** fills in the current final
+     channel's name to compare its versions. Scroll through every match or browse the full list with an empty search;
+     while a row is focused, use arrows, Page Up/Down, Home/End and Enter/Space.
+   - Up to three Input cards fit across the strip; scroll horizontally or use **Go to source** to jump to a card.
+     Each card shows its match count. Catalog reads never contact providers or update playlists. Empty catalogs,
+     no matches, denied reads, and failed reads have distinct states.
+   - Mark or unmark a stream to add or remove it immediately in the active channel's draft. A checkmark and number
+     show its priority. The adjacent **Sources** panel (expandable on narrow screens) shows only that channel's
+     sources. Use the arrows to change their order, or remove an entry directly. Stream identity is the exact
+     `(input, stream ID)` pair; identical titles or IDs from different Inputs remain separate.
 2. **Categories**: Optionally name a category and assign channels from the draft. If you go back and rename or remove
    an assigned channel, remove the obsolete reference and assign the current channel before advancing again.
-3. **Test**: No probe runs automatically. To measure one candidate, select **Test candidate**. This requires web
-   authentication, `SourceWrite`, and a current playlist scope revision. Results show measured bandwidth, required
-   bitrate (or **Unknown**), and time to first byte (TTFF). A fresh test measures bandwidth for 15 seconds after the first
-   byte, with a 40 MiB limit for the bandwidth read. A stream that ends or reaches that limit too soon yields no
-   measurement. **Cached HTTP sample** means the server reused the bandwidth and TTFF, not the bitrate probe.
-   Use **Retry** to repeat a probe; reload configuration if the scope is
-   stale. A change to the web credential invalidates in-flight results. For a connected Input in another Source,
-   checkout can use the Source named by the Input wire (`input_refs`) if it resolves in the server's current scope.
-   Without an unambiguous wire, checkout does not search other Sources for the probe; the candidate can still be reviewed
-   and saved without a measurement. This does not enable cross-Source playback fallback. **Review draft** does not save the
-   draft or change candidate priority. Leaving Test discards its results.
+3. **Test**: Select a final channel on the left (or from the selector on narrow screens), then choose **Test channel**.
+   The checkout queues its eligible origins together, with up to four requests running at a time and the normal
+   provider slot limits. **Test source** and **Retry** act on one row. You can switch channels and start another test
+   while the first runs. Each row finishes independently and stays in the configured priority order.
+   - Results show bandwidth and required bitrate in decimal **Mbps**, and time to first byte in **ms**. With a known
+     bitrate, **Insufficient** means below the required rate, **Acceptable** means at least that rate but less than
+     double, and **Good** means at least double. A bitrate may be marked **Estimated**. An unknown bitrate or a failed
+     request is not a QoS grade. **Cached HTTP sample** reuses bandwidth and TTFF, not the separate bitrate probe.
+   - Tests require web authentication, `SourceWrite`, and the current playlist scope revision. A connected Input in
+     another Source can be tested only when the saved wire resolves; checkout does not search for an alternative
+     Source. Leaving Test, closing checkout, or changing the credential or configuration snapshot stops outstanding
+     requests and clears their results. When the endpoint rejects the session or scope (`401`/`403`/`412`/`428`), the
+     origins still waiting are failed locally instead of repeating the same rejected request. Reload configuration if
+     the scope is stale.
+   - To match a Test result to its server log entry, look for `Mixer probe` and the Input name and stream ID. Successful
+     tests log at `info`; provider failures log at `warn` with the failing stage, any upstream HTTP status, and the
+     exact check that blocked a redirect. Expected rejections, such as a busy provider slot or a stale revision, log
+     at `debug`. The probe does not log provider addresses, credentials, or response bodies.
+   - See the [probe contract](../rest-api-cookbook.md#test-a-mixer-live-candidate) for sampling limits and error codes.
+     Testing is optional and does not reconfigure playback, update a playlist or save the draft.
 4. **Confirmation**: Review the Mixer name, channels, candidate priority, and categories. With `SourceWrite`, select
    **Save** to commit the definition, the Mixer wires, and the other pending canvas edits in one Sources save. This
    does not run a playlist update. **Back** retains the draft. **Close** or **Cancel** discards unconfirmed checkout
@@ -50,10 +67,10 @@ file revision is missing or already known to have changed, checkout does not sen
 server before the write, the server rejects the save with **HTTP 409 Conflict**. The draft stays unsaved; checkout does
 not retry with a newer revision. Reload configuration and review a new draft before saving.
 
-The picker only accepts rows of type `Live` in the Live catalog of the selected input with a nonblank stable stream
-ID. URLs, provider-ID fallbacks, and virtual IDs are not accepted. Changing inputs discards the previous picker
-selection, not the candidates already added to the draft. If the configured Inputs or the playlist scope revision
-changes while checkout is open, reopen the Mixer and review the draft before saving.
+The picker only accepts rows of type `Live` in the connected Input's saved Live catalog with a nonblank stable stream
+ID. URLs, provider-ID fallbacks, and virtual IDs are not accepted. Searching or switching channels does not remove any
+selected origins. If the configured Inputs or the playlist scope revision changes while checkout is open, reopen the
+Mixer and review the draft before saving.
 
 See the [Mixer configuration contract](../configuration/source.md#32-mixer-contract-mixers) for saved configuration
 and the [frontend implementation notes](../build-and-deploy.md#mixer-checkout-draft) for state and tests.

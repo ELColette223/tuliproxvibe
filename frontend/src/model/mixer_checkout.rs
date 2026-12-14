@@ -21,8 +21,6 @@ impl MixerCheckoutStep {
 /// Validation errors use zero-based positions in the current draft.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MixerCheckoutError {
-    #[error("Advance from the current step before opening a later step")]
-    StepNotReached,
     #[error("Live channel {channel} does not exist")]
     UnknownChannel { channel: usize },
     #[error("Live channel {channel} needs a name")]
@@ -230,10 +228,12 @@ impl MixerCheckoutDraft {
         Ok(MixerCheckoutSave { revision: revision.to_owned(), sources })
     }
 
-    /// Reopen an earlier step without changing selections or bypassing forward validation.
-    pub fn reopen(&mut self, step: MixerCheckoutStep) -> Result<MixerCheckoutStep, MixerCheckoutError> {
-        if step.index() > self.step.index() {
-            return Err(MixerCheckoutError::StepNotReached);
+    /// Browse any editing step. Entering Confirmation through the header still requires
+    /// a valid draft; browsing Test does not start a probe or validate unrelated channels.
+    pub fn open_step(&mut self, step: MixerCheckoutStep) -> Result<MixerCheckoutStep, MixerCheckoutError> {
+        if step == MixerCheckoutStep::Confirmation {
+            self.validate_channels()?;
+            self.validate_categories()?;
         }
         self.step = step;
         Ok(step)

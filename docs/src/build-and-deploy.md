@@ -121,40 +121,41 @@ discards the checkout. The returned `(BlockFormToken, BlockInstance)` commit tra
 `submit_canvas` and is applied with `apply_block_form` only when Sources accepts the save (after the POST succeeds, or
 at once for a setup draft). Only a never-saved Target also takes the checkout name. A Mixer saved by the previous format is a
 `BlockType::Mixer` block with `target_block: None`: it opens no checkout, cannot be duplicated, and is saved unchanged.
-The storage index identifies the Source holding the Target, not an owner in the canvas. The Mixer is a canvas node between servers and their destinations, never a Target: its wires do not replace
-Input → Target → Output connections. For a selected input, `PlaylistService::get_saved_live_input` reuses
-`POST /api/v1/playlist/live` with
-`PlaylistRequest::Input`, without Explorer overlays, VOD/Series reads, or a playlist update. Requests have a per-view
-generation so stale responses and picker actions cannot replace the current catalog. Reviewing a draft does not write
-configuration.
+The storage index identifies the Source holding the Target. `PlaylistService::get_saved_live_input` reuses
+`POST /api/v1/playlist/live` with `PlaylistRequest::Input`, without Explorer overlays, VOD/Series reads, or a playlist
+update. **Open catalogs**, individual opens or retries, and the global search share a three-request worker. A request
+is queued only once until it completes; responses from an invalidated scope cannot replace a new catalog.
 
-* Start with the selected Source's identity and allowed input names plus a `MixerDto`. Existing Mixer edits retain their
-  original name so Target bindings cannot be broken by renames; adding a Mixer starts with a blank name. The draft starts
-  at Channels.
-* To add a live candidate, pass `UiPlaylistItem.input_name` and `UiPlaylistItem.input_stream_id`, never the displayed
-  title or a target-side ID. Candidates stay in insertion order; the exact `(input, stream_id)` pair must be unique
-  within its channel. The stream ID must not be blank, and `prepare_save` checks Input registration. The draft's allowed
-  Inputs come from `mixer_checkout_inputs` in `editor_view.rs`: canvas connections first, then the Inputs of saved
-  candidates when the Mixer has no `input_refs`. Only a registered Xtream or Xtream Batch Input listed by a Source is
-  offered, so a media-server Input never reaches the checkout. This changes checkout columns, not the canvas graph.
-* `advance()` validates Channels before moving to Categories, and validates category references before moving to Test.
-  At least one live channel is required; each needs a nonblank name and at least one candidate. Categories are optional
-  and reference live channel names exactly.
-* **Test candidate** is optional and requires web authentication and `SourceWrite`. Only an explicit candidate action
-  calls `POST /api/v1/config/mixer/probe` with `source_index`, `input`, and `stream_id`. `probe_source_index` in
-  `frontend/src/app/components/mixer_checkout/state.rs` keeps the owner's index for its own Inputs; otherwise, it uses
-  the Source listing that Input at the unique matching `input_refs` Source key. If the wire is absent, stale, or
-  ambiguous, it leaves the original index unchanged without falling back to a global Input search. Its `If-Match` is
-  the **playlist scope revision** (`X-Tuliprox-Playlist-Scope-Revision`); a stale scope returns HTTP 412. The request
-  uses the exact web credential accepted by this tab. A storage change that invalidates the credential discards the
-  probe state; scope and credential checks reject late responses. The view shows translated failures, not raw server
-  errors.
+* The draft starts at Channels. A new Mixer has a blank name, and an existing Target is renamed in **Target options**.
+  The searchable selector and previous/next controls in `channels.rs` use checkout-local `ChannelId`s, independent
+  of display names. Normal selection leaves the search and catalog viewports alone; name editing opens on creation,
+  an explicit rename or a name validation error. Stream toggles check the catalog generation and active channel;
+  moving or removing an origin matches the exact `(input, stream ID)` pair on the active channel. New origins are
+  appended. Moving them changes only draft priority until the reviewed configuration is saved.
+* Back and Next remain, but any step in the header can open directly. Opening Test does not validate or measure the
+  draft; a requested probe checks only the selected origin. Entering Confirmation checks the whole draft, focuses the
+  offending field on error, and never calls Save. Zero channels are allowed; a channel that exists
+  needs a nonblank name and at least one origin. Category references match final channel names exactly.
+* **Test channel**, **Test source**, and **Retry** are explicit actions that call `POST /api/v1/config/mixer/probe`
+  per origin. `probes.rs` runs up to four requests at once and scopes the queue and Fetch abort signal to the Test step,
+  authenticated session and exact config snapshot. Once the endpoint rejects the session or scope
+  (`401`/`403`/`412`/`428`), that worker stops sending the requests still queued and fails them locally. `probes.rs`
+  also renders structured failures and the API's optional QoS classification, rather than inferring a class from
+  rounded display values. The route (`backend/app/src/api/endpoints/v1_api_config/mixer_probe.rs`, log target
+  `tuliprox::api::endpoints::v1_api_config::mixer_probe`) writes the [probe outcome](rest-api-cookbook.md#test-a-mixer-live-candidate).
+  `MixerProbeTransport` carries the static redirect detail with the error; the route logs it with the matching Input
+  and does not serialize it to the client. `state.rs` tracks attempts by Source, input, stream ID and playlist scope
+  revision: a late response cannot replace a newer retry,
+  and choosing a different channel does not cancel work.
+  `probe_source_index` keeps the owner's index when it lists the Input; otherwise it requires a unique saved `input_refs`
+  Source, with no global Input search. Each request requires `SourceWrite` and sends the **playlist scope revision**
+  (`X-Tuliprox-Playlist-Scope-Revision`) as `If-Match`.
 * **Review draft** advances to Confirmation through `continue_without_probe()`. It checks the draft without running
   a probe, requiring a successful result, or writing configuration. Leaving Test discards its results. `back()` retains
   the DTO. A channel edit returns to Channels and a category edit from Test returns to Categories. To edit from
   Confirmation, go back first.
-* **Save** is a separate Confirmation action gated by `SourceWrite`. `canvas_save_with_mixer` combines its reviewed
-  definition with the current graph, then the Source Editor sends one `ConfigService::save_sources` request with the
+* **Save** is a separate Confirmation action gated by `SourceWrite`. `mixer_target_save` combines the reviewed mix
+  with the current graph, then the Source Editor sends one `ConfigService::save_sources` request with the
   editor snapshot's **Source-file revision** in `If-Match` (`X-Tuliprox-Sources-Revision`). A missing or locally
   mismatched revision blocks the request. The server checks it under the Source write lock: a mismatch returns
   **HTTP 409 Conflict**, not the probe's 412; a missing `If-Match` returns HTTP 428. A rejected save leaves the draft
@@ -163,35 +164,16 @@ configuration.
   `Rc<AppConfigDto>`. `ConfigContext` must propagate a refreshed snapshot even if its values compare equal, so the
   view can check each revision against the right snapshot.
 
-Mixer canvas wiring is persisted by the same editor; the operator contract is
-[Mixer canvas wiring](configuration/source.md#mixer-canvas-wiring). `can_connect` in
-`frontend/src/app/components/source_editor/rules.rs` allows Xtream Input → Mixer, Mixer → Target, Input → Target, and
-Target → Output. `load_editor_graph` in `editor_view.rs` rebuilds Mixer wires from `input_refs` and `targets`; only
-Targets create Output blocks. It draws an Input → Mixer wire only for a registered Xtream or Xtream Batch Input.
-`persist_mixer_wires` saves `targets` and updates ordered `input_refs` through `mixer_input_refs_for_save` when the
-incoming connections or their order change. Untouched references retain their saved order. The save refuses any Mixer
-edge to a non-Target block and leaves the obsolete `mixers[].outputs` field untouched.
-`new_mixer_draft_id` gives every Mixer block without a saved definition, a palette block or a duplicate alike, an
-identity of its own. `persist_mixer_wires` never interprets this ID as a saved name or Source key. A duplicate can
-never overwrite the saved Mixer. An unreviewed new block requests checkout rather than an ordinary canvas save.
-The `loaded_mixers` snapshot maps the original canvas ID to the definition's Source index, Mixer name, and original
-incoming wires. `editor_state_to_sources_config` refuses to save if a loaded Mixer is missing, even when another block
-reuses its current canvas ID. Empty legacy Source keys do not redirect egress edits to another Source. The snapshot
-is not serialized. Mixer wires do not modify a Target definition or its legacy `mixer` field.
+For the current graph and runtime, see [Mixer Target (`targets[].mix`)](configuration/source.md#mixer-target-targetsmix).
+Intermediate Mixer-to-Target wires belong to the [previous format](configuration/source.md#mixer-canvas-wiring), not
+this checkout.
 
-A Mixer → Target wire is delivered at runtime, under the contract
-[Mixer feed delivery](configuration/source.md#mixer-feed-delivery). `process_source` in
-`backend/processing/src/processor/playlist/ingest/jobs.rs` loads the wired Mixers' Inputs from their persisted
-playlists (`mixer_feed_input_names` in `target.rs`). `prepare_playlist_for_target` in `target.rs` skips feeds a Target
-does not consume (`wired_mixer_feed_for_target`, `excluded_mixer_feeds`). `project_wired_mixer_live` selects and names
-Live rows before the pipeline; `execute_pipe_with_insertions` in `transform.rs` substitutes them for the feed's raw
-Live rows. `merge_wired_mixer_media` continues to group equivalent VOD and Series items after processing.
-
-The four-step checkout is `frontend/src/app/components/mixer_checkout/`; its per-input saved Live catalogs load lazily,
-cache per input for the draft, and cap rendered rows at 1,000. The model and unit tests are in
-`frontend/src/model/mixer_checkout.rs` and `frontend/src/model/mixer_checkout_tests.rs`. Run
-`bin/test.sh --locked -p frontend source_editor --lib` and `bin/test.sh --locked -p frontend mixer_checkout --lib`
-for native graph, checkout, and routing tests.
+The view and state are in `frontend/src/app/components/mixer_checkout/`. `CatalogMatches` builds a shared index
+into each saved catalog only when the query or catalog changes. `catalog_rows.rs` mounts the visible window and a
+small overscan, keeping an exact focused or pending row mounted for keyboard navigation. Its row height drives both
+CSS and offsets. `input_catalogs.rs` owns counts, compare search and horizontal source navigation. The draft model is
+`frontend/src/model/mixer_checkout.rs`. Run `bin/test.sh --locked -p frontend --lib source_editor` and
+`bin/test.sh --locked -p frontend --lib mixer` for native graph, checkout, and routing tests.
 
 ---
 

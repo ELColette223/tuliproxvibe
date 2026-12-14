@@ -1,13 +1,18 @@
+mod catalog_rows;
+mod channels;
 mod input_catalogs;
+mod probes;
 mod state;
 
 use self::{
-    input_catalogs::catalog_picker,
-    state::{source_choices, CheckoutIssue, CheckoutState, Edit, Navigation, ProbeFailure, ProbeStatus, SourceChoice},
+    channels::{channel_toolbar, origins_panel},
+    input_catalogs::{catalog_picker, CatalogActions},
+    probes::{probe_workspace, use_mixer_probe_worker},
+    state::{source_choices, CatalogRequest, CheckoutIssue, CheckoutState, Edit, FocusHint, Navigation, SourceChoice},
 };
 use crate::{
     app::{
-        components::{input::Input, Card, LoadingIndicator},
+        components::{input::Input, Card},
         context::ConfigContext,
     },
     hooks::use_service_context,
@@ -16,6 +21,11 @@ use crate::{
         mixer_checkout::{MixerCheckoutDraft, MixerCheckoutError, MixerCheckoutStep},
         t_fmt,
     },
+};
+use futures::{
+    channel::mpsc,
+    future::{AbortHandle, Abortable},
+    StreamExt,
 };
 use gloo_events::EventListener;
 use shared::model::{permission::Permission, AppConfigDto, MixerDto, MixerLiveCandidateDto};
@@ -42,11 +52,27 @@ pub(crate) struct MixerCheckoutProps {
 pub(crate) fn MixerCheckoutView(props: &MixerCheckoutProps) -> Html {
     let services = use_service_context();
     let credential_changed = use_force_update();
-    use_effect_with((), move |()| {
-        let listener = web_sys::window()
-            .map(|window| EventListener::new(&window, "storage", move |_| credential_changed.force_update()));
-        move || drop(listener)
-    });
+    {
+        let auth = services.auth.clone();
+        use_effect_with((), move |()| {
+            let listener = web_sys::window().map(|window| {
+                let changed = credential_changed.clone();
+                EventListener::new(&window, "storage", move |_| changed.force_update())
+            });
+            let (abort, registration) = AbortHandle::new_pair();
+            spawn_local(async move {
+                let mut on_identity = |_| {
+                    credential_changed.force_update();
+                    std::future::ready(())
+                };
+                let _ = Abortable::new(auth.identity_subscribe(&mut on_identity), registration).await;
+            });
+            move || {
+                abort.abort();
+                drop(listener);
+            }
+        });
+    }
     let config = use_context::<ConfigContext>().and_then(|ctx| ctx.config);
     let playlist_scope = config.as_ref().and_then(|snapshot| services.config.playlist_scope_for(snapshot));
     let sources_revision = config.as_ref().and_then(|snapshot| services.config.sources_revision_for(snapshot));
@@ -61,7 +87,8 @@ pub(crate) fn MixerCheckoutView(props: &MixerCheckoutProps) -> Html {
         && services.auth.is_authenticated()
         && crate::services::get_token()
             .is_some_and(|token| services.auth.token_is_current_authenticated_identity(&token));
-    html! { <Checkout source_index={props.source_index} is_existing={props.is_existing} initial_mixer={props.initial_mixer.clone()} connected_inputs={props.connected_inputs.clone()} mixer_id={props.mixer_id.clone()} target_block={props.target_block} {sources} {config} {playlist_scope} {sources_revision} {can_probe} {can_save}/> }
+    let auth_session = services.auth.session_generation();
+    html! { <Checkout source_index={props.source_index} is_existing={props.is_existing} initial_mixer={props.initial_mixer.clone()} connected_inputs={props.connected_inputs.clone()} mixer_id={props.mixer_id.clone()} target_block={props.target_block} {sources} {config} {playlist_scope} {sources_revision} {can_probe} {can_save} {auth_session}/> }
 }
 
 #[derive(Properties)]
@@ -78,6 +105,7 @@ struct CheckoutProps {
     sources_revision: Option<String>,
     can_probe: bool,
     can_save: bool,
+    auth_session: u64,
 }
 
 impl PartialEq for CheckoutProps {
@@ -99,6 +127,7 @@ impl PartialEq for CheckoutProps {
             && self.sources_revision == other.sources_revision
             && self.can_probe == other.can_probe
             && self.can_save == other.can_save
+            && self.auth_session == other.auth_session
     }
 }
 
@@ -132,51 +161,120 @@ fn Checkout(props: &CheckoutProps) -> Html {
     let changed = use_force_update();
     let is_saving = source_editor.as_ref().is_some_and(|editor| editor.saving_sources);
     let heading_ref = use_node_ref();
+    let channel_name_ref = use_node_ref();
+    let mixer_name_ref = use_node_ref();
+    let category_name_ref = use_node_ref();
+    let origins_panel_ref = use_node_ref();
+    let origins_expanded = use_state(|| false);
+    let catalog_search_ref = use_node_ref();
+    let catalog_rail_ref = use_node_ref();
+    let catalog_queue = use_mut_ref(|| None::<mpsc::UnboundedSender<CatalogRequest>>);
+    {
+        let state = state.clone();
+        let queue = catalog_queue.clone();
+        let playlist = services.playlist.clone();
+        let changed = changed.clone();
+        use_effect_with(scope, move |_| {
+            let (sender, requests) = mpsc::unbounded::<CatalogRequest>();
+            *queue.borrow_mut() = Some(sender);
+            // One worker per checkout: manual opens, retries, and a global search all share the limit.
+            let (abort, registration) = AbortHandle::new_pair();
+            let worker = requests.for_each_concurrent(3, move |request| {
+                let playlist = playlist.clone();
+                let state = state.clone();
+                let changed = changed.clone();
+                async move {
+                    if !state.borrow_mut().start_catalog_request(&request) {
+                        return;
+                    }
+                    let rows = playlist.get_saved_live_input(&request.input).await;
+                    if state.borrow_mut().complete_catalog(&request, rows) {
+                        changed.force_update();
+                    }
+                }
+            });
+            spawn_local(async move {
+                let _ = Abortable::new(worker, registration).await;
+            });
+            move || {
+                abort.abort();
+                queue.borrow_mut().take();
+            }
+        });
+    }
+    let registered_input = {
+        let config = props.config.clone();
+        move |input: &str| {
+            config.as_ref().is_some_and(|snapshot| {
+                snapshot.sources.inputs.iter().any(|entry| entry.input_type.is_xtream() && entry.name.as_ref() == input)
+            })
+        }
+    };
     {
         let state = state.clone();
         let changed = changed.clone();
+        let queue = catalog_queue.clone();
+        let connected_inputs = props.connected_inputs.clone();
+        let registered_input = registered_input.clone();
         use_effect_with((props.playlist_scope.clone(), props.sources_revision.clone(), props.can_probe), move |_| {
-            {
+            if let Some(queue) = queue.borrow().as_ref() {
                 let mut state = state.borrow_mut();
                 state.clear_input();
                 state.clear_probes();
+                for request in state.queue_requested_catalogs(&connected_inputs, registered_input) {
+                    let _ = queue.unbounded_send(request);
+                }
             }
             changed.force_update();
         });
     }
     let load_input = {
         let state = state.clone();
-        let issue = issue.clone();
         let changed = changed.clone();
-        let config = props.config.clone();
-        let playlist = services.playlist.clone();
+        let queue = catalog_queue.clone();
+        let registered_input = registered_input.clone();
         Callback::from(move |input: String| {
-            let registered = config.as_ref().is_some_and(|config| {
-                config.sources.inputs.iter().any(|entry| entry.input_type.is_xtream() && entry.name.as_ref() == input)
-            });
-            let request = state.borrow_mut().load_connected_catalog(&input, registered);
-            issue.set(None);
-            changed.force_update();
-            if let Some(request) = request {
-                let state = state.clone();
-                let changed = changed.clone();
-                let playlist = playlist.clone();
-                spawn_local(async move {
-                    let rows = playlist.get_saved_live_input(&request.input).await;
-                    if state.borrow_mut().complete_catalog(&request, rows) {
-                        changed.force_update();
-                    }
-                });
+            if let Some(queue) = queue.borrow().as_ref() {
+                let mut state = state.borrow_mut();
+                if let Some(request) = state.load_connected_catalog(&input, registered_input(&input)) {
+                    let _ = queue.unbounded_send(request);
+                }
+                changed.force_update();
             }
         })
     };
+    let queue_catalogs = {
+        let state = state.clone();
+        let changed = changed.clone();
+        let queue = catalog_queue.clone();
+        let inputs = props.connected_inputs.clone();
+        let registered_input = registered_input.clone();
+        Callback::from(move |query: Option<String>| {
+            let mut state = state.borrow_mut();
+            if let Some(query) = query {
+                state.set_catalog_query(query);
+            } else {
+                state.open_catalogs();
+            }
+            if let Some(queue) = queue.borrow().as_ref() {
+                for request in state.queue_requested_catalogs(&inputs, &registered_input) {
+                    let _ = queue.unbounded_send(request);
+                }
+            }
+            changed.force_update();
+        })
+    };
+    let search_catalogs = queue_catalogs.reform(Some);
+    let open_catalogs = queue_catalogs.reform(|()| None);
     let edit = {
         let state = state.clone();
         let issue = issue.clone();
         let changed = changed.clone();
         Callback::from(move |edit| {
-            issue.set(state.borrow_mut().edit(edit).err());
-            changed.force_update();
+            if !is_saving {
+                issue.set(state.borrow_mut().edit(edit).err());
+                changed.force_update();
+            }
         })
     };
     let navigate = {
@@ -184,80 +282,20 @@ fn Checkout(props: &CheckoutProps) -> Html {
         let issue = issue.clone();
         let changed = changed.clone();
         let save_issue = save_issue.clone();
+        let queue = catalog_queue.clone();
+        let inputs = props.connected_inputs.clone();
         Callback::from(move |navigation| {
             if !is_saving {
-                issue.set(state.borrow_mut().navigate(navigation).err());
+                let mut state = state.borrow_mut();
+                let result = state.navigate(navigation);
+                if let Some(queue) = queue.borrow().as_ref() {
+                    for request in state.queue_requested_catalogs(&inputs, &registered_input) {
+                        let _ = queue.unbounded_send(request);
+                    }
+                }
+                issue.set(result.err());
                 save_issue.set(None);
                 changed.force_update();
-            }
-        })
-    };
-    let pick_candidate = {
-        let state = state.clone();
-        let changed = changed.clone();
-        Callback::from(move |candidate: MixerLiveCandidateDto| {
-            state.borrow_mut().pick_candidate(&candidate);
-            changed.force_update();
-        })
-    };
-
-    let run_probe = {
-        let state = state.clone();
-        let changed = changed.clone();
-        let sources = sources.clone();
-        let services = services.clone();
-        let snapshot = props.config.clone();
-        let revision = props.playlist_scope.clone();
-        Callback::from(move |candidate: MixerLiveCandidateDto| {
-            let Some(snapshot) = snapshot.as_ref() else { return };
-            if !services.auth.has_permission(Permission::SourceWrite)
-                || !services.auth.is_authenticated()
-                || services.config.playlist_scope_for(snapshot) != revision
-            {
-                return;
-            }
-            let token = crate::services::get_token()
-                .filter(|token| services.auth.token_is_current_authenticated_identity(token));
-            let Some(token) = token else { return };
-            let attempt = state.borrow_mut().begin_probe(&candidate, revision.as_deref(), &sources);
-            if let Some(attempt) = attempt {
-                changed.force_update();
-                let state = state.clone();
-                let changed = changed.clone();
-                let services = services.clone();
-                let snapshot = snapshot.clone();
-                let session = services.auth.session_generation();
-                let expected_token = token.clone();
-                spawn_local(async move {
-                    let token_is_current = || {
-                        crate::services::get_token().as_deref() == Some(expected_token.as_str())
-                            && services.auth.token_is_current_authenticated_identity(&expected_token)
-                    };
-                    let current_scope =
-                        || services.config.playlist_scope_for(&snapshot).as_deref() == Some(attempt.revision.as_str());
-                    if services.auth.session_generation() != session || !token_is_current() || !current_scope() {
-                        let _ = state.borrow_mut().complete_probe(&attempt, Err(crate::error::Error::RequestError));
-                        changed.force_update();
-                        return;
-                    }
-                    let result = services
-                        .config
-                        .probe_mixer_candidate(
-                            attempt.source_index,
-                            &attempt.candidate,
-                            attempt.revision.clone(),
-                            expected_token.clone(),
-                        )
-                        .await;
-                    if services.auth.session_generation() == session && token_is_current() && current_scope() {
-                        if state.borrow_mut().complete_probe(&attempt, result) {
-                            changed.force_update();
-                        }
-                    } else {
-                        let _ = state.borrow_mut().complete_probe(&attempt, Err(crate::error::Error::RequestError));
-                        changed.force_update();
-                    }
-                });
             }
         })
     };
@@ -285,11 +323,55 @@ fn Checkout(props: &CheckoutProps) -> Html {
     };
 
     let step = state.borrow().draft().map_or(MixerCheckoutStep::Channels, MixerCheckoutDraft::step);
+    let run_probe = use_mixer_probe_worker(
+        state.clone(),
+        props.config.clone(),
+        props.playlist_scope.clone(),
+        sources.clone(),
+        step == MixerCheckoutStep::Test && props.can_probe && !is_saving,
+    );
+    let select_test_channel = {
+        let state = state.clone();
+        let changed = changed.clone();
+        Callback::from(move |id| {
+            state.borrow_mut().select_test_channel(id);
+            changed.force_update();
+        })
+    };
+    let editing_name = state.borrow().editing_channel_name();
+    let bad_field = issue.as_ref().and_then(CheckoutIssue::focus_hint);
     {
         let heading_ref = heading_ref.clone();
         use_effect_with(step, move |_| {
-            if let Some(heading) = heading_ref.cast::<web_sys::HtmlElement>() {
-                let _ = heading.focus();
+            if let Some(element) = heading_ref.cast::<web_sys::HtmlElement>() {
+                let _ = element.focus();
+            }
+        });
+    }
+    {
+        let heading_ref = heading_ref.clone();
+        let channel_name_ref = channel_name_ref.clone();
+        let mixer_name_ref = mixer_name_ref.clone();
+        let category_name_ref = category_name_ref.clone();
+        let catalog_search_ref = catalog_search_ref.clone();
+        let origins_panel_ref = origins_panel_ref.clone();
+        let origins_expanded = origins_expanded.clone();
+        let invalid_channel = bad_field.and_then(|_| state.borrow().active_channel().map(|(id, _)| id));
+        use_effect_with((step, editing_name, bad_field, invalid_channel), move |(_, editing_name, field, _)| {
+            let reference = match field {
+                Some(FocusHint::MixerName) => &mixer_name_ref,
+                Some(FocusHint::Channel) => &channel_name_ref,
+                Some(FocusHint::Catalog) => &catalog_search_ref,
+                Some(FocusHint::Origins) => {
+                    origins_expanded.set(true);
+                    &origins_panel_ref
+                }
+                Some(FocusHint::Category(_)) => &category_name_ref,
+                None if editing_name.is_some() => &channel_name_ref,
+                None => return,
+            };
+            if let Some(element) = reference.cast::<web_sys::HtmlElement>().or_else(|| heading_ref.cast()) {
+                let _ = element.focus();
             }
         });
     }
@@ -324,33 +406,38 @@ fn Checkout(props: &CheckoutProps) -> Html {
                     <ol>
                         { for MixerCheckoutStep::ORDER.into_iter().map(|item| html! {
                             <li aria-current={(item == step).then_some("step")}>
-                                if item.index() < step.index() {
-                                    {button("reopen-step", translate.t(step_key(item)), false, is_saving,
-                                        navigate.reform(move |_| Navigation::Reopen(item)))}
-                                } else {
+                                <button type="button" class="tp__text-button" data-mixer-step={item.index().to_string()}
+                                    disabled={is_saving || item == step} onclick={navigate.reform(move |_: MouseEvent| Navigation::Open(item))}>
                                     <span>{translate.t(step_key(item))}</span>
-                                }
+                                </button>
                             </li>
                         }) }
                     </ol>
                 </nav>
             </header>
             if let Some(draft) = draft {
-                <div class="tp__mixer-workspace__body" role="region" aria-labelledby="mixer-checkout-step" tabindex="0" key={step.index().to_string()}>
+                <div class={classes!("tp__mixer-workspace__body", (step == MixerCheckoutStep::Channels).then_some("tp__mixer-workspace__body--channels"))}
+                    role="region" aria-labelledby="mixer-checkout-step" tabindex="0" key={step.index().to_string()}>
                     <h3 id="mixer-checkout-step" tabindex="-1" ref={heading_ref}>{translate.t(step_key(step))}</h3>
                     { match step {
                         MixerCheckoutStep::Channels => html! {
                             <>
                                 if !props.is_existing {
                                     <Input name="mixer-name" label={translate.t("MIXER_CHECKOUT.MIXER_NAME")}
+                                        input_ref={mixer_name_ref.clone()}
                                         value={draft.mixer().name.clone()} on_change={edit.reform(Edit::MixerName)}/>
                                 }
-                                { catalog_picker(&translate, &state, &props.connected_inputs, &load_input, &pick_candidate) }
-                                { channels(&translate, draft.mixer(), &state, &edit) }
+                                { channel_toolbar(&translate, &state, &edit, &channel_name_ref) }
+                                <div class="tp__mixer-workspace__mixer-grid">
+                                    { origins_panel(&translate, &state, &edit, &origins_panel_ref, &origins_expanded) }
+                                    { catalog_picker(&translate, &state, &props.connected_inputs,
+                                        CatalogActions { load: &load_input, open_all: &open_catalogs, search: &search_catalogs, edit: &edit },
+                                        &catalog_search_ref, &catalog_rail_ref) }
+                                </div>
                             </>
                         },
-                        MixerCheckoutStep::Categories => categories(&translate, draft.mixer(), &edit),
-                        MixerCheckoutStep::Test => probe_candidates(&translate, draft.mixer(), &state, props, &run_probe),
+                        MixerCheckoutStep::Categories => categories(&translate, draft.mixer(), &edit, bad_field, &category_name_ref),
+                        MixerCheckoutStep::Test => probe_workspace(&translate, &state, props, &select_test_channel, &run_probe),
                         MixerCheckoutStep::Confirmation => confirmation(&translate, draft.mixer(), &state),
                     } }
                 </div>
@@ -413,62 +500,20 @@ fn select_field(
     }
 }
 
-fn channels(translate: &YewI18n, mixer: &MixerDto, state: &CheckoutState, edit: &Callback<Edit>) -> Html {
-    html! {
-        <>
-            <h4>{translate.t("LABEL.CHANNELS")}</h4>
-            <p class="tp__mixer-workspace__hint">{translate.t("MIXER_CHECKOUT.CANDIDATE_ORDER")}</p>
-            if mixer.live.is_empty() {
-                <p role="status">{translate.t("MIXER_CHECKOUT.NO_CHANNELS")}</p>
-            }
-            { for mixer.live.iter().enumerate().map(|(index, channel)| html! {
-                <article class="tp__mixer-workspace__channel">
-                    <Input name={format!("mixer-channel-{index}")} label={translate.t("MIXER_CHECKOUT.CHANNEL_NAME")}
-                        value={channel.name.clone()} on_change={edit.reform(move |name| Edit::ChannelName(index, name))}/>
-                    <ol class="tp__mixer-workspace__origins">
-                        { for channel.candidates.iter().enumerate().map(|(candidate_index, candidate)| html! {
-                            <li>
-                                <span>{candidate_text(state, candidate)}</span>
-                                { button("remove-candidate", translate.t("MIXER_CHECKOUT.REMOVE_CANDIDATE"), false, false,
-                                    edit.reform(move |_| Edit::RemoveCandidate(index, candidate_index))) }
-                            </li>
-                        }) }
-                    </ol>
-                    <div class="tp__form-page__toolbar">
-                        { state.active_catalog().and_then(|catalog| catalog.request.as_ref()).map(|request| {
-                            let generation = request.generation;
-                            let pair = state.picked_pair();
-                            let can_add = pair.is_some_and(|pair| !channel.candidates.contains(pair));
-                            let channel_name = if channel.name.trim().is_empty() {
-                                t_fmt(translate, "MIXER_CHECKOUT.UNNAMED_CHANNEL", &[("number", &(index + 1).to_string())])
-                            } else { channel.name.clone() };
-                            let title = t_fmt(translate, "MIXER_CHECKOUT.ADD_ORIGIN_TO", &[("channel", &channel_name)]);
-                            html! {
-                                <>
-                                    if let Some(pair) = pair {
-                                        <span class="tp__mixer-workspace__hint">{candidate_text(state, pair)}</span>
-                                    }
-                                    { button("add-candidate", title, false, !can_add, edit.reform(move |_| Edit::AddCandidate(index, generation))) }
-                                </>
-                            }
-                        }) }
-                        { button("remove-channel", translate.t("MIXER_CHECKOUT.REMOVE_CHANNEL"), false, false,
-                            edit.reform(move |_| Edit::RemoveChannel(index))) }
-                    </div>
-                </article>
-            }) }
-            { button("add-channel", translate.t("MIXER_CHECKOUT.ADD_CHANNEL"), false, false, edit.reform(|_| Edit::AddChannel)) }
-        </>
-    }
-}
-
-fn categories(translate: &YewI18n, mixer: &MixerDto, edit: &Callback<Edit>) -> Html {
+fn categories(
+    translate: &YewI18n,
+    mixer: &MixerDto,
+    edit: &Callback<Edit>,
+    focus: Option<FocusHint>,
+    name_ref: &NodeRef,
+) -> Html {
     html! {
         <>
             <p>{translate.t("MIXER_CHECKOUT.CATEGORIES_OPTIONAL")}</p>
             { for mixer.categories.iter().enumerate().map(|(index, category)| html! {
                 <Card>
                     <Input name={format!("mixer-category-{index}")} label={translate.t("MIXER_CHECKOUT.CATEGORY_NAME")}
+                        input_ref={(focus == Some(FocusHint::Category(index))).then(|| name_ref.clone())}
                         value={category.name.clone()} on_change={edit.reform(move |name| Edit::CategoryName(index, name))}/>
                     <ul>
                         { for category.channels.iter().enumerate().map(|(reference, name)| {
@@ -495,99 +540,6 @@ fn categories(translate: &YewI18n, mixer: &MixerDto, edit: &Callback<Edit>) -> H
             }) }
             { button("add-category", translate.t("MIXER_CHECKOUT.ADD_CATEGORY"), false, false, edit.reform(|_| Edit::AddCategory)) }
         </>
-    }
-}
-
-fn probe_candidates(
-    translate: &YewI18n,
-    mixer: &MixerDto,
-    state: &CheckoutState,
-    props: &CheckoutProps,
-    run: &Callback<MixerLiveCandidateDto>,
-) -> Html {
-    if mixer.live.iter().all(|channel| channel.candidates.is_empty()) {
-        return html! { <p role="status">{translate.t("MIXER_CHECKOUT.NOTHING_TO_TEST")}</p> };
-    }
-    if !props.can_probe {
-        return html! { <p role="status">{translate.t("MIXER_CHECKOUT.TEST_UNAVAILABLE")}</p> };
-    }
-    if props.playlist_scope.is_none() {
-        return html! { <p role="status">{translate.t("MIXER_CHECKOUT.PROBE_SCOPE")}</p> };
-    }
-    html! {
-        <>
-            <p>{translate.t("MIXER_CHECKOUT.PROBE_HINT")}</p>
-            { for mixer.live.iter().map(|channel| html! {
-                <Card>
-                    <h4>{&channel.name}</h4>
-                    <ol>
-                        { for channel.candidates.iter().map(|candidate| {
-                            let status = state.probe_status(candidate);
-                            let (action, key) = match status {
-                                ProbeStatus::Failed(_) | ProbeStatus::Ready(_) => ("retry-probe", "LABEL.RETRY"),
-                                _ => ("probe", "MIXER_CHECKOUT.PROBE_RUN"),
-                            };
-                            let candidate = candidate.clone();
-                            let label = candidate_text(state, &candidate);
-                            let available = state.can_test_candidate(&candidate, &props.sources);
-                            let onclick = run.reform(move |_| candidate.clone());
-                            html! {
-                                <li>
-                                    <p>{label}</p>
-                                    { probe_result(translate, status) }
-                                    if available {
-                                        { button(action, translate.t(key), false, state.probe_running(), onclick) }
-                                    } else {
-                                        <p class="tp__mixer-workspace__hint">{translate.t("MIXER_CHECKOUT.SAVE_WIRE_TO_TEST")}</p>
-                                    }
-                                </li>
-                            }
-                        }) }
-                    </ol>
-                </Card>
-            }) }
-        </>
-    }
-}
-
-fn probe_result(translate: &YewI18n, status: ProbeStatus) -> Html {
-    match status {
-        ProbeStatus::Idle => Html::default(),
-        ProbeStatus::Running => html! { <p role="status">{translate.t("LABEL.LOADING")}</p> },
-        ProbeStatus::Failed(failure) => {
-            let key = match failure {
-                ProbeFailure::StaleScope => "MIXER_CHECKOUT.PROBE_SCOPE",
-                ProbeFailure::Forbidden => "MIXER_CHECKOUT.TEST_UNAVAILABLE",
-                ProbeFailure::Failed => "MIXER_CHECKOUT.PROBE_FAILED",
-            };
-            html! { <p class="tp__input-error" role="alert">{translate.t(key)}</p> }
-        }
-        ProbeStatus::Ready(metrics) => {
-            let cache = if metrics.cached { "MIXER_CHECKOUT.PROBE_CACHED" } else { "MIXER_CHECKOUT.PROBE_FRESH" };
-            let bitrate = metrics
-                .required_bitrate_bps
-                .map_or_else(|| translate.t("MIXER_CHECKOUT.PROBE_BITRATE_UNKNOWN"), |value| format!("{value} bps"));
-            let measured_at = i64::try_from(metrics.measured_at_ms)
-                .ok()
-                .and_then(chrono::DateTime::from_timestamp_millis)
-                .map(|time| time.to_rfc3339());
-            html! {
-                <div data-mixer-probe-metrics="true" role="status">
-                    <p>{translate.t(cache)}
-                        if let Some(time) = measured_at {
-                            {" — "}<time datetime={time.clone()}>{time}</time>
-                        }
-                    </p>
-                    <dl>
-                        <dt>{translate.t("MIXER_CHECKOUT.PROBE_BANDWIDTH")}</dt>
-                        <dd>{format!("{} bps", metrics.throughput_bps)}</dd>
-                        <dt>{translate.t("MIXER_CHECKOUT.PROBE_BITRATE")}</dt><dd>{bitrate}</dd>
-                        <dt>{translate.t("MIXER_CHECKOUT.PROBE_TTFF")}</dt>
-                        <dd>{format!("{} ms", metrics.ttff_ms)}</dd>
-                    </dl>
-                </div>
-            }
-        }
     }
 }
 
@@ -652,7 +604,6 @@ fn issue_message(translate: &YewI18n, issue: &CheckoutIssue) -> String {
         CheckoutIssue::DuplicateChannelName(index) => numbered("MIXER_CHECKOUT.DUPLICATE_CHANNEL", *index),
         CheckoutIssue::MissingCategoryName(index) => numbered("MIXER_CHECKOUT.MISSING_CATEGORY_NAME", *index),
         CheckoutIssue::Draft(error) => match error {
-            MixerCheckoutError::StepNotReached => translate.t("MIXER_CHECKOUT.STEP_NOT_REACHED"),
             MixerCheckoutError::MissingChannelName { channel } => {
                 numbered("MIXER_CHECKOUT.MISSING_CHANNEL_NAME", *channel)
             }
@@ -695,6 +646,7 @@ mod tests {
             sources_revision: Some("sources-r1".into()),
             can_probe: true,
             can_save: true,
+            auth_session: 1,
         };
         let props = props_for(config.clone());
         let same_snapshot = props_for(config.clone());

@@ -614,19 +614,25 @@ impl ConfigService {
         source_index: usize,
         candidate: &shared::model::MixerLiveCandidateDto,
         revision: String,
-        authorization_token: String,
-    ) -> Result<MixerProbeMetrics, Error> {
+        authorization_token: &str,
+        signal: &web_sys::AbortSignal,
+    ) -> Result<MixerProbeMetrics, MixerProbeFailure> {
         let endpoint = concat_path_leading_slash(&self.config_path, "mixer/probe");
         let payload = MixerProbeRequest { source_index, input: &candidate.input, stream_id: &candidate.stream_id };
         // Pin the bearer checked by the checkout instead of using a token from another tab.
-        let headers = [
-            (HEADER_IF_MATCH.to_string(), revision),
-            ("Authorization".into(), format!("Bearer {authorization_token}")),
-        ];
-        request_post_meta(&endpoint, payload, None, None, Some(&headers), &[])
-            .await?
-            .body
-            .ok_or(Error::DeserializeError)
+        let response = gloo_net::http::Request::post(&endpoint)
+            .header(HEADER_IF_MATCH, &revision)
+            .header("Authorization", &format!("Bearer {authorization_token}"))
+            .header("Accept", "application/json")
+            .abort_signal(Some(signal))
+            .json(&payload)
+            .map_err(|_| MixerProbeFailure::Failed)?
+            .send()
+            .await
+            .map_err(|_| MixerProbeFailure::Failed)?;
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        decode_mixer_probe(status, &body)
     }
 
     pub async fn save_sources(&self, dto: SourcesConfigDto, revision: Option<String>) -> Result<Option<String>, Error> {

@@ -1375,8 +1375,8 @@ sources:
 `mixers` is a source-local `source.yml` setting. It records named live mixes, their ordered input/stream candidates,
 and custom categories without replacing a Target's output configuration. The legacy Target `mixer` setting selects a
 Mixer by name and is separate from [Mixer canvas wiring](#mixer-canvas-wiring).
-The [Mixer checkout](../operator/mixer-checkout.md) edits a local draft; only **Save** changes saved settings and only an
-explicit **Test candidate** action runs the probe.
+The [Mixer checkout](../operator/mixer-checkout.md) edits a local draft; only **Save** changes saved settings. Testing
+one origin or a channel's origins is explicit and does not write the draft.
 
 ```yaml
 sources:
