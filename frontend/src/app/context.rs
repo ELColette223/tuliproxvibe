@@ -218,6 +218,8 @@ mod tests {
             throughput_bps: 8_000_000,
             ttff_ms: 45,
             required_bitrate_bps: Some(128_000),
+            qos: Some(crate::services::MixerProbeQos::Good),
+            bitrate_estimated: false,
         }
     }
 

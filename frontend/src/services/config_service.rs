@@ -55,6 +55,148 @@ pub(crate) struct MixerProbeMetrics {
     pub throughput_bps: u64,
     pub ttff_ms: u64,
     pub required_bitrate_bps: Option<u64>,
+    #[serde(default)]
+    pub qos: Option<MixerProbeQos>,
+    #[serde(default)]
+    pub bitrate_estimated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MixerProbeQos {
+    Insufficient,
+    Acceptable,
+    Good,
+}
+
+/// Translate a typed diagnostic without displaying raw upstream or gateway bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MixerProbeFailure {
+    StaleScope,
+    Forbidden,
+    MissingCandidate,
+    Busy,
+    Unavailable,
+    Timeout,
+    RedirectRejected(Option<MixerProbeRedirectReason>),
+    UpstreamRequest,
+    UpstreamStatus(u16),
+    IncompleteSample,
+    Metadata,
+    MetadataTimeout,
+    MetadataRedirectRejected(Option<MixerProbeRedirectReason>),
+    MetadataUpstreamRequest,
+    MetadataUpstreamStatus(u16),
+    MetadataIncompleteSample,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MixerProbeRedirectReason {
+    LimitOrLoop,
+    InvalidLocation,
+    DestinationPolicy,
+}
+
+#[derive(serde::Deserialize)]
+struct MixerProbeErrorBody {
+    error: String,
+    stage: Option<String>,
+    upstream_status: Option<u16>,
+    redirect_reason: Option<String>,
+}
+
+fn decode_mixer_probe(status: u16, body: &str) -> Result<MixerProbeMetrics, MixerProbeFailure> {
+    use MixerProbeFailure as Failure;
+    match status {
+        200 => return serde_json::from_str(body).map_err(|_| Failure::Failed),
+        401 | 403 => return Err(Failure::Forbidden),
+        404 => return Err(Failure::MissingCandidate),
+        412 | 428 => return Err(Failure::StaleScope),
+        429 => return Err(Failure::Busy),
+        _ => {}
+    }
+    let body = serde_json::from_str::<MixerProbeErrorBody>(body).ok();
+    let reason = body.as_ref().map(|body| body.error.as_str());
+    let metadata = body.as_ref().and_then(|body| body.stage.as_deref()) == Some("metadata");
+    let upstream = body.as_ref().and_then(|body| body.upstream_status.filter(|code| (100..=599).contains(code)));
+    let redirect_reason = match body.as_ref().and_then(|body| body.redirect_reason.as_deref()) {
+        Some("limit_or_loop") => Some(MixerProbeRedirectReason::LimitOrLoop),
+        Some("invalid_location") => Some(MixerProbeRedirectReason::InvalidLocation),
+        Some("destination_policy") => Some(MixerProbeRedirectReason::DestinationPolicy),
+        _ => None,
+    };
+    Err(match (status, reason, metadata) {
+        (503, Some("mixer_probe_cancelled"), _) => Failure::Cancelled,
+        (503, _, _) => Failure::Unavailable,
+        (504, Some("mixer_probe_timeout"), true) => Failure::MetadataTimeout,
+        (504, _, _) => Failure::Timeout,
+        (502, Some("mixer_probe_redirect_rejected"), true) => Failure::MetadataRedirectRejected(redirect_reason),
+        (502, Some("mixer_probe_redirect_rejected"), false) => Failure::RedirectRejected(redirect_reason),
+        (502, Some("mixer_probe_upstream_status"), true) => {
+            upstream.map_or(Failure::MetadataUpstreamRequest, Failure::MetadataUpstreamStatus)
+        }
+        (502, Some("mixer_probe_upstream_status"), false) => {
+            upstream.map_or(Failure::UpstreamRequest, Failure::UpstreamStatus)
+        }
+        (502, Some("mixer_probe_upstream_request"), true) => Failure::MetadataUpstreamRequest,
+        (502, Some("mixer_probe_upstream_request"), false) => Failure::UpstreamRequest,
+        (502, Some("mixer_probe_incomplete_sample"), true) => Failure::MetadataIncompleteSample,
+        (502, Some("mixer_probe_incomplete_sample"), false) => Failure::IncompleteSample,
+        (502, Some("mixer_probe_ffprobe"), _) => Failure::Metadata,
+        _ => Failure::Failed,
+    })
+}
+
+#[cfg(test)]
+mod mixer_probe_response_tests {
+    use super::*;
+
+    #[test]
+    fn mixer_probe_metadata_status_retains_stage_and_original_code() {
+        assert_eq!(
+            decode_mixer_probe(
+                502,
+                r#"{"error":"mixer_probe_upstream_status","stage":"metadata","upstream_status":404}"#
+            ),
+            Err(MixerProbeFailure::MetadataUpstreamStatus(404))
+        );
+        assert_eq!(decode_mixer_probe(404, ""), Err(MixerProbeFailure::MissingCandidate));
+        assert_eq!(
+            decode_mixer_probe(502, r#"{"error":"mixer_probe_redirect_rejected","stage":"metadata"}"#),
+            Err(MixerProbeFailure::MetadataRedirectRejected(None))
+        );
+        assert_eq!(
+            decode_mixer_probe(
+                502,
+                r#"{"error":"mixer_probe_redirect_rejected","stage":"http","redirect_reason":"limit_or_loop"}"#,
+            ),
+            Err(MixerProbeFailure::RedirectRejected(Some(MixerProbeRedirectReason::LimitOrLoop)))
+        );
+        assert_eq!(
+            decode_mixer_probe(
+                502,
+                r#"{"error":"mixer_probe_redirect_rejected","stage":"http","redirect_reason":"private upstream string"}"#,
+            ),
+            Err(MixerProbeFailure::RedirectRejected(None))
+        );
+    }
+
+    #[test]
+    fn mixer_probe_response_decodes_stage_and_status_without_upstream_text() {
+        assert_eq!(
+            decode_mixer_probe(502, r#"{"error":"mixer_probe_upstream_status","stage":"http","upstream_status":403}"#),
+            Err(MixerProbeFailure::UpstreamStatus(403))
+        );
+        assert_eq!(
+            decode_mixer_probe(504, r#"{"error":"mixer_probe_timeout","stage":"metadata"}"#),
+            Err(MixerProbeFailure::MetadataTimeout)
+        );
+        assert_eq!(decode_mixer_probe(502, r#"{"error":"private upstream body"}"#), Err(MixerProbeFailure::Failed));
+        assert_eq!(decode_mixer_probe(429, ""), Err(MixerProbeFailure::Busy));
+        assert_eq!(decode_mixer_probe(412, ""), Err(MixerProbeFailure::StaleScope));
+    }
 }
 
 #[derive(Debug, serde::Serialize)]
