@@ -1494,9 +1494,12 @@ sources:
   list only Xtream and Xtream Batch Inputs (`Mixer Target '<name>' accepts only Xtream inputs, but '<input>' is not
   one`). The Target can be saved before any Input is connected. A Mixer saved by the previous format never feeds a
   Mixer Target, even if its `targets` still names it.
-* **Live:** each channel under `mix.live` publishes one row under its configured name, taken from the first candidate
-  in order that the Target processed. A channel with no available candidate is not published. With no configured
-  channels, the Live groups pass through unchanged.
+* **Live:** each channel under `mix.live` publishes one row under its configured name in the Target's `Mixer` Live
+  category. The selected row comes from the first configured candidate that the Target processed. The name and group
+  are set on the projected copy; its Input and stream ID remain unchanged. An ordinary Target sharing that Input still
+  reads its own groups, channels and virtual IDs. An Update that selects only the Mixer does not publish to that
+  ordinary Target. A channel with no available candidate is skipped. With no configured channels, the Live groups pass
+  through unchanged. Saving Sources alone does not replace the last published playlist.
 * **Movies and Series:** equivalent items are collapsed to the first Input's item, as for the legacy binding.
 * **Source Editor:** the **Mixer** tile under Targets adds a Mixer Target. Only the Xtream input tile connects to it,
   and it connects to Output blocks like any Target. Double-click it to open the

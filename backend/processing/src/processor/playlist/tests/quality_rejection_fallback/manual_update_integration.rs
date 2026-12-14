@@ -325,6 +325,128 @@ async fn mixer_target_publishes_each_mix_channel_from_its_first_available_origin
     );
 }
 
+/// Updating a Mixer cannot publish to a different Target merely because it shares the Input.
+#[tokio::test]
+async fn mixer_target_selective_xtream_update_keeps_the_other_publication_intact() {
+    use shared::model::{MixerLiveCandidateDto, MixerLiveChannelDto, MixerTargetDto};
+    use tuliprox_repository::{
+        build_input_storage_path, get_target_id_mapping_file, get_target_storage_path, xtream_get_file_path,
+    };
+
+    for (process_parallel, disk_based_processing, reverse_sources) in [(false, false, false), (true, true, true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = processing_context(temp.path());
+        let config = Config { process_parallel, disk_based_processing, ..(*ctx.config.config.load_full()).clone() };
+        ctx.config.config.store(Arc::new(config));
+        let input = test_input(
+            "http://127.0.0.1:0",
+            ConfigInputUpdateQualityDto::default(),
+            3600,
+            &[XtreamCluster::Video, XtreamCluster::Series],
+        );
+        let groups = vec![
+            baseline_group_with_count(XtreamCluster::Live, 1, "Original news", 100, 1),
+            baseline_group_with_count(XtreamCluster::Live, 2, "Original sports", 200, 1),
+        ];
+        let (_, error) = tuliprox_repository::persist_input_playlist(&ctx.config, &input, groups).await;
+        assert!(error.is_none(), "could not seed the shared fixture Input: {error:?}");
+        seed_valid_cluster_cache(&ctx, &input).await;
+
+        let target = |id, name: &str| {
+            let mut target = xtream_target(false);
+            let inner = Arc::make_mut(&mut target);
+            inner.id = id;
+            inner.name = name.to_owned();
+            target
+        };
+        let ordinary = target(17, "ordinary-fixture");
+        let mixer = target(29, "mixer-fixture");
+        let source = |target: &Arc<ConfigTarget>| ConfigSource {
+            inputs: vec![input.name.clone()],
+            targets: vec![Arc::clone(target)],
+        };
+        let mut sources = vec![source(&mixer), source(&ordinary)];
+        if reverse_sources {
+            sources.reverse();
+        }
+        let inputs = vec![Arc::clone(&input)];
+        ctx.config.sources.store(Arc::new(SourcesConfig {
+            group_lookup: build_group_lookup(&inputs),
+            inputs,
+            sources,
+            target_mixes: HashMap::from([(mixer.name.clone(), MixerTargetDto::default())]),
+            ..Default::default()
+        }));
+
+        // Select by the snapshot's Target identity, never by which Input it happens to share.
+        let update = |selected: Option<&ConfigTarget>| {
+            let mut next = ctx.clone();
+            next.processed_inputs = Arc::default();
+            next.input_completions = Arc::default();
+            if let Some(selected) = selected {
+                next.user_targets = Arc::new(ProcessTargets {
+                    enabled: true,
+                    inputs: vec![input.id],
+                    targets: vec![selected.id],
+                    target_names: vec![selected.name.clone()],
+                });
+            }
+            async move {
+                let (_, errors) = process_sources(&next).await;
+                assert!(errors.is_empty(), "fixture Update must only use the saved Input: {errors:?}");
+            }
+        };
+        let config = ctx.config.config.load_full();
+        let publication_bytes = |target: &ConfigTarget| {
+            let storage = xtream_get_storage_path(&config, &target.name).unwrap();
+            let mapping = get_target_id_mapping_file(&get_target_storage_path(&config, &target.name).unwrap());
+            [get_live_cat_collection_path(&storage), xtream_get_file_path(&storage, XtreamCluster::Live), mapping]
+                .map(|path| std::fs::read(path).unwrap())
+        };
+        let input_storage = build_input_storage_path(&input.name, &config.storage_dir);
+        let raw = || std::fs::read(xtream_get_file_path(&input_storage, XtreamCluster::Live)).unwrap();
+        let original_input = raw();
+
+        update(None).await;
+        let original_ordinary = publication_bytes(&ordinary);
+        let original_mixer = publication_bytes(&mixer);
+        let mut changed = (*ctx.config.sources.load_full()).clone();
+        changed.target_mixes.get_mut(&mixer.name).unwrap().live.push(MixerLiveChannelDto {
+            name: "Final news".into(),
+            candidates: vec![MixerLiveCandidateDto { input: input.name.clone(), stream_id: "100".into() }],
+        });
+        ctx.config.sources.store(Arc::new(changed));
+        assert_eq!(publication_bytes(&mixer), original_mixer, "editing Sources alone does not publish");
+        assert_eq!(publication_bytes(&ordinary), original_ordinary);
+
+        update(Some(&mixer)).await;
+        assert_eq!(
+            publication_bytes(&ordinary),
+            original_ordinary,
+            "selective Mixer Update must not republish the ordinary Target"
+        );
+        assert_eq!(raw(), original_input, "publish only Target-owned rows, never projected rows in the shared Input");
+        let projected = load_xtream_target_storage(&ctx.config, &mixer).await.unwrap();
+        assert_eq!(projected.live.len(), 1);
+        let (_, row) = projected.live.iter().next().unwrap();
+        assert_eq!(row.name.as_ref(), "Final news");
+        assert_eq!(row.input_name, input.name);
+        assert_eq!(row.input_stream_id.as_ref(), "100");
+        let categories: serde_json::Value = serde_json::from_slice(&publication_bytes(&mixer)[0]).unwrap();
+        assert_eq!(categories[0]["category_name"], "Mixer", "the Xtream writer uses the projected item's group");
+        assert_eq!(row.title.as_ref(), "Final news");
+        assert_eq!(row.group.as_ref(), "Mixer");
+        let updated_mixer = publication_bytes(&mixer);
+
+        update(Some(&ordinary)).await;
+        assert_eq!(publication_bytes(&mixer), updated_mixer, "ordinary Update must not replace the Mixer output");
+        assert_eq!(raw(), original_input);
+        let published = load_xtream_target_storage(&ctx.config, &ordinary).await.unwrap();
+        let names: Vec<_> = published.live.iter().map(|(_, row)| (row.name.as_ref(), row.group.as_ref())).collect();
+        assert_eq!(names, [("Original news-0", "Original news"), ("Original sports-0", "Original sports")]);
+    }
+}
+
 /// A Mixer Target consumes only the Inputs of its own Source. A Mixer saved by the previous format that still
 /// names the Mixer Target in `targets` must not add another Source's Input to it.
 #[tokio::test]

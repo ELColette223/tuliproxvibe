@@ -370,6 +370,9 @@ pub(crate) fn mixer_live_catalog(
         .filter_map(|definition| {
             let mut item = resolve_mixer_live_candidates(source, definition).next().cloned()?;
             item.header.name = definition.name.as_str().intern();
+            item.header.title = Arc::clone(&item.header.name);
+            // Xtream derives categories from the row, not its enclosing PlaylistGroup.
+            item.header.group = "Mixer".intern();
             Some(item)
         })
         .collect::<Vec<_>>();

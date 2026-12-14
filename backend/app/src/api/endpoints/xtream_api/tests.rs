@@ -1,3 +1,4 @@
+mod mixer_publication;
 mod mixer_qos_fallback;
 mod vod_catchup;
 
