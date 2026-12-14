@@ -444,6 +444,7 @@ impl MixerHttpProbe {
             bytes_sampled,
             redirects_followed,
             measured_at_ms,
+            sampled_at: Instant::now(),
         })
     }
 }
@@ -463,6 +464,8 @@ pub struct MixerProbeResult {
     pub bytes_sampled: u64,
     pub redirects_followed: u16,
     pub measured_at_ms: u64,
+    /// End of the bandwidth read, on a monotonic clock. Kept across HTTP cache hits.
+    pub sampled_at: Instant,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1222,11 +1225,13 @@ mod tests {
     }
 
     pub(super) fn http_sample() -> MixerProbeResult {
+        static FIXTURE_SAMPLE_INSTANT: std::sync::OnceLock<tokio::time::Instant> = std::sync::OnceLock::new();
         MixerProbeResult {
             measurement: MixerProbeMeasurement { throughput_bps: 256_000, required_bitrate_bps: None, ttff_ms: 17 },
             bytes_sampled: 4096,
             redirects_followed: 0,
             measured_at_ms: 1000,
+            sampled_at: *std::sync::OnceLock::get_or_init(&FIXTURE_SAMPLE_INSTANT, tokio::time::Instant::now),
         }
     }
 
@@ -1272,6 +1277,7 @@ mod tests {
             bytes_sampled: 1_500_000,
             redirects_followed: 1,
             measured_at_ms: 1_000,
+            sampled_at: tokio::time::Instant::now(),
         };
         let video = json!({"codec_name": "h264"});
         let audio = json!({"codec_name": "aac"});
@@ -1303,6 +1309,7 @@ mod tests {
             bytes_sampled: 100,
             redirects_followed: 0,
             measured_at_ms: 1_000,
+            sampled_at: tokio::time::Instant::now(),
         };
         let zero = MixerFfprobeMetadata::from_probe_output(
             ProbeStreamStats { bitrate: Some(0), duration_secs: None },
@@ -1328,6 +1335,7 @@ mod tests {
             bytes_sampled: 1,
             redirects_followed: 0,
             measured_at_ms: 1,
+            sampled_at: tokio::time::Instant::now(),
         };
         let good = MixerProbeResult {
             measurement: MixerProbeMeasurement {
@@ -1354,6 +1362,7 @@ mod tests {
             bytes_sampled: 1_500_000,
             redirects_followed: 1,
             measured_at_ms: 1_000,
+            sampled_at: tokio::time::Instant::now(),
         };
         cache.insert("provider-a", "100", "live", result.clone());
 

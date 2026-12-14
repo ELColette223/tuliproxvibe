@@ -1452,6 +1452,12 @@ sessions do not trigger it. HTTP probe samples become playback measurements only
 and are held in a bounded in-memory cache for up to 60 seconds, scoped to the exact loaded Sources snapshot. The initial
 runtime implementation does not dynamically switch a stream after a successful playback begins.
 
+The Mixer status view uses a separate in-memory store of up to 256 observed candidates, scoped to that same snapshot
+and the exact `(source_index, input, stream_id)` identity. After catalogue validation, the probe registers an attempt
+and stores its typed failure or completed measurement. Responses from superseded attempts cannot replace newer results.
+The status store can retain an expired result for display, but never renews the bandwidth sample's monotonic lifetime
+on a cache hit. Recording status does not invalidate or extend the player's own fallback measurement.
+
 #### Mixer Target (`targets[].mix`)
 
 > Findable terms: Mixer Target, `mix`, Mixer tile, unified Inputs, Xtream Inputs, previous Mixer format.

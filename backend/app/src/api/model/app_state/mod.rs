@@ -35,7 +35,9 @@ mod test_support;
 mod tests;
 mod view;
 
-pub(crate) use self::mixer_measurements::MixerCandidateMeasurements;
+pub(crate) use self::mixer_measurements::{
+    MixerCandidateMeasurements, MixerProbeFailure, MixerProbeObservation, MixerProbeOutcome,
+};
 #[cfg(all(test, feature = "plugins"))]
 pub use self::test_support::create_test_plugin_system;
 #[cfg(test)]

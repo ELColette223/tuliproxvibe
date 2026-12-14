@@ -1,4 +1,4 @@
-use crate::api::model::AppState;
+use crate::api::model::{AppState, MixerProbeFailure, MixerProbeObservation, MixerProbeOutcome};
 use axum::{
     extract::State,
     http::{header, HeaderMap, StatusCode},
@@ -59,7 +59,7 @@ struct MixerProbeDiagnostic {
     redirect_detail: Option<MixerProbeRedirectFailure>,
 }
 
-pub(super) struct MixerProbeRouteError(StatusCode, Option<MixerProbeDiagnostic>);
+pub(super) struct MixerProbeRouteError(StatusCode, Option<MixerProbeDiagnostic>, Option<&'static str>);
 
 impl MixerProbeRouteError {
     fn code(status: StatusCode, error: &'static str) -> Self {
@@ -72,6 +72,7 @@ impl MixerProbeRouteError {
                 redirect_reason: None,
                 redirect_detail: None,
             }),
+            None,
         )
     }
 
@@ -108,7 +109,18 @@ impl MixerProbeRouteError {
         Self(
             status,
             Some(MixerProbeDiagnostic { error, stage: Some(stage), upstream_status, redirect_reason, redirect_detail }),
+            None,
         )
+    }
+
+    fn observed_failure(&self) -> MixerProbeFailure {
+        let diagnostic = self.1.as_ref();
+        MixerProbeFailure {
+            code: self.2.or_else(|| diagnostic.map(|d| d.error)).unwrap_or("mixer_probe_failed"),
+            stage: diagnostic.and_then(|d| d.stage),
+            upstream_status: diagnostic.and_then(|d| d.upstream_status),
+            redirect_reason: diagnostic.and_then(|d| d.redirect_reason),
+        }
     }
 }
 
@@ -117,7 +129,7 @@ impl From<StatusCode> for MixerProbeRouteError {
         if status == StatusCode::SERVICE_UNAVAILABLE {
             Self::code(status, "mixer_probe_unavailable")
         } else {
-            Self(status, None)
+            Self(status, None, None)
         }
     }
 }
@@ -158,7 +170,9 @@ impl<'a> ProbeLogIdentity<'a> {
 
     fn rejected(&self, level: Level, status: StatusCode, reason: &'static str) -> MixerProbeRouteError {
         log::log!(level, "Mixer probe rejected: {self} status={} reason={reason}", status.as_u16());
-        status.into()
+        let mut failure = MixerProbeRouteError::from(status);
+        failure.2 = Some(reason);
+        failure
     }
 }
 
@@ -211,6 +225,43 @@ pub(super) async fn probe_mixer_candidate(
     let Some((input, stream_id, has_direct_source)) = candidate else {
         return Err(identity.rejected(Level::Warn, StatusCode::NOT_FOUND, "candidate_not_in_catalog"));
     };
+    let attempt =
+        state.mixer_measurements.begin_observation(&sources, request.source_index, &input.name, &request.stream_id);
+    let result = run_probe(&state, &cache, &sources, &identity, &request, (&input, stream_id, has_direct_source)).await;
+    if Arc::ptr_eq(&sources, &state.app_config.sources.load_full()) {
+        let outcome = match &result {
+            Ok((response, measured_at)) => MixerProbeOutcome::Measured {
+                sample: tuliprox_core::MixerProbeMeasurement {
+                    throughput_bps: response.throughput_bps,
+                    required_bitrate_bps: response.required_bitrate_bps,
+                    ttff_ms: response.ttff_ms,
+                },
+                measured_at_ms: response.measured_at_ms,
+                measured_at: *measured_at,
+                cached: response.cached,
+                bitrate_estimated: response.bitrate_estimated,
+            },
+            Err(error) => MixerProbeOutcome::Failed(error.observed_failure()),
+        };
+        attempt.finish(MixerProbeObservation {
+            finished_at_ms: timestamp_ms(),
+            finished_at: tokio::time::Instant::now(),
+            outcome,
+        });
+    }
+    result.map(|(response, _)| Json(response))
+}
+
+fn timestamp_ms() -> u64 { u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default() }
+
+async fn run_probe(
+    state: &AppState,
+    cache: &MixerSharedProbeCache,
+    sources: &Arc<SourcesConfig>,
+    identity: &ProbeLogIdentity<'_>,
+    request: &MixerProbeRequest,
+    (input, stream_id, has_direct_source): (&ConfigInput, u32, bool),
+) -> Result<(MixerProbeResponse, tokio::time::Instant), MixerProbeRouteError> {
     let unavailable = |level, reason| identity.rejected(level, StatusCode::SERVICE_UNAVAILABLE, reason);
     if has_direct_source {
         return Err(unavailable(Level::Debug, "direct_source"));
@@ -218,7 +269,7 @@ pub(super) async fn probe_mixer_candidate(
     if state.maintenance.is_in_maintenance(&input.name) {
         return Err(unavailable(Level::Debug, "maintenance"));
     }
-    if !Arc::ptr_eq(&sources, &state.app_config.sources.load_full()) {
+    if !Arc::ptr_eq(sources, &state.app_config.sources.load_full()) {
         return Err(unavailable(Level::Debug, "stale_snapshot"));
     }
 
@@ -230,7 +281,7 @@ pub(super) async fn probe_mixer_candidate(
     if !input.headers.is_empty() {
         return Err(unavailable(Level::Warn, "custom_headers"));
     }
-    let admission = MixerProbeAdmission::acquire(&state.active_provider, &input).map_err(|err| match err {
+    let admission = MixerProbeAdmission::acquire(&state.active_provider, input).map_err(|err| match err {
         MixerProbeAdmissionError::Unavailable => {
             log::debug!("Mixer probe rejected: {identity} status=429 reason=no_free_slot");
             MixerProbeRouteError::code(StatusCode::TOO_MANY_REQUESTS, "mixer_probe_busy")
@@ -238,7 +289,7 @@ pub(super) async fn probe_mixer_candidate(
         MixerProbeAdmissionError::IneligibleInput => unavailable(Level::Warn, "ineligible_input"),
         MixerProbeAdmissionError::ProviderMismatch => unavailable(Level::Warn, "provider_mismatch"),
     })?;
-    let url = admitted_url(&input, admission.provider(), stream_id)
+    let url = admitted_url(input, admission.provider(), stream_id)
         .ok_or_else(|| unavailable(Level::Warn, "invalid_provider_route"))?;
     let user_agent = config.default_user_agent.as_deref().filter(|agent| !agent.is_empty());
     let mut profile = blake3::Hasher::new();
@@ -280,7 +331,7 @@ pub(super) async fn probe_mixer_candidate(
             .map_err(|_| identity.rejected(Level::Warn, StatusCode::INTERNAL_SERVER_ERROR, "invalid_user_agent"))?;
     }
     let context = MixerSharedCandidateTestContext {
-        now_ms: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default(),
+        now_ms: timestamp_ms(),
         analyze_duration: 1_000_000,
         probe_size: FFPROBE_BYTES,
         timeout_secs: 8,
@@ -291,7 +342,7 @@ pub(super) async fn probe_mixer_candidate(
         admission.register_transport().ok_or_else(|| unavailable(Level::Warn, "completion_unavailable"))?;
     // The awaited future owns both local response bodies. On request drop it
     // drops before completion, which in turn drops before the admission handle.
-    let result = http.test_candidate_shared(&cache, MixerTestCandidate { key, url }, context).await;
+    let result = http.test_candidate_shared(cache, MixerTestCandidate { key, url }, context).await;
     drop(completion);
     drop(admission);
 
@@ -311,19 +362,20 @@ pub(super) async fn probe_mixer_candidate(
                     redirect_reason: None,
                     redirect_detail: None,
                 }),
+                None,
             ),
         };
         if log::log_enabled!(Level::Warn) {
-            if let Some(line) = failure_log(&identity, &err) {
+            if let Some(line) = failure_log(identity, &err) {
                 warn!("{line}");
             }
         }
         err
     })?;
     let sample = result.enriched.http;
-    if Arc::ptr_eq(&sources, &state.app_config.sources.load_full()) {
+    if Arc::ptr_eq(sources, &state.app_config.sources.load_full()) {
         state.record_mixer_candidate_measurement(
-            &sources,
+            sources,
             request.source_index,
             &request.input,
             &request.stream_id,
@@ -339,8 +391,8 @@ pub(super) async fn probe_mixer_candidate(
         qos: sample.measurement.classify_known(),
         bitrate_estimated: result.enriched.ffprobe.as_ref().is_some_and(|metadata| metadata.bitrate_estimated),
     };
-    info!("{}", success_log(&identity, &response));
-    Ok(Json(response))
+    info!("{}", success_log(identity, &response));
+    Ok((response, sample.sampled_at))
 }
 
 /// A failure line built only from safe identity and the typed diagnostic.
