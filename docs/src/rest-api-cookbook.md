@@ -316,27 +316,57 @@ Replace `my-xtream` with the configured input name. Update the input before prev
 zero-based `source_index`, exact `input` name, and frozen `stream_id` string from the stored Live catalog. The Source at
 that index must list the Input. The endpoint does not accept an upstream URL.
 
-On a cache miss, the HTTP measurement allows up to 5 seconds for the first payload byte, then measures throughput over
-15 seconds, including stalls. It requests and counts at most 40 MiB. If the response ends or reaches the cap before the
-window completes, the endpoint returns `502` and neither caches nor records that incomplete measurement. The separate
-ffprobe read has its own 2 MiB budget.
+Both reads start at the admitted account's HTTP(S) Xtream stream path, using the Input's prefix and extension
+settings. Each read follows up to five redirects. A redirect cannot downgrade HTTPS to HTTP, forward the admitted
+account to another origin, or connect to a non-public address at a different origin. The connection uses the checked
+DNS addresses and retains the destination's hostname for HTTP and TLS. The server checks effective proxy policy at
+both the initial destination and every redirect. An explicit application proxy, a system proxy that applies to the
+initial destination, custom Input headers, or a saved `direct_source` makes the route unavailable. The probe does
+not substitute a different playback route.
 
-A successful response includes `cached`, `measured_at_ms` (Unix milliseconds), `throughput_bps`, `ttff_ms`
-(time to first payload in milliseconds), and `required_bitrate_bps` (nullable). A cache hit preserves the original HTTP
-measurement and timestamp for up to 60 seconds. It still reserves a provider slot and opens a separate read for
-ffprobe. Both reads use the admitted account, reject redirects, and are bounded. ffprobe sees only the sample piped
-into it, not a provider URL. The action does not write configuration or change Target publication or playback.
-The [Mixer checkout's Test step](operator/mixer-checkout.md#review-and-save-a-draft-in-four-steps) calls this endpoint
-only when an operator requests a measurement.
+Both reads use a normal Live GET, without a seek `Range`. On a cache miss, the bandwidth read allows 5 seconds to
+first payload and then measures over 15 seconds, including stalls, with a local 40 MiB limit. EOF or reaching the
+byte cap before the window finishes does not produce a cached or recorded measurement. The metadata read has the same
+first-payload deadline, an 8-second total budget and a local 2 MiB limit. ffprobe receives only the bounded bytes via
+pipe, not the provider URL.
+
+A successful response includes `cached`, `measured_at_ms` (Unix milliseconds), `throughput_bps`, `ttff_ms`,
+`required_bitrate_bps`, `bitrate_estimated`, and `qos`. The last field is `insufficient` below the required bitrate,
+`acceptable` from the required rate to less than twice that rate, or `good` at twice the rate or higher. A missing or
+unknown required bitrate returns `null` for both `required_bitrate_bps` and `qos`. A lone audio rate does not describe a
+video stream's bitrate; an MPEG-TS estimate uses reliable media duration from the bounded sample, not download time.
+`bitrate_estimated` marks a required bitrate derived from that sample; the recorded measurement uses the same value.
+
+A cache hit preserves the original HTTP measurement and timestamp for up to 60 seconds. It still reserves a provider
+slot and opens a separate metadata read. The action does not write configuration or change Target publication or
+playback. The [Mixer checkout's Test step](operator/mixer-checkout.md#review-and-save-a-draft-in-four-steps) queues one
+request for each requested, eligible origin. One failed response does not invalidate the other origins' results.
 
 A missing revision returns `428`, a mismatched revision returns `412`, unknown JSON fields return `422`, and an
-ineligible or missing catalog candidate returns `404`. A full provider pool returns `429` without preempting playback;
-an upstream or ffprobe failure returns `502`. Maintenance, cancellation, or an unsupported provider route returns
-`503`. This action requires a direct HTTP(S) Xtream account with standard stream paths and no custom request headers.
-An explicit application proxy or an effective environment/system proxy for the admitted destination prevents both reads.
-Destinations exempted by `NO_PROXY` may still connect directly. A saved Live row with a nonempty `direct_source` is
-rejected before provider admission; the endpoint neither follows that URL nor tests a substitute path. The action is not
-registered in the unauthenticated config router.
+ineligible or missing candidate returns `404`. The route is not registered in the unauthenticated config router.
+For probe-specific failures, the JSON body has an `error` code and, for read failures, a `stage` (`http` or
+`metadata`). Only `mixer_probe_upstream_status` includes a numeric `upstream_status`, while redirect failures include
+`redirect_reason` (`limit_or_loop`, `invalid_location` or `destination_policy`). Provider URLs, credentials and
+response bodies are not included.
+
+The server log records outcomes of requests that reach this handler. Match `Mixer probe succeeded` (`info`) or
+`Mixer probe failed` (`warn`) to a Test result using `source_index`, the configured Input label and the numeric
+`stream_id`. A redirect failure also has a log-only `redirect_detail`, such as `non_public_address` or `loop_detected`,
+with no upstream address, `Location` value, or credentials. Unverified labels and malformed IDs are not echoed;
+precondition failures and busy slots log at `debug`. Authentication and JSON extraction failures happen before the
+probe handler and do not produce a probe outcome entry.
+
+| HTTP status | `error` | Meaning |
+| --- | --- | --- |
+| `429` | `mixer_probe_busy` | No provider slot is available; playback was not preempted. |
+| `502` | `mixer_probe_redirect_rejected` | The redirect was invalid, not allowed, or exceeded the redirect limit. |
+| `502` | `mixer_probe_upstream_status` | The upstream returned a non-success status. |
+| `502` | `mixer_probe_upstream_request` | The HTTP request or body read failed. |
+| `502` | `mixer_probe_incomplete_sample` | No payload, early EOF, or byte cap before the bandwidth window completed. |
+| `502` | `mixer_probe_ffprobe` | ffprobe could not analyze the sample. |
+| `503` | `mixer_probe_unavailable` | Maintenance, stale server state, or an unsupported provider route. |
+| `503` | `mixer_probe_cancelled` | An in-flight probe was cancelled. |
+| `504` | `mixer_probe_timeout` | The read or metadata analysis exceeded its deadline. |
 
 ## Example 11: Dry-run a filter expression against a target
 

@@ -1407,24 +1407,16 @@ input in its Source. Mixer does not create a new output type or a new public Xtr
 prioritizes a positive TMDB ID; when absent, VOD falls back to normalized title plus year. Episodes match by TMDB ID or
 normalized title, always combined with season and episode numbers so distinct episodes can share an inherited series
 TMDB ID without merging. Equivalent VOD and Series candidates collapse to the first source item after identity
-matching, so existing Target-owned Xtream publication and playback retain the selected candidate's stream identity. The
-internal Mixer probe contract can now measure a bounded HTTP(S) candidate sample with enforced manual redirect
-tracking, an identity-coded byte-range request, time-to-first-payload, sampled-byte throughput, and an in-memory TTL
-result cache keyed by input, stream ID, and profile.
+matching, so existing Target-owned Xtream publication and playback retain the selected candidate's stream identity.
 
-The internal `MixerProbeResult::probe_ffprobe` adapter in `backend/core/src/mixer_probe.rs` can enrich a cached HTTP
-result on demand. The caller supplies the same resolved HTTP(S) source, its HTTP client, and a nonzero byte budget. The
-executor makes a separate bounded read and feeds it to pipe-only ffprobe using a media-format allowlist. A positive media bitrate becomes the
-required bitrate for bandwidth-first QoS classification; raw audio and video metadata are retained when present.
-Failures and cancellation leave the HTTP result and its cache intact. The adapter does not cache ffprobe metadata or
-run automatically.
-
-`MixerHttpProbe::test_candidate` composes the HTTP and ffprobe stages for one server-resolved candidate. They start
-from the same URL. The internal caller owns provider admission, the cache lifetime, and a source client whose redirects
-preserve candidate identity. A fresh cache hit skips HTTP measurement but still takes a separate ffprobe sample. On
-success, the result identifies whether the HTTP sample was newly measured or cached. A successful HTTP sample remains
-reusable after ffprobe failure. No public test endpoint, runtime fallback, or checkout UI is wired by this method,
-and Target delivery is unchanged.
+`MixerHttpProbe::test_candidate` (`backend/core/src/mixer_probe.rs`) composes the bandwidth and metadata reads for one
+server-resolved candidate. They start at the same admitted URL and share the bounded redirect transport
+(`backend/core/src/mixer_probe/transport.rs`). The caller owns provider admission, cache lifetime and the effective
+proxy policy. Both reads request identity encoding and apply their byte limits locally without a seek range. The
+separate metadata read feeds the bounded bytes to a pipe-only ffprobe with a media-format allowlist. A positive total
+or estimated media bitrate becomes the required bitrate for bandwidth-first QoS classification. A fresh cache hit skips bandwidth measurement but still reads metadata; a failed
+metadata read does not invalidate a successful bandwidth sample. Metadata is not cached and this test does not run
+automatically.
 
 `MixerHttpProbe::test_candidate_shared` offers the same staged test with an instance-owned `MixerSharedProbeCache`
 (`backend/core/src/mixer_probe/shared_cache.rs`). The caller sets a nonzero entry capacity and fixed monotonic TTL.
@@ -1435,7 +1427,7 @@ coalesce reads. The local `test_candidate` still uses its caller-supplied clock 
 
 Before either test, obtain provider admission and resolve the same source for both stages. For the shared path, derive
 `MixerProbeKey.profile` from the actual admitted account, resolved source/route, and effective HTTP measurement settings
-(including client and redirect policy); change it when those inputs change. Use an opaque scope identifier, not a raw URL
+(including the transport profile); change it when those inputs change. Use an opaque scope identifier, not a raw URL
 or credential. The shared cache keys a private digest of input, stream ID, and profile and stores only raw HTTP metrics.
 `MixerSharedCandidateTestContext.now_ms` labels the measurement without controlling freshness. On success, `Fresh` means
 HTTP was measured by this call and `Cached` means its raw sample was reused; both still run ffprobe separately. A failed

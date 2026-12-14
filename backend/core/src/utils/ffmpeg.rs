@@ -1,7 +1,7 @@
-use crate::model::ProxyConfig;
+use crate::{model::ProxyConfig, MixerProbeError};
 use log::{debug, warn};
 use reqwest::{
-    header::{ACCEPT_ENCODING, CONTENT_RANGE, RANGE, USER_AGENT},
+    header::{CONTENT_RANGE, RANGE, USER_AGENT},
     Client, StatusCode,
 };
 use serde_json::Value;
@@ -18,12 +18,14 @@ use std::{
 };
 use tokio::{
     fs::{self, OpenOptions},
-    io::{AsyncSeekExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     process::Command,
 };
 use url::Url;
 
 const FFMPEG_TIMEOUT: Duration = Duration::from_mins(1);
+const MIXER_METADATA_CAP: usize = 2 * 1024 * 1024;
+const MIXER_FFPROBE_JSON_CAP: u64 = 1024 * 1024;
 const FFPROBE_SEEKABLE_MAX_WINDOW_BYTES: u64 = 32 * 1024 * 1024;
 const FFPROBE_TEMP_STALE_MAX_AGE: Duration = Duration::from_hours(24);
 
@@ -296,46 +298,16 @@ impl FfmpegExecutor {
             .map_err(|e| e.to_string())
     }
 
-    /// Inspect a bounded Mixer sample with no child-owned file or network access.
-    /// The HTTP client must be bound to the admitted candidate and reject redirects.
-    pub(crate) async fn probe_mixer_remote_url(
-        client: &Client,
+    /// Inspect only the bounded HTTP bytes supplied by the Mixer transport.
+    pub(crate) async fn probe_mixer_pipe(
+        mut response: reqwest::Response,
+        first_chunk: bytes::Bytes,
         params: &ProbeParams<'_>,
-        cancel: Option<&tokio_util::sync::CancellationToken>,
-    ) -> ProbeUrlOutcome {
-        let run =
-            tokio::time::timeout(Duration::from_secs(params.timeout_secs), Self::probe_mixer_pipe(client, params));
-        let result = if let Some(token) = cancel {
-            tokio::select! {
-                biased;
-                () = token.cancelled() => return ProbeUrlOutcome::Failed(ProbeFailureKind::Cancelled),
-                result = run => result,
-            }
-        } else {
-            run.await
-        };
-        result.unwrap_or(ProbeUrlOutcome::Failed(ProbeFailureKind::Other))
-    }
-
-    async fn probe_mixer_pipe(client: &Client, params: &ProbeParams<'_>) -> ProbeUrlOutcome {
-        let size = params.probe_size.to_string();
+    ) -> Result<(ProbeUrlOutcome, bool), MixerProbeError> {
+        let failed = || (ProbeUrlOutcome::Failed(ProbeFailureKind::Other), false);
+        let cap = usize::try_from(params.probe_size).unwrap_or(MIXER_METADATA_CAP).min(MIXER_METADATA_CAP);
+        let size = cap.to_string();
         let analyze = params.analyze_duration.to_string();
-        let mut request = client
-            .get(params.url)
-            .header(ACCEPT_ENCODING, "identity")
-            .header(RANGE, format!("bytes=0-{}", params.probe_size.saturating_sub(1)));
-        if let Some(user_agent) = params.user_agent {
-            request = request.header(USER_AGENT, user_agent);
-        }
-        let Ok(mut response) = request.send().await else {
-            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
-        };
-        if response.status() == StatusCode::NOT_FOUND {
-            return ProbeUrlOutcome::Failed(ProbeFailureKind::NotFound);
-        }
-        if !response.status().is_success() {
-            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
-        }
         let Ok(mut child) = Command::new("ffprobe")
             .kill_on_drop(true)
             .stdin(Stdio::piped())
@@ -345,7 +317,7 @@ impl FfmpegExecutor {
                 "-v",
                 "error",
                 "-show_entries",
-                "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,channels,channel_layout,bit_rate,sample_rate,r_frame_rate,avg_frame_rate,duration:stream_disposition=attached_pic",
+                "format=duration,bit_rate,format_name:stream=index,codec_name,codec_type,width,height,channels,channel_layout,bit_rate,sample_rate,r_frame_rate,avg_frame_rate,duration:stream_disposition=attached_pic",
                 "-of",
                 "json",
                 "-protocol_whitelist",
@@ -361,32 +333,67 @@ impl FfmpegExecutor {
             ])
             .spawn()
         else {
-            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+            return Ok(failed());
         };
-        let Some(mut stdin) = child.stdin.take() else {
-            return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
-        };
-        let mut remaining = usize::try_from(params.probe_size).unwrap_or(usize::MAX);
-        while remaining != 0 {
-            let Ok(chunk) = response.chunk().await else {
-                return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
-            };
-            let Some(chunk) = chunk else { break };
-            let count = remaining.min(chunk.len());
-            if let Err(err) = stdin.write_all(&chunk[..count]).await {
-                if err.kind() == ErrorKind::BrokenPipe {
-                    break;
+        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return Ok(failed()) };
+        let mut sample = Vec::new();
+        let mut metadata = Vec::new();
+        let status = {
+            // Retain a bounded prefix of the same response, even if ffprobe exits
+            // early. The estimator counts only bytes covered by media clock samples.
+            let feed = async {
+                let mut next = Some(first_chunk);
+                while let Some(chunk) = next {
+                    let count = (cap - sample.len()).min(chunk.len());
+                    sample.extend_from_slice(&chunk[..count]);
+                    if let Err(err) = stdin.write_all(&chunk[..count]).await {
+                        drop(stdin);
+                        return Ok(err.kind() == ErrorKind::BrokenPipe);
+                    }
+                    if sample.len() == cap {
+                        break;
+                    }
+                    next = response.chunk().await.map_err(|err| {
+                        if err.is_timeout() {
+                            MixerProbeError::Timeout
+                        } else {
+                            MixerProbeError::Stream
+                        }
+                    })?;
                 }
-                return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
+                drop(stdin);
+                Ok(true)
+            };
+            // Bound stdout too. If ffprobe exits before a live response ends, stop feeding it.
+            let output = async {
+                stdout.take(MIXER_FFPROBE_JSON_CAP + 1).read_to_end(&mut metadata).await?;
+                if metadata.len() as u64 > MIXER_FFPROBE_JSON_CAP {
+                    return Err(std::io::Error::other("Mixer metadata exceeded its output budget"));
+                }
+                child.wait().await
+            };
+            tokio::pin!(feed, output);
+            tokio::select! {
+                biased;
+                fed = &mut feed => if fed? { output.await } else { return Ok(failed()) },
+                status = &mut output => status,
             }
-            remaining -= count;
+        };
+        if !status.is_ok_and(|status| status.success()) {
+            return Ok(failed());
         }
-        drop(response);
-        drop(stdin);
-        match child.wait_with_output().await {
-            Ok(output) => parse_ffprobe_output("Mixer pipe sample", &output),
-            Err(_) => ProbeUrlOutcome::Failed(ProbeFailureKind::Other),
-        }
+        let Ok(json) = serde_json::from_slice::<Value>(&metadata) else { return Ok(failed()) };
+        let outcome = parse_ffprobe_json(&json);
+        let ProbeUrlOutcome::Success(quality, video, audio, mut stats) = outcome else { return Ok(failed()) };
+        let declared = mixer_declared_bitrate(&json);
+        let estimate =
+            if declared.is_none() && json.pointer("/format/format_name").and_then(Value::as_str) == Some("mpegts") {
+                tuliprox_mpegts::splice::estimate_live_ts_sample_bitrate(&sample)
+            } else {
+                None
+            };
+        stats.bitrate = declared.or(estimate);
+        Ok((ProbeUrlOutcome::Success(quality, video, audio, stats), estimate.is_some()))
     }
 
     async fn probe_remote_url_inner(
@@ -1056,46 +1063,74 @@ fn parse_ffprobe_output(url: &str, output: &Output) -> ProbeUrlOutcome {
         return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
     }
 
-    if let Ok(json) = serde_json::from_slice::<Value>(&output.stdout) {
-        if let Some(stream_list) = json.get("streams").and_then(Value::as_array) {
-            let mut video_stream: Option<&Value> = None;
-            let mut audio_stream: Option<&Value> = None;
+    match serde_json::from_slice::<Value>(&output.stdout) {
+        Ok(json) => parse_ffprobe_json(&json),
+        Err(_) => {
+            warn!("Failed to parse ffprobe json output for {}", sanitize_sensitive_info(url));
+            ProbeUrlOutcome::Failed(ProbeFailureKind::Other)
+        }
+    }
+}
 
-            for stream in stream_list {
-                let codec_type = stream.get("codec_type").and_then(Value::as_str);
-                if video_stream.is_none()
-                    && (codec_type == Some("video")
-                        || (codec_type.is_none() && (stream.get("width").is_some() || stream.get("height").is_some())))
-                    && !is_attached_pic(stream)
-                {
-                    video_stream = Some(stream);
-                } else if audio_stream.is_none()
-                    && (codec_type == Some("audio")
-                        || (codec_type.is_none()
-                            && (stream.get("channels").is_some() || stream.get("channel_layout").is_some())))
-                {
-                    audio_stream = Some(stream);
-                }
-                if video_stream.is_some() && audio_stream.is_some() {
-                    break;
-                }
+fn parse_ffprobe_json(json: &Value) -> ProbeUrlOutcome {
+    if let Some(stream_list) = json.get("streams").and_then(Value::as_array) {
+        let mut video_stream: Option<&Value> = None;
+        let mut audio_stream: Option<&Value> = None;
+
+        for stream in stream_list {
+            let codec_type = stream.get("codec_type").and_then(Value::as_str);
+            if video_stream.is_none()
+                && (codec_type == Some("video")
+                    || (codec_type.is_none() && (stream.get("width").is_some() || stream.get("height").is_some())))
+                && !is_attached_pic(stream)
+            {
+                video_stream = Some(stream);
+            } else if audio_stream.is_none()
+                && (codec_type == Some("audio")
+                    || (codec_type.is_none()
+                        && (stream.get("channels").is_some() || stream.get("channel_layout").is_some())))
+            {
+                audio_stream = Some(stream);
             }
-
-            if video_stream.is_some() || audio_stream.is_some() {
-                let video_str = video_stream.map(Value::to_string);
-                let audio_str = audio_stream.map(Value::to_string);
-                let mq = MediaQuality::from_ffprobe_info(audio_str.as_deref(), video_str.as_deref());
-                if let Some(quality) = mq {
-                    let stats = extract_probe_stream_stats(&json, video_stream, audio_stream);
-                    return ProbeUrlOutcome::Success(quality, video_stream.cloned(), audio_stream.cloned(), stats);
-                }
+            if video_stream.is_some() && audio_stream.is_some() {
+                break;
             }
         }
-    } else {
-        warn!("Failed to parse ffprobe json output for {}", sanitize_sensitive_info(url));
+
+        if video_stream.is_some() || audio_stream.is_some() {
+            let video_str = video_stream.map(Value::to_string);
+            let audio_str = audio_stream.map(Value::to_string);
+            let mq = MediaQuality::from_ffprobe_info(audio_str.as_deref(), video_str.as_deref());
+            if let Some(quality) = mq {
+                let stats = extract_probe_stream_stats(json, video_stream, audio_stream);
+                return ProbeUrlOutcome::Success(quality, video_stream.cloned(), audio_stream.cloned(), stats);
+            }
+        }
     }
 
     ProbeUrlOutcome::Failed(ProbeFailureKind::Other)
+}
+
+/// Never describe one known track as the whole channel when another AV track has no bitrate.
+fn mixer_declared_bitrate(json: &Value) -> Option<u32> {
+    parse_u32_field(json.pointer("/format/bit_rate")).filter(|&rate| rate > 0).or_else(|| {
+        let mut total = 0u32;
+        for stream in json.get("streams")?.as_array()? {
+            let audio_or_video = match stream.get("codec_type").and_then(Value::as_str) {
+                Some("audio") => true,
+                Some("video") => !is_attached_pic(stream),
+                None => {
+                    stream.get("channels").is_some() || stream.get("width").is_some() || stream.get("height").is_some()
+                }
+                _ => false,
+            };
+            if audio_or_video {
+                let bitrate = parse_u32_field(stream.get("bit_rate")).filter(|&rate| rate > 0)?;
+                total = total.checked_add(bitrate)?;
+            }
+        }
+        (total > 0).then_some(total)
+    })
 }
 
 /// Returns `true` when the stream is an embedded thumbnail / cover art
@@ -1195,9 +1230,10 @@ fn build_thumbnail_args(input_path: &str, output_path: &Path, scale_filter: &str
 mod tests {
     use super::{
         build_ffprobe_proxy_url, build_thumbnail_args, build_thumbnail_scale_filter, ensure_probe_file_length,
-        extract_probe_stream_stats, fetch_probe_bytes, format_ffmpeg_timeout_error, parse_content_range_total_length,
-        run_ffprobe_with_stdin, seekable_probe_window_bytes, stage_seekable_probe_file, write_probe_bytes_to_stdin,
-        ProbeFailureKind, ProbeStreamStats, ProbeUrlOutcome, FFMPEG_TIMEOUT,
+        extract_probe_stream_stats, fetch_probe_bytes, format_ffmpeg_timeout_error, mixer_declared_bitrate,
+        parse_content_range_total_length, run_ffprobe_with_stdin, seekable_probe_window_bytes,
+        stage_seekable_probe_file, write_probe_bytes_to_stdin, ProbeFailureKind, ProbeStreamStats, ProbeUrlOutcome,
+        FFMPEG_TIMEOUT,
     };
     use crate::model::ProxyConfig;
     use serde_json::json;
@@ -1492,6 +1528,41 @@ mod tests {
         assert_eq!(
             extract_probe_stream_stats(&payload, Some(&video), None),
             ProbeStreamStats { duration_secs: Some(120), bitrate: Some(1500) }
+        );
+    }
+
+    #[test]
+    fn mixer_probe_never_uses_partial_track_bitrate_as_the_whole_stream() {
+        let streams = json!([
+            { "codec_type": "video", "codec_name": "h264" },
+            { "codec_type": "audio", "codec_name": "aac", "bit_rate": "128000" }
+        ]);
+        assert_eq!(mixer_declared_bitrate(&json!({ "streams": streams.clone() })), None);
+        assert_eq!(
+            mixer_declared_bitrate(&json!({ "streams": streams, "format": { "bit_rate": "3686112" } })),
+            Some(3_686_112)
+        );
+        assert_eq!(
+            mixer_declared_bitrate(&json!({ "streams": [
+            { "codec_type": "audio", "bit_rate": "128000" },
+            { "codec_type": "audio", "bit_rate": "192000" },
+            { "codec_type": "video", "disposition": { "attached_pic": 1 } }
+        ] })),
+            Some(320_000)
+        );
+        assert_eq!(
+            mixer_declared_bitrate(&json!({ "format": { "bit_rate": "0" }, "streams": [
+            { "codec_type": "video", "bit_rate": 3_000_000 },
+            { "codec_type": "audio", "bit_rate": 128_000 }
+        ] })),
+            Some(3_128_000)
+        );
+        assert_eq!(
+            mixer_declared_bitrate(&json!({ "streams": [
+            { "codec_type": "video", "bit_rate": "N/A" },
+            { "codec_type": "audio", "bit_rate": 0 }
+        ] })),
+            None
         );
     }
 

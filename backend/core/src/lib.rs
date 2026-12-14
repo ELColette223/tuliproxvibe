@@ -14,8 +14,8 @@ mod mixer_probe;
 pub use mixer_probe::{
     MixerCandidateTestContext, MixerCandidateTestError, MixerCandidateTestResult, MixerEnrichedProbeResult,
     MixerFfprobeMetadata, MixerHttpProbe, MixerHttpProbeLimits, MixerHttpSampleUse, MixerProbeCache, MixerProbeError,
-    MixerProbeKey, MixerProbeMeasurement, MixerProbeResult, MixerQosClass, MixerSharedCandidateTestContext,
-    MixerSharedProbeCache, MixerTestCandidate,
+    MixerProbeKey, MixerProbeMeasurement, MixerProbeRedirectFailure, MixerProbeResult, MixerQosClass,
+    MixerSharedCandidateTestContext, MixerSharedProbeCache, MixerTestCandidate,
 };
 
 pub mod mixer_qos_ranking;

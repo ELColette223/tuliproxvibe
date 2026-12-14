@@ -142,39 +142,57 @@ impl ProbeFixture {
     async fn start(origin_status: StatusCode) -> Self { Self::start_with_followup(origin_status, origin_status).await }
 
     async fn start_with_followup(first_status: StatusCode, followup_status: StatusCode) -> Self {
-        use futures::StreamExt;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        Self::start_with_redirect(first_status, followup_status, None).await
+    }
 
-        let seen_request = Arc::new(AtomicBool::new(false));
+    async fn start_with_redirect(
+        first_status: StatusCode,
+        followup_status: StatusCode,
+        location: Option<&'static str>,
+    ) -> Self {
+        use futures::StreamExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let seen_requests = Arc::new(AtomicUsize::new(0));
         let storage = tempfile::tempdir().unwrap();
         store_live_catalog(storage.path(), "");
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
         let address = listener.local_addr().unwrap();
         let (sender, requests) = mpsc::unbounded_channel();
         let origin = Router::new().route(
-            ORIGIN_PATH,
+            if location.is_some() { "/fixture-media" } else { ORIGIN_PATH },
             axum::routing::get(move |headers: axum::http::HeaderMap| {
                 let sender = sender.clone();
-                let status = if seen_request.swap(true, Ordering::Relaxed) { followup_status } else { first_status };
+                let first = seen_requests.fetch_add(1, Ordering::Relaxed) == 0;
+                let status = if first { first_status } else { followup_status };
                 async move {
                     let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
-                    let bandwidth_read = range.as_deref() == Some("bytes=0-41943039");
                     sender.send(range).unwrap();
-                    if bandwidth_read && status.is_success() {
-                        let body = futures::stream::iter([Ok::<_, std::convert::Infallible>(
-                            bytes::Bytes::from_static(b"live fixture"),
+                    const MEDIA: &[u8] = include_bytes!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/../../test/fixtures/hls/channel_unavailable.ts"
+                    ));
+                    let body = if first && status.is_success() {
+                        let chunks = futures::stream::iter([Ok::<_, std::convert::Infallible>(
+                            bytes::Bytes::from_static(MEDIA),
                         )])
                         .chain(futures::stream::pending());
-                        return (status, [(header::CONTENT_TYPE, "application/octet-stream")], Body::from_stream(body));
-                    }
-                    // One second of mono, 8 kHz, 16-bit PCM for the separate ffprobe read.
-                    let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0".to_vec();
-                    wav.extend_from_slice(b"\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0");
-                    wav.resize(16_044, 0);
-                    (status, [(header::CONTENT_TYPE, "audio/wav")], Body::from(wav))
+                        Body::from_stream(chunks)
+                    } else {
+                        Body::from(MEDIA)
+                    };
+                    (status, [(header::CONTENT_TYPE, "video/mp2t")], body)
                 }
             }),
         );
+        let origin = if let Some(location) = location {
+            origin.route(
+                ORIGIN_PATH,
+                axum::routing::get(move || async move { (StatusCode::FOUND, [(header::LOCATION, location)]) }),
+            )
+        } else {
+            origin
+        };
         let server = tokio::spawn(async move { axum::serve(listener, origin).await.unwrap() });
         let config = Config { storage_dir: storage.path().to_str().unwrap().into(), ..secured_config() };
         let writer = token(&config, "mixer-writer", Permission::SourceWrite);
@@ -218,7 +236,10 @@ async fn mixer_probe_busy_candidate_does_not_contact_the_origin() {
         .unwrap();
     let active = ManagedProviderHandle::new(Arc::clone(manager), handle);
 
-    assert_eq!(fixture.probe().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        error_body(fixture.probe().await, StatusCode::TOO_MANY_REQUESTS).await,
+        serde_json::json!({"error": "mixer_probe_busy"})
+    );
     assert_eq!(manager.get_provider_connections_count(), 1);
     assert!(fixture.requests.try_recv().is_err());
     drop(active);
@@ -235,12 +256,81 @@ async fn mixer_probe_rejects_direct_source_without_reading_the_standard_path() {
     assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
 }
 
+async fn error_body(response: axum::response::Response, status: StatusCode) -> serde_json::Value {
+    assert_eq!(response.status(), status);
+    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    serde_json::from_slice(&body).expect("stable JSON error")
+}
+
+#[tokio::test]
+async fn mixer_probe_follows_relative_redirect_before_reporting_upstream_status() {
+    let mut fixture =
+        ProbeFixture::start_with_redirect(StatusCode::FORBIDDEN, StatusCode::FORBIDDEN, Some("/fixture-media")).await;
+    let response = fixture.probe().await;
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "no seek on the redirected Live GET");
+    assert_eq!(
+        error_body(response, StatusCode::BAD_GATEWAY).await,
+        serde_json::json!({
+            "error": "mixer_probe_upstream_status", "stage": "http", "upstream_status": 403,
+        })
+    );
+    assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
+}
+
+#[tokio::test]
+async fn mixer_probe_rejects_redirect_loop_and_releases_its_provider_slot() {
+    let mut fixture = ProbeFixture::start_with_redirect(StatusCode::OK, StatusCode::OK, Some(ORIGIN_PATH)).await;
+    assert_eq!(
+        error_body(fixture.probe().await, StatusCode::BAD_GATEWAY).await,
+        serde_json::json!({"error": "mixer_probe_redirect_rejected", "stage": "http", "redirect_reason": "limit_or_loop"})
+    );
+    assert!(fixture.requests.try_recv().is_err());
+    assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
+}
+
+#[tokio::test]
+async fn mixer_probe_uses_live_get_without_a_seek_range() {
+    // A Live origin may refuse seek requests even though its ordinary stream is available.
+    // A finite successful body should reach measurement and be diagnosed as incomplete instead.
+    use axum::routing::get;
+    let mut fixture = ProbeFixture::start(StatusCode::OK).await;
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
+    let (sender, mut seen) = mpsc::unbounded_channel();
+    let new_url = format!("http://{}", listener.local_addr().unwrap());
+    let origin = Router::new().route(
+        ORIGIN_PATH,
+        get(move |headers: axum::http::HeaderMap| {
+            let sender = sender.clone();
+            async move {
+                let seek = headers.contains_key(header::RANGE);
+                sender.send(seek).unwrap();
+                (if seek { StatusCode::RANGE_NOT_SATISFIABLE } else { StatusCode::OK }, "fixture")
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, origin).await.unwrap() });
+    fixture.server.abort();
+    fixture.server = server;
+    let mut sources = (*fixture.state.app_config.sources.load_full()).clone();
+    Arc::make_mut(&mut sources.inputs[0]).url = new_url;
+    fixture.revision = sources.playlist_update_scope().revision();
+    fixture.state.app_config.sources.store(Arc::new(sources));
+    fixture.state.active_provider.update_config(&fixture.state.app_config);
+
+    let response = fixture.probe().await;
+    assert!(!seen.try_recv().unwrap(), "ordinary Live GET does not send Range");
+    assert_eq!(
+        error_body(response, StatusCode::BAD_GATEWAY).await,
+        serde_json::json!({"error": "mixer_probe_incomplete_sample", "stage": "http"})
+    );
+    assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
+}
+
 #[tokio::test]
 async fn mixer_probe_failed_http_sample_releases_its_provider_slot() {
     let mut fixture = ProbeFixture::start(StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(fixture.probe().await.status(), StatusCode::BAD_GATEWAY);
-    let range = fixture.requests.try_recv().unwrap().unwrap();
-    assert_eq!(range, "bytes=0-41943039", "the bandwidth probe requests at most 40 MiB");
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "the probe sends a normal Live GET");
     assert!(fixture.requests.try_recv().is_err());
     assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
 }
@@ -253,7 +343,7 @@ async fn mixer_probe_honors_effective_proxy_policy() {
         let status = fixture.probe().await.status();
         if case == "bypass" {
             assert_eq!(status, StatusCode::BAD_GATEWAY, "the exempt origin should be reached");
-            assert!(matches!(fixture.requests.try_recv(), Ok(Some(_))));
+            assert!(matches!(fixture.requests.try_recv(), Ok(None)));
         } else {
             assert_eq!(case, "proxy");
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "a proxied origin should be refused");
@@ -288,24 +378,84 @@ async fn mixer_probe_honors_effective_proxy_policy() {
 }
 
 #[tokio::test]
+async fn mixer_probe_emits_per_origin_failure_logs() {
+    const CHILD: &str = "TULIPROX_MIXER_PROBE_LOG_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        // Isolate the process-wide logger from other tests. Nothing listens on an external address.
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test = format!("{module}::mixer_probe_emits_per_origin_failure_logs");
+        let output = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(CHILD, "1")
+            .env_remove("no_proxy")
+            .env("NO_PROXY", "127.0.0.1")
+            .output()
+            .await
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let logs = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{logs}");
+        let identity = r#"source_index=0 input="fixture-input" stream_id=123"#;
+        let missing = format!(
+            "[WARN] Mixer probe failed: {identity} error=mixer_probe_upstream_status status=502 stage=http upstream_status=404"
+        );
+        let redirect = format!(
+            "[WARN] Mixer probe failed: {identity} error=mixer_probe_redirect_rejected status=502 stage=http redirect_reason=limit_or_loop redirect_detail=loop_detected"
+        );
+        assert_eq!(logs.lines().collect::<Vec<_>>(), [missing.as_str(), redirect.as_str()]);
+        return;
+    }
+
+    env_logger::Builder::new()
+        .filter_module("tuliprox::api::endpoints::v1_api_config::mixer_probe", log::LevelFilter::Warn)
+        .format(|buf, record| {
+            use std::io::Write as _;
+            writeln!(buf, "[{}] {}", record.level(), record.args())
+        })
+        .try_init()
+        .expect("only this test runs in the child process");
+    let not_found = ProbeFixture::start(StatusCode::NOT_FOUND).await;
+    assert_eq!(
+        error_body(not_found.probe().await, StatusCode::BAD_GATEWAY).await,
+        serde_json::json!({"error": "mixer_probe_upstream_status", "stage": "http", "upstream_status": 404})
+    );
+    let redirect = ProbeFixture::start_with_redirect(StatusCode::OK, StatusCode::OK, Some(ORIGIN_PATH)).await;
+    assert_eq!(
+        error_body(redirect.probe().await, StatusCode::BAD_GATEWAY).await,
+        serde_json::json!({"error": "mixer_probe_redirect_rejected", "stage": "http", "redirect_reason": "limit_or_loop"})
+    );
+}
+
+#[tokio::test]
 async fn mixer_probe_cache_hit_repeats_only_the_metadata_read_when_the_origin_rejects_it() {
     let mut fixture = ProbeFixture::start_with_followup(StatusCode::OK, StatusCode::SERVICE_UNAVAILABLE).await;
     for _ in 0..2 {
-        assert_eq!(fixture.probe().await.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            error_body(fixture.probe().await, StatusCode::BAD_GATEWAY).await,
+            serde_json::json!({
+                "error": "mixer_probe_upstream_status", "stage": "metadata", "upstream_status": 503,
+            })
+        );
         assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
     }
-    let measurement = fixture.requests.try_recv().unwrap().unwrap();
-    let first_metadata = fixture.requests.try_recv().unwrap().unwrap();
-    let second_metadata = fixture.requests.try_recv().unwrap().unwrap();
-    assert_ne!(measurement, first_metadata);
-    assert_eq!(first_metadata, second_metadata);
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "one initial bandwidth read");
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "first metadata read");
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "cached bandwidth still runs the second metadata read");
     assert!(fixture.requests.try_recv().is_err(), "no second HTTP measurement");
 }
 
 #[tokio::test]
 #[ignore = "requires a runner or CI-built runtime with real ffprobe"]
-async fn mixer_probe_reuses_http_measurement_but_reads_again_with_ffprobe() {
-    let mut fixture = ProbeFixture::start(StatusCode::OK).await;
+async fn mixer_probe_reuses_http_measurement_but_reads_again_with_ffprobe() { check_real_ffprobe(None).await; }
+
+#[tokio::test]
+#[ignore = "requires a runner or CI-built runtime with real ffprobe"]
+async fn mixer_probe_follows_relative_redirect_in_both_reads_with_real_ffprobe() {
+    check_real_ffprobe(Some("/fixture-media")).await;
+}
+
+async fn check_real_ffprobe(location: Option<&'static str>) {
+    let mut fixture = ProbeFixture::start_with_redirect(StatusCode::OK, StatusCode::OK, location).await;
     let mut measured_at = None;
     for expected_cached in [false, true] {
         let response = fixture.probe().await;
@@ -313,19 +463,21 @@ async fn mixer_probe_reuses_http_measurement_but_reads_again_with_ffprobe() {
         let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
         let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(result["cached"], expected_cached);
-        assert_eq!(result["required_bitrate_bps"], 128_000);
         assert!(result["throughput_bps"].as_u64().is_some_and(|bits| bits > 0));
+        if let Some(required) = result["required_bitrate_bps"].as_u64() {
+            assert!(required > 0);
+            assert!(matches!(result["qos"].as_str(), Some("insufficient" | "acceptable" | "good")));
+        } else {
+            assert!(result["qos"].is_null());
+            assert_eq!(result["bitrate_estimated"], false);
+        }
         let timestamp = result["measured_at_ms"].as_u64().unwrap();
         assert_eq!(*measured_at.get_or_insert(timestamp), timestamp);
         assert!(!String::from_utf8_lossy(&bytes).contains("fixture-pass"));
         assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
     }
-    let mut ranges = Vec::new();
-    while let Ok(Some(range)) = fixture.requests.try_recv() {
-        ranges.push(range);
-    }
-    assert_eq!(ranges.len(), 3, "one HTTP measurement and two separate ffprobe reads");
-    assert_ne!(ranges[0], ranges[1]);
-    assert_eq!(ranges[1], ranges[2]);
-    assert!(fixture.requests.try_recv().is_err());
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "bandwidth GET, not a seek");
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "separate metadata GET");
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "metadata GET despite the cache hit");
+    assert!(fixture.requests.try_recv().is_err(), "one HTTP measurement and two separate ffprobe reads");
 }

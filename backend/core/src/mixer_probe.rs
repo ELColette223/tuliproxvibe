@@ -5,8 +5,10 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod shared_cache;
+mod transport;
 use shared_cache::CacheLookup;
 pub use shared_cache::MixerSharedProbeCache;
+use transport::{request_error, MixerProbeTransport};
 
 /// Limits that bound one HTTP source-channel measurement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,12 +26,8 @@ pub enum MixerProbeError {
     InvalidLimits,
     #[error("Mixer probe request failed")]
     Request,
-    #[error("Mixer probe redirect is missing a location")]
-    MissingRedirectLocation,
-    #[error("Mixer probe redirect location is invalid")]
-    InvalidRedirectLocation,
-    #[error("Mixer probe exceeded its redirect limit")]
-    RedirectLimit,
+    #[error("Mixer probe redirect rejected: {0:?}")]
+    Redirect(MixerProbeRedirectFailure),
     #[error("Mixer probe received HTTP status {0}")]
     HttpStatus(u16),
     #[error("Mixer probe response stream failed")]
@@ -40,6 +38,40 @@ pub enum MixerProbeError {
     IncompleteSample,
     #[error("Mixer probe timed out")]
     Timeout,
+}
+
+/// The check that stopped a redirect. No variant carries any origin-provided data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixerProbeRedirectFailure {
+    DestinationPolicy,
+    CredentialEcho,
+    NonPublicAddress,
+    InvalidDestination,
+    HttpsDowngrade,
+    MissingLocation,
+    MultipleLocations,
+    InvalidLocation,
+    LimitReached,
+    LoopDetected,
+}
+
+impl MixerProbeRedirectFailure {
+    /// Stable, log-only detail; the HTTP API exposes a coarser reason.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DestinationPolicy => "destination_policy",
+            Self::CredentialEcho => "credential_echo",
+            Self::NonPublicAddress => "non_public_address",
+            Self::InvalidDestination => "invalid_destination",
+            Self::HttpsDowngrade => "https_downgrade",
+            Self::MissingLocation => "missing_location",
+            Self::MultipleLocations => "multiple_locations",
+            Self::InvalidLocation => "invalid_location",
+            Self::LimitReached => "limit_reached",
+            Self::LoopDetected => "loop_detected",
+        }
+    }
 }
 
 /// Identifies one candidate and probe profile in the in-memory cache.
@@ -66,27 +98,23 @@ pub struct MixerTestCandidate<'a> {
     pub url: reqwest::Url,
 }
 
-/// Caller-owned limits, source client, and cancellation for one candidate test.
+/// Caller-owned limits and cancellation for one candidate test.
 #[derive(Clone, Copy)]
 pub struct MixerCandidateTestContext<'a> {
     pub now_ms: u64,
     pub ttl_ms: u64,
-    pub ffprobe_client: &'a reqwest::Client,
-    pub user_agent: Option<&'a str>,
     pub analyze_duration: u64,
     pub probe_size: u64,
     pub timeout_secs: u64,
     pub cancel: Option<&'a CancellationToken>,
 }
 
-/// Caller-owned source client, ffprobe settings, and cancellation for a shared test.
+/// Caller-owned ffprobe settings and cancellation for a shared test.
 #[derive(Clone, Copy)]
 pub struct MixerSharedCandidateTestContext<'a> {
     /// Measurement timestamp for the result only. Shared freshness is determined
     /// by the cache's monotonic clock and fixed TTL.
     pub now_ms: u64,
-    pub ffprobe_client: &'a reqwest::Client,
-    pub user_agent: Option<&'a str>,
     pub analyze_duration: u64,
     pub probe_size: u64,
     pub timeout_secs: u64,
@@ -95,17 +123,8 @@ pub struct MixerSharedCandidateTestContext<'a> {
 
 impl<'a> MixerSharedCandidateTestContext<'a> {
     fn from_local(context: MixerCandidateTestContext<'a>) -> Self {
-        let MixerCandidateTestContext {
-            now_ms,
-            ffprobe_client,
-            user_agent,
-            analyze_duration,
-            probe_size,
-            timeout_secs,
-            cancel,
-            ..
-        } = context;
-        Self { now_ms, ffprobe_client, user_agent, analyze_duration, probe_size, timeout_secs, cancel }
+        let MixerCandidateTestContext { now_ms, analyze_duration, probe_size, timeout_secs, cancel, .. } = context;
+        Self { now_ms, analyze_duration, probe_size, timeout_secs, cancel }
     }
 }
 
@@ -127,6 +146,8 @@ pub enum MixerCandidateTestError {
     Cancelled,
     #[error("Mixer candidate HTTP measurement failed: {0}")]
     Http(#[from] MixerProbeError),
+    #[error("Mixer candidate metadata read failed: {0}")]
+    Metadata(MixerProbeError),
     #[error("Mixer candidate ffprobe failed: {0:?}")]
     Ffprobe(ProbeFailureKind),
 }
@@ -134,16 +155,37 @@ pub enum MixerCandidateTestError {
 /// Bounded redirect-aware HTTP source-channel measurement.
 #[derive(Clone)]
 pub struct MixerHttpProbe {
-    client: reqwest::Client,
+    transport: MixerProbeTransport,
     limits: MixerHttpProbeLimits,
     sample_window: Option<Duration>,
 }
 
 impl MixerHttpProbe {
-    pub fn new(client: reqwest::ClientBuilder, limits: MixerHttpProbeLimits) -> Result<Self, MixerProbeError> {
-        let client =
-            client.redirect(reqwest::redirect::Policy::none()).build().map_err(|_| MixerProbeError::Request)?;
-        Ok(Self { client, limits, sample_window: None })
+    #[must_use]
+    pub fn new(limits: MixerHttpProbeLimits) -> Self {
+        Self { transport: MixerProbeTransport::default(), limits, sample_window: None }
+    }
+
+    pub fn with_user_agent(mut self, agent: &str) -> Result<Self, MixerProbeError> {
+        self.transport.user_agent = Some(agent.parse().map_err(|_| MixerProbeError::Request)?);
+        Ok(self)
+    }
+
+    #[must_use]
+    pub fn with_destination_policy(mut self, allowed: impl Fn(&reqwest::Url) -> bool + Send + Sync + 'static) -> Self {
+        self.transport.destination_allowed = Some(std::sync::Arc::new(allowed));
+        self
+    }
+
+    #[must_use]
+    pub fn with_admitted_credentials(mut self, username: String, password: String) -> Self {
+        self.transport.credentials = Some(std::sync::Arc::new((username, password)));
+        self
+    }
+
+    #[must_use]
+    pub fn destination_allowed(&self, url: &reqwest::Url) -> bool {
+        self.transport.destination_allowed.as_ref().is_none_or(|allowed| allowed(url))
     }
 
     /// Measure for a full window after the first payload byte. In this mode `limits.timeout`
@@ -154,8 +196,7 @@ impl MixerHttpProbe {
     }
 
     /// Tests one resolved candidate. Both reads start from the same URL; the
-    /// caller must ensure its source client and redirect policy preserve the
-    /// candidate binding, and obtain provider admission before calling.
+    /// caller must obtain provider admission and supply its effective destination policy.
     /// A failed ffprobe run does not invalidate a successful HTTP sample.
     ///
     /// # Errors
@@ -176,7 +217,7 @@ impl MixerHttpProbe {
             cache.insert(input, stream_id, profile, result.clone());
             (result, MixerHttpSampleUse::Fresh)
         };
-        Self::enrich_candidate(
+        self.enrich_candidate(
             http,
             http_sample_use,
             &candidate.url,
@@ -186,8 +227,7 @@ impl MixerHttpProbe {
     }
 
     /// Tests one resolved candidate with an instance-owned cache for the raw HTTP sample.
-    /// As with [`Self::test_candidate`], the caller owns provider admission and must
-    /// preserve the candidate binding in both clients and redirect policies. The
+    /// As with [`Self::test_candidate`], the caller owns provider admission. The
     /// candidate's profile must distinguish the admitted account, route, and HTTP
     /// measurement settings. A hit skips only the HTTP measurement, not ffprobe.
     /// Successful HTTP samples are eligible for publication before ffprobe starts.
@@ -211,7 +251,7 @@ impl MixerHttpProbe {
                 (sample, MixerHttpSampleUse::Fresh)
             }
         };
-        Self::enrich_candidate(http, http_sample_use, &candidate.url, context).await
+        self.enrich_candidate(http, http_sample_use, &candidate.url, context).await
     }
 
     fn validate_candidate(
@@ -246,6 +286,7 @@ impl MixerHttpProbe {
     }
 
     async fn enrich_candidate(
+        &self,
         http: MixerProbeResult,
         http_sample_use: MixerHttpSampleUse,
         url: &reqwest::Url,
@@ -253,19 +294,52 @@ impl MixerHttpProbe {
     ) -> Result<MixerCandidateTestResult, MixerCandidateTestError> {
         let params = ProbeParams {
             url: url.as_str(),
-            user_agent: context.user_agent,
+            user_agent: None,
             analyze_duration: context.analyze_duration,
             probe_size: context.probe_size,
             timeout_secs: context.timeout_secs,
         };
-        let enriched = http.probe_ffprobe(context.ffprobe_client, &params, context.cancel).await.map_err(|kind| {
-            if kind == ProbeFailureKind::Cancelled {
-                MixerCandidateTestError::Cancelled
-            } else {
-                MixerCandidateTestError::Ffprobe(kind)
-            }
-        })?;
+        let enriched = self.probe_ffprobe(&http, &params, context.cancel).await?;
         Ok(MixerCandidateTestResult { http_sample_use, enriched })
+    }
+
+    async fn probe_ffprobe(
+        &self,
+        http: &MixerProbeResult,
+        params: &ProbeParams<'_>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<MixerEnrichedProbeResult, MixerCandidateTestError> {
+        let run = tokio::time::timeout(Duration::from_secs(params.timeout_secs), async {
+            if params.probe_size == 0 {
+                return Err(MixerCandidateTestError::Ffprobe(ProbeFailureKind::Other));
+            }
+            let url = reqwest::Url::parse(params.url).map_err(|_| MixerProbeError::UnsupportedScheme);
+            let (response, _, first_chunk) = self
+                .open_with_first_payload(url.map_err(MixerCandidateTestError::Metadata)?)
+                .await
+                .map_err(MixerCandidateTestError::Metadata)?;
+            let (outcome, bitrate_estimated) = FfmpegExecutor::probe_mixer_pipe(response, first_chunk, params)
+                .await
+                .map_err(MixerCandidateTestError::Metadata)?;
+            match outcome {
+                ProbeUrlOutcome::Success(_, video, audio, stats) => {
+                    let mut metadata = MixerFfprobeMetadata::from_probe_output(stats, video, audio);
+                    metadata.bitrate_estimated = bitrate_estimated;
+                    Ok(http.enrich_with_ffprobe(Some(metadata)))
+                }
+                ProbeUrlOutcome::Failed(kind) => Err(MixerCandidateTestError::Ffprobe(kind)),
+            }
+        });
+        let result = if let Some(token) = cancel {
+            tokio::select! {
+                biased;
+                () = token.cancelled() => return Err(MixerCandidateTestError::Cancelled),
+                result = run => result,
+            }
+        } else {
+            run.await
+        };
+        result.unwrap_or(Err(MixerCandidateTestError::Metadata(MixerProbeError::Timeout)))
     }
 
     pub async fn measure_cached(
@@ -303,41 +377,23 @@ impl MixerHttpProbe {
         self.measure_within_limits(url, required_bitrate_bps, measured_at_ms).await
     }
 
-    async fn open_sample(&self, mut url: reqwest::Url) -> Result<(reqwest::Response, u16), MixerProbeError> {
-        let mut redirects_followed = 0;
-        let response = loop {
-            let response = self
-                .client
-                .get(url.clone())
-                .header(reqwest::header::ACCEPT_ENCODING, "identity")
-                .header(reqwest::header::RANGE, format!("bytes=0-{}", self.limits.max_sample_bytes.saturating_sub(1)))
-                .send()
-                .await
-                .map_err(|_| MixerProbeError::Request)?;
-            if !response.status().is_redirection() {
-                break response;
+    async fn open_with_first_payload(
+        &self,
+        url: reqwest::Url,
+    ) -> Result<(reqwest::Response, u16, bytes::Bytes), MixerProbeError> {
+        tokio::time::timeout(self.limits.timeout, async {
+            let (mut response, redirects) = self.transport.open(url, self.limits.max_redirects).await?;
+            while let Some(chunk) =
+                response.chunk().await.map_err(|err| request_error(&err, MixerProbeError::Stream))?
+            {
+                if !chunk.is_empty() {
+                    return Ok((response, redirects, chunk));
+                }
             }
-            if redirects_followed >= self.limits.max_redirects {
-                return Err(MixerProbeError::RedirectLimit);
-            }
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .ok_or(MixerProbeError::MissingRedirectLocation)?
-                .to_str()
-                .map_err(|_| MixerProbeError::InvalidRedirectLocation)?;
-            url = url.join(location).map_err(|_| MixerProbeError::InvalidRedirectLocation)?;
-            if !matches!(url.scheme(), "http" | "https") {
-                return Err(MixerProbeError::UnsupportedScheme);
-            }
-            redirects_followed += 1;
-        };
-
-        if !response.status().is_success() {
-            return Err(MixerProbeError::HttpStatus(response.status().as_u16()));
-        }
-
-        Ok((response, redirects_followed))
+            Err(MixerProbeError::EmptySample)
+        })
+        .await
+        .map_err(|_| MixerProbeError::Timeout)?
     }
 
     async fn measure_within_limits(
@@ -348,17 +404,9 @@ impl MixerHttpProbe {
     ) -> Result<MixerProbeResult, MixerProbeError> {
         let started_at = Instant::now();
         let first_deadline = started_at.checked_add(self.limits.timeout).ok_or(MixerProbeError::InvalidLimits)?;
-        let (mut response, redirects_followed, first_chunk_len) = tokio::time::timeout_at(first_deadline, async {
-            let (mut response, redirects_followed) = self.open_sample(url).await?;
-            while let Some(chunk) = response.chunk().await.map_err(|_| MixerProbeError::Stream)? {
-                if !chunk.is_empty() {
-                    return Ok((response, redirects_followed, chunk.len() as u64));
-                }
-            }
-            Err(MixerProbeError::EmptySample)
-        })
-        .await
-        .map_err(|_| MixerProbeError::Timeout)??;
+        let (mut response, redirects_followed, first_chunk) = self.open_with_first_payload(url).await?;
+        let first_chunk_len = first_chunk.len() as u64;
+        drop(first_chunk);
         let first_payload_at = Instant::now();
         let sample_deadline = if let Some(window) = self.sample_window {
             first_payload_at.checked_add(window).ok_or(MixerProbeError::InvalidLimits)?
@@ -376,7 +424,7 @@ impl MixerHttpProbe {
             let next = tokio::select! {
                 biased;
                 () = &mut deadline => break true,
-                chunk = response.chunk() => chunk.map_err(|_| MixerProbeError::Stream)?,
+                chunk = response.chunk() => chunk.map_err(|err| request_error(&err, MixerProbeError::Stream))?,
             };
             let Some(chunk) = next else { break false };
             bytes_sampled += (byte_cap - bytes_sampled).min(chunk.len() as u64);
@@ -423,6 +471,7 @@ pub struct MixerFfprobeMetadata {
     pub audio: Option<Value>,
     pub duration_secs: Option<u32>,
     pub bitrate_bps: Option<u32>,
+    pub bitrate_estimated: bool,
 }
 
 impl MixerFfprobeMetadata {
@@ -433,6 +482,7 @@ impl MixerFfprobeMetadata {
             audio,
             duration_secs: stats.duration_secs,
             bitrate_bps: stats.bitrate.filter(|bitrate| *bitrate > 0),
+            bitrate_estimated: false,
         }
     }
 }
@@ -449,32 +499,6 @@ impl MixerEnrichedProbeResult {
 }
 
 impl MixerProbeResult {
-    /// Runs a separate, bounded ffprobe read for the same resolved HTTP(S) source
-    /// candidate. The caller must supply the same resolved media URL, a source client
-    /// whose redirect policy preserves that candidate, and the admission context.
-    /// This does not write to the HTTP cache or change Target delivery.
-    ///
-    /// # Errors
-    /// Returns the executor's failure, or `Other` for an invalid URL or zero byte budget.
-    pub async fn probe_ffprobe(
-        &self,
-        client: &reqwest::Client,
-        params: &ProbeParams<'_>,
-        cancel: Option<&tokio_util::sync::CancellationToken>,
-    ) -> Result<MixerEnrichedProbeResult, ProbeFailureKind> {
-        if params.probe_size == 0
-            || !reqwest::Url::parse(params.url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
-        {
-            return Err(ProbeFailureKind::Other);
-        }
-        match FfmpegExecutor::probe_mixer_remote_url(client, params, cancel).await {
-            ProbeUrlOutcome::Success(_, video, audio, stats) => {
-                Ok(self.enrich_with_ffprobe(Some(MixerFfprobeMetadata::from_probe_output(stats, video, audio))))
-            }
-            ProbeUrlOutcome::Failed(kind) => Err(kind),
-        }
-    }
-
     #[must_use]
     pub fn enrich_with_ffprobe(&self, ffprobe: Option<MixerFfprobeMetadata>) -> MixerEnrichedProbeResult {
         let mut http = self.clone();
@@ -655,20 +679,18 @@ mod tests {
         (address, task)
     }
 
-    pub(super) fn client_builder() -> reqwest::ClientBuilder { reqwest::Client::builder().no_proxy() }
-
     pub(super) fn limits(max_sample_bytes: u64, max_redirects: u16) -> MixerHttpProbeLimits {
         MixerHttpProbeLimits { max_sample_bytes, max_redirects, timeout: Duration::from_secs(1) }
     }
 
     #[tokio::test]
-    async fn mixer_http_probe_disables_automatic_redirects_and_requests_a_bounded_identity_sample() {
+    async fn mixer_http_probe_follows_manual_redirects_without_requesting_live_seek_ranges() {
         let (address, requests, task) = start_recording_http_fixture(vec![
             b"HTTP/1.1 302 Found\r\nLocation: /payload\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
             b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcdefghij".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 1)).expect("probe client");
+        let probe = MixerHttpProbe::new(limits(5, 1));
 
         let result = probe
             .measure(format!("http://{address}/a/start").parse().expect("fixture URL"), None, 42)
@@ -678,8 +700,9 @@ mod tests {
         assert_eq!(result.redirects_followed, 1);
         let requests = requests.lock().await;
         assert_eq!(requests.len(), 2);
-        assert!(requests.iter().all(|request| request.contains("range: bytes=0-4")));
+        assert!(requests.iter().all(|request| !request.contains("\r\nrange:")));
         assert!(requests.iter().all(|request| request.contains("accept-encoding: identity")));
+        assert_eq!(result.bytes_sampled, 5, "the cap is enforced locally without asking the origin to seek");
         task.abort();
     }
 
@@ -690,7 +713,7 @@ mod tests {
             b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nabcdefghijkl".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2)).expect("probe client");
+        let probe = MixerHttpProbe::new(limits(5, 2));
 
         let result = probe
             .measure(format!("http://{address}/redirect").parse().expect("fixture URL"), Some(3_000_000), 42)
@@ -710,7 +733,7 @@ mod tests {
     #[tokio::test]
     async fn mixer_http_probe_measures_throughput_after_the_first_payload_byte() {
         let (address, task) = start_chunked_http_fixture().await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(2, 0)).expect("probe client");
+        let probe = MixerHttpProbe::new(limits(2, 0));
 
         let result = probe
             .measure(format!("http://{address}/payload").parse().expect("fixture URL"), None, 42)
@@ -737,9 +760,7 @@ mod tests {
             // must end the read and include the time without data in the measured rate.
             std::future::pending::<()>().await;
         });
-        let probe = MixerHttpProbe::new(client_builder(), limits(32_768, 0))
-            .unwrap()
-            .with_sample_window(Duration::from_millis(250));
+        let probe = MixerHttpProbe::new(limits(32_768, 0)).with_sample_window(Duration::from_millis(250));
         let result = probe.measure(format!("http://{address}/live").parse().unwrap(), Some(1_000_000), 42).await;
         server.abort();
 
@@ -755,8 +776,7 @@ mod tests {
             b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n123456789".to_vec(),
         ])
         .await;
-        let probe =
-            MixerHttpProbe::new(client_builder(), limits(8, 0)).unwrap().with_sample_window(Duration::from_secs(1));
+        let probe = MixerHttpProbe::new(limits(8, 0)).with_sample_window(Duration::from_secs(1));
         let result = probe.measure(format!("http://{address}/live").parse().unwrap(), Some(1), 42).await;
         task.abort();
 
@@ -770,7 +790,7 @@ mod tests {
                 vec![b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde".to_vec()],
             )
             .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0)).expect("probe client");
+        let probe = MixerHttpProbe::new(limits(5, 0));
         let url: reqwest::Url = format!("http://{address}/payload").parse().expect("fixture URL");
         let mut cache = MixerProbeCache::default();
 
@@ -791,15 +811,98 @@ mod tests {
 
     #[tokio::test]
     async fn mixer_http_probe_rejects_redirects_past_its_limit() {
+        use super::{MixerProbeError, MixerProbeRedirectFailure};
         let (address, _requests, task) = start_http_fixture(vec![
             b"HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 0)).expect("probe client");
+        let probe = MixerHttpProbe::new(limits(5, 0));
 
         let result = probe.measure(format!("http://{address}/redirect").parse().expect("fixture URL"), None, 42).await;
 
-        assert!(result.is_err());
+        assert_eq!(result, Err(MixerProbeError::Redirect(MixerProbeRedirectFailure::LimitReached)));
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn mixer_http_probe_rejects_cross_origin_local_literals_and_resolved_names() {
+        use super::{MixerProbeError, MixerProbeRedirectFailure};
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = target.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "[::ffff:127.0.0.1]", "localhost"] {
+            let (address, requests, task) = start_http_fixture(vec![format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{host}:{port}/private\r\nContent-Length: 0\r\n\r\n"
+            )
+            .into_bytes()])
+            .await;
+            let probe = MixerHttpProbe::new(limits(5, 5));
+            let error = probe.measure(format!("http://{address}/live").parse().unwrap(), None, 42).await;
+            assert_eq!(error, Err(MixerProbeError::Redirect(MixerProbeRedirectFailure::NonPublicAddress)), "{host}");
+            assert!(tokio::time::timeout(Duration::ZERO, target.accept()).await.is_err());
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+            task.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn mixer_probe_rechecks_destination_policy_and_refuses_redirect_loops() {
+        use super::{MixerProbeError, MixerProbeRedirectFailure};
+        let response = |target| {
+            format!("HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .into_bytes()
+        };
+        for (target, reason) in [
+            ("/again", MixerProbeRedirectFailure::DestinationPolicy),
+            ("/live#ignored", MixerProbeRedirectFailure::LoopDetected),
+        ] {
+            let (address, requests, task) = start_http_fixture(vec![response(target)]).await;
+            let probe = MixerHttpProbe::new(limits(5, 5)).with_destination_policy(|url| url.path() != "/again");
+            assert_eq!(
+                probe.measure(format!("http://{address}/live").parse().unwrap(), None, 42).await,
+                Err(MixerProbeError::Redirect(reason))
+            );
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+            task.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn mixer_probe_distinguishes_timeout_and_early_eof_in_both_reads() {
+        use super::{MixerCandidateTestError, MixerProbeError};
+        use crate::utils::ffmpeg::ProbeParams;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut sockets = Vec::new();
+            loop {
+                sockets.push(listener.accept().await.unwrap());
+            }
+        });
+        let probe = MixerHttpProbe::new(MixerHttpProbeLimits { timeout: Duration::from_millis(100), ..limits(8, 5) })
+            .with_sample_window(Duration::from_secs(1));
+        let url = format!("http://{address}/live");
+        let params =
+            ProbeParams { url: &url, user_agent: None, analyze_duration: 1_000_000, probe_size: 4096, timeout_secs: 6 };
+        assert_eq!(probe.measure(url.parse().unwrap(), None, 42).await, Err(MixerProbeError::Timeout));
+        assert_eq!(
+            probe.probe_ffprobe(&http_sample(), &params, None).await,
+            Err(MixerCandidateTestError::Metadata(MixerProbeError::Timeout))
+        );
+        server.abort();
+
+        let (address, _, task) = start_http_fixture(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n1234".to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        ])
+        .await;
+        let probe = MixerHttpProbe::new(limits(8, 5)).with_sample_window(Duration::from_secs(1));
+        let url = format!("http://{address}/live");
+        assert_eq!(probe.measure(url.parse().unwrap(), None, 42).await, Err(MixerProbeError::IncompleteSample));
+        let params = ProbeParams { url: &url, ..params };
+        assert_eq!(
+            probe.probe_ffprobe(&http_sample(), &params, None).await,
+            Err(MixerCandidateTestError::Metadata(MixerProbeError::EmptySample))
+        );
         task.abort();
     }
 
@@ -809,7 +912,7 @@ mod tests {
             b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ])
         .await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(5, 2)).expect("probe client");
+        let probe = MixerHttpProbe::new(limits(5, 2));
 
         let result =
             probe.measure(format!("http://{address}/unavailable").parse().expect("fixture URL"), None, 42).await;
@@ -829,12 +932,10 @@ mod tests {
         response
     }
 
-    fn candidate_context(client: &reqwest::Client) -> super::MixerCandidateTestContext<'_> {
+    fn candidate_context() -> super::MixerCandidateTestContext<'static> {
         super::MixerCandidateTestContext {
             now_ms: 1_000,
             ttl_ms: 500,
-            ffprobe_client: client,
-            user_agent: None,
             analyze_duration: 1_000_000,
             probe_size: 16_044,
             timeout_secs: 6,
@@ -848,12 +949,11 @@ mod tests {
         use super::{MixerHttpSampleUse, MixerProbeKey, MixerTestCandidate};
 
         let (address, requests, task) = start_recording_http_fixture(vec![pcm_wav_response()]).await;
-        let probe = MixerHttpProbe::new(client_builder(), limits(4096, 0)).unwrap();
-        let client = client_builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        let probe = MixerHttpProbe::new(limits(4096, 0));
         let mut cache = MixerProbeCache::default();
         let key = MixerProbeKey { input: "provider-a", stream_id: "100", profile: "live" };
         let url: reqwest::Url = format!("http://{address}/live/fixture/100.wav").parse().unwrap();
-        let context = candidate_context(&client);
+        let context = candidate_context();
         let first =
             probe.test_candidate(&mut cache, MixerTestCandidate { key, url: url.clone() }, context).await.unwrap();
         let repeat = probe
@@ -894,23 +994,21 @@ mod tests {
             MixerCandidateTestContext, MixerCandidateTestError, MixerHttpSampleUse, MixerProbeKey, MixerTestCandidate,
         };
         use crate::utils::ffmpeg::ProbeFailureKind;
-
         let (address, requests, task) = start_recording_http_fixture(vec![
             pcm_wav_response(),
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nnot a stream".to_vec(),
             pcm_wav_response(),
         ])
         .await;
         let url: reqwest::Url = format!("http://{address}/sample.wav").parse().unwrap();
         let key = MixerProbeKey { input: "provider-a", stream_id: "100", profile: "live" };
-        let probe = MixerHttpProbe::new(client_builder(), limits(4096, 0)).unwrap();
-        let client = client_builder().build().unwrap();
-        let context = candidate_context(&client);
+        let probe = MixerHttpProbe::new(limits(4096, 0));
+        let context = candidate_context();
         let mut cache = MixerProbeCache::default();
 
         let error =
             probe.test_candidate(&mut cache, MixerTestCandidate { key, url: url.clone() }, context).await.unwrap_err();
-        assert_eq!(error, MixerCandidateTestError::Ffprobe(ProbeFailureKind::NotFound));
+        assert_eq!(error, MixerCandidateTestError::Ffprobe(ProbeFailureKind::Other));
         let retry = probe
             .test_candidate(
                 &mut cache,
@@ -933,8 +1031,7 @@ mod tests {
         ])
         .await;
         let url: reqwest::Url = format!("http://{address}/sample.wav").parse().unwrap();
-        let probe = MixerHttpProbe::new(client_builder(), limits(4096, 0)).unwrap();
-        let client = client_builder().build().unwrap();
+        let probe = MixerHttpProbe::new(limits(4096, 0));
         let mut cache = MixerProbeCache::default();
         let mut old = http_sample();
         old.measured_at_ms = 499;
@@ -944,7 +1041,7 @@ mod tests {
         for profile in ["expired", "live"] {
             let key = MixerProbeKey { input: "provider-a", stream_id: "100", profile };
             let error = probe
-                .test_candidate(&mut cache, MixerTestCandidate { key, url: url.clone() }, candidate_context(&client))
+                .test_candidate(&mut cache, MixerTestCandidate { key, url: url.clone() }, candidate_context())
                 .await
                 .unwrap_err();
             assert_eq!(error, MixerCandidateTestError::Http(MixerProbeError::HttpStatus(503)));
@@ -961,8 +1058,7 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let probe = MixerHttpProbe::new(client_builder(), limits(4096, 0)).unwrap();
-        let client = client_builder().build().unwrap();
+        let probe = MixerHttpProbe::new(limits(4096, 0));
         let cancel = CancellationToken::new();
         cancel.cancel();
         let mut cache = MixerProbeCache::default();
@@ -972,7 +1068,7 @@ mod tests {
             .test_candidate(
                 &mut cache,
                 MixerTestCandidate { key, url },
-                MixerCandidateTestContext { cancel: Some(&cancel), ..candidate_context(&client) },
+                MixerCandidateTestContext { cancel: Some(&cancel), ..candidate_context() },
             )
             .await
             .unwrap_err();
@@ -987,12 +1083,7 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let probe = MixerHttpProbe::new(
-            client_builder(),
-            MixerHttpProbeLimits { timeout: Duration::from_secs(10), ..limits(4096, 0) },
-        )
-        .unwrap();
-        let client = client_builder().build().unwrap();
+        let probe = MixerHttpProbe::new(MixerHttpProbeLimits { timeout: Duration::from_secs(10), ..limits(4096, 0) });
         let cancel = CancellationToken::new();
         let fixture_cancel = cancel.clone();
         let fixture = tokio::spawn(async move {
@@ -1010,7 +1101,7 @@ mod tests {
             probe.test_candidate(
                 &mut cache,
                 MixerTestCandidate { key, url },
-                MixerCandidateTestContext { cancel: Some(&cancel), ..candidate_context(&client) },
+                MixerCandidateTestContext { cancel: Some(&cancel), ..candidate_context() },
             ),
         )
         .await
@@ -1026,8 +1117,7 @@ mod tests {
     async fn mixer_ffprobe_adapter_enriches_a_cached_sample_with_real_media() {
         let (address, requests, task) = start_recording_http_fixture(vec![pcm_wav_response()]).await;
         let url: reqwest::Url = format!("http://{address}/sample.wav").parse().unwrap();
-        let probe = MixerHttpProbe::new(client_builder(), limits(4096, 0)).unwrap();
-        let client = client_builder().build().unwrap();
+        let probe = MixerHttpProbe::new(limits(4096, 0));
         let mut cache = MixerProbeCache::default();
         let key = super::MixerProbeKey { input: "provider-a", stream_id: "100", profile: "live" };
         let original = probe.measure_cached(&mut cache, key, url.clone(), None, 1000, 5000).await.unwrap();
@@ -1042,7 +1132,7 @@ mod tests {
             probe_size: 16_044,
             timeout_secs: 6,
         };
-        let enriched = cached.probe_ffprobe(&client, &params, None).await.unwrap();
+        let enriched = probe.probe_ffprobe(&cached, &params, None).await.unwrap();
         let metadata = enriched.ffprobe.expect("real ffprobe output");
         assert_eq!(metadata.bitrate_bps, Some(128_000));
         assert_eq!(metadata.audio.unwrap()["codec_name"], "pcm_s16le");
@@ -1053,14 +1143,68 @@ mod tests {
         assert_eq!(cache.get_fresh(key.input, key.stream_id, key.profile, 1001, 5000), Some(&original));
         let requests = requests.lock().await;
         assert_eq!(requests.len(), 2);
-        assert!(requests[1].contains("range: bytes=0-16043"));
+        assert!(!requests[1].contains("\r\nrange:"), "metadata also uses the ordinary Live GET");
         task.abort();
     }
 
     #[tokio::test]
-    #[ignore = "requires ffprobe on PATH"]
+    #[ignore = "requires ffmpeg and ffprobe on PATH"]
+    async fn mixer_ffprobe_adapter_estimates_mpegts_bitrate_from_media_clock() {
+        use crate::utils::ffmpeg::ProbeParams;
+        let media = tokio::process::Command::new("ffmpeg")
+            .kill_on_drop(true)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x64:r=25",
+                "-t",
+                "2",
+                "-an",
+                "-c:v",
+                "mpeg2video",
+                "-bf",
+                "0",
+                "-muxrate",
+                "500000",
+                "-f",
+                "mpegts",
+                "pipe:1",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(media.status.success());
+        let mut response =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", media.stdout.len())
+                .into_bytes();
+        response.extend(media.stdout);
+        let (address, _, task) = start_http_fixture(vec![response]).await;
+        let url = format!("http://{address}/fixture.ts");
+        let params = ProbeParams {
+            url: &url,
+            user_agent: None,
+            analyze_duration: 1_000_000,
+            probe_size: 2 * 1024 * 1024,
+            timeout_secs: 6,
+        };
+        let probe = MixerHttpProbe::new(limits(4096, 0));
+        let enriched = probe.probe_ffprobe(&http_sample(), &params, None).await.unwrap();
+        let bitrate =
+            enriched.http.measurement.required_bitrate_bps.expect("a reliable media duration permits an estimate");
+        assert!((425_000..=575_000).contains(&bitrate), "expected near the fixture mux rate, got {bitrate}");
+        let metadata = enriched.ffprobe.unwrap();
+        assert!(metadata.bitrate_estimated);
+        assert_eq!(metadata.video.unwrap()["codec_name"], "mpeg2video");
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn mixer_ffprobe_adapter_preserves_origin_not_found() {
-        use crate::utils::ffmpeg::{ProbeFailureKind, ProbeParams};
+        use super::{MixerCandidateTestError, MixerProbeError};
+        use crate::utils::ffmpeg::ProbeParams;
         let (address, requests, task) = start_http_fixture(vec![
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ])
@@ -1068,8 +1212,11 @@ mod tests {
         let url = format!("http://{address}/absent");
         let params =
             ProbeParams { url: &url, user_agent: None, analyze_duration: 1_000_000, probe_size: 4096, timeout_secs: 6 };
-        let client = client_builder().build().unwrap();
-        assert_eq!(http_sample().probe_ffprobe(&client, &params, None).await, Err(ProbeFailureKind::NotFound));
+        let probe = MixerHttpProbe::new(limits(4096, 0));
+        assert_eq!(
+            probe.probe_ffprobe(&http_sample(), &params, None).await,
+            Err(MixerCandidateTestError::Metadata(MixerProbeError::HttpStatus(404)))
+        );
         assert_eq!(requests.load(Ordering::SeqCst), 1);
         task.abort();
     }
@@ -1085,19 +1232,24 @@ mod tests {
 
     #[tokio::test]
     async fn mixer_ffprobe_adapter_requires_http_and_a_byte_budget() {
+        use super::{MixerCandidateTestError, MixerProbeError};
         use crate::utils::ffmpeg::{ProbeFailureKind, ProbeParams};
-        let client = client_builder().build().unwrap();
-        for (url, probe_size) in [("file:///sample.wav", 4096), ("http://127.0.0.1:9/sample.wav", 0)] {
+        let probe = MixerHttpProbe::new(limits(4096, 0));
+        for (url, probe_size, expected) in [
+            ("file:///sample.wav", 4096, MixerCandidateTestError::Metadata(MixerProbeError::UnsupportedScheme)),
+            ("http://127.0.0.1:9/sample.wav", 0, MixerCandidateTestError::Ffprobe(ProbeFailureKind::Other)),
+        ] {
             let params =
                 ProbeParams { url, user_agent: None, analyze_duration: 1_000_000, probe_size, timeout_secs: 6 };
-            assert_eq!(http_sample().probe_ffprobe(&client, &params, None).await, Err(ProbeFailureKind::Other));
+            assert_eq!(probe.probe_ffprobe(&http_sample(), &params, None).await, Err(expected));
         }
     }
 
     #[tokio::test]
     async fn mixer_ffprobe_adapter_honors_pre_cancellation() {
-        use crate::utils::ffmpeg::{ProbeFailureKind, ProbeParams};
-        let client = client_builder().build().unwrap();
+        use super::MixerCandidateTestError;
+        use crate::utils::ffmpeg::ProbeParams;
+        let probe = MixerHttpProbe::new(limits(4096, 0));
         let cancel = tokio_util::sync::CancellationToken::new();
         cancel.cancel();
         let params = ProbeParams {
@@ -1108,8 +1260,8 @@ mod tests {
             timeout_secs: 6,
         };
         assert_eq!(
-            http_sample().probe_ffprobe(&client, &params, Some(&cancel)).await,
-            Err(ProbeFailureKind::Cancelled)
+            probe.probe_ffprobe(&http_sample(), &params, Some(&cancel)).await,
+            Err(MixerCandidateTestError::Cancelled)
         );
     }
 

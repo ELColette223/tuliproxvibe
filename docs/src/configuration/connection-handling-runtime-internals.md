@@ -65,8 +65,10 @@ with the provider manager before relying on the slot not being reused until tran
 
 The provider config may contain credentials; do not log or serialize it. Admission does not contact the provider or bind
 a probe URL. The ordinary lineup pool exhaustion and priority fallback events can still be emitted, and configured
-subscribers may deliver notifications. There is no endpoint caller in this slice, and background probing and playback
-are unchanged.
+subscribers may deliver notifications. The authenticated [Mixer candidate test](../rest-api-cookbook.md#test-a-mixer-live-candidate)
+holds this reservation through bandwidth and metadata reads, including on cache hits. The route logs its typed outcome
+(including `no_free_slot`) with the probe identity, never the account or URL. Background probing and playback
+admission are unchanged.
 
 Source: `backend/processing/src/processor/mixer_probe_admission.rs`.
 

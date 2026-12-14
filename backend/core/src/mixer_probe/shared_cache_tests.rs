@@ -1,6 +1,6 @@
 use super::{
     shared_cache::CacheLookup,
-    tests::{client_builder, http_sample, limits, pcm_wav_response, start_http_fixture, start_recording_http_fixture},
+    tests::{http_sample, limits, pcm_wav_response, start_http_fixture, start_recording_http_fixture},
     MixerCandidateTestError, MixerHttpProbe, MixerHttpProbeLimits, MixerHttpSampleUse, MixerProbeError, MixerProbeKey,
     MixerProbeResult, MixerSharedCandidateTestContext, MixerSharedProbeCache, MixerTestCandidate,
 };
@@ -180,11 +180,9 @@ fn shared_cache_dropped_reservation_frees_capacity_without_clearing_its_replacem
     assert_eq!(hit(&cache, key("retry")), http_sample());
 }
 
-fn context(client: &reqwest::Client) -> MixerSharedCandidateTestContext<'_> {
+fn context() -> MixerSharedCandidateTestContext<'static> {
     MixerSharedCandidateTestContext {
         now_ms: 1_000,
-        ffprobe_client: client,
-        user_agent: None,
         analyze_duration: 1_000_000,
         probe_size: 0,
         timeout_secs: 6,
@@ -202,22 +200,17 @@ async fn shared_candidate_allows_an_independent_read_while_http_is_stalled() {
     let stalled_address = stalled_listener.local_addr().unwrap();
     let (fast_address, fast_requests, fixture) = start_http_fixture(vec![SAMPLE.to_vec()]).await;
     let cache = Arc::new(cache(2));
-    let probe = MixerHttpProbe::new(
-        client_builder(),
-        MixerHttpProbeLimits { timeout: Duration::from_secs(30), ..limits(5, 0) },
-    )
-    .unwrap();
-    let client = client_builder().build().unwrap();
+    let probe = MixerHttpProbe::new(MixerHttpProbeLimits { timeout: Duration::from_secs(30), ..limits(5, 0) });
     let stalled = tokio::spawn({
-        let (cache, probe, client) = (Arc::clone(&cache), probe.clone(), client.clone());
-        async move { probe.test_candidate_shared(&cache, candidate("stalled", stalled_address), context(&client)).await }
+        let (cache, probe) = (Arc::clone(&cache), probe.clone());
+        async move { probe.test_candidate_shared(&cache, candidate("stalled", stalled_address), context()).await }
     });
     let (mut socket, _) = timeout(Duration::from_secs(5), stalled_listener.accept()).await.unwrap().unwrap();
     let mut request = [0_u8; 1024];
     assert!(timeout(Duration::from_secs(5), socket.read(&mut request)).await.unwrap().unwrap() > 0);
 
     let fast = timeout(Duration::from_secs(5), async {
-        let fast_context = context(&client);
+        let fast_context = context();
         for _ in 0..2 {
             assert_eq!(
                 probe.test_candidate_shared(&cache, candidate("fast", fast_address), fast_context).await,
@@ -245,15 +238,14 @@ async fn shared_candidate_does_not_reuse_http_failures() {
         SAMPLE.to_vec(),
     ])
     .await;
-    let probe = MixerHttpProbe::new(client_builder(), limits(5, 0)).unwrap();
-    let client = client_builder().build().unwrap();
+    let probe = MixerHttpProbe::new(limits(5, 0));
     let cache = cache(1);
     for error in [
         MixerCandidateTestError::Http(MixerProbeError::HttpStatus(503)),
         MixerCandidateTestError::Ffprobe(ProbeFailureKind::Other),
         MixerCandidateTestError::Ffprobe(ProbeFailureKind::Other),
     ] {
-        assert_eq!(probe.test_candidate_shared(&cache, candidate("same", address), context(&client)).await, Err(error));
+        assert_eq!(probe.test_candidate_shared(&cache, candidate("same", address), context()).await, Err(error));
     }
     assert_eq!(requests.load(Ordering::SeqCst), 2);
     fixture.abort();
@@ -263,10 +255,9 @@ async fn shared_candidate_does_not_reuse_http_failures() {
 #[ignore = "requires ffprobe on PATH"]
 async fn shared_candidate_reports_sample_use_without_caching_ffprobe_enrichment() {
     let (address, requests, fixture) = start_recording_http_fixture(vec![pcm_wav_response()]).await;
-    let probe = MixerHttpProbe::new(client_builder(), limits(4096, 0)).unwrap();
-    let client = client_builder().build().unwrap();
+    let probe = MixerHttpProbe::new(limits(4096, 0));
     let cache = cache(1);
-    let context = MixerSharedCandidateTestContext { probe_size: 16_044, ..context(&client) };
+    let context = MixerSharedCandidateTestContext { probe_size: 16_044, ..context() };
     for (http_sample_use, now_ms) in [(MixerHttpSampleUse::Fresh, 1_000), (MixerHttpSampleUse::Cached, 9_000)] {
         let context = MixerSharedCandidateTestContext { now_ms, ..context };
         let result = probe.test_candidate_shared(&cache, candidate("same.wav", address), context).await.unwrap();

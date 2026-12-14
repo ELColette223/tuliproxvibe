@@ -161,7 +161,6 @@ mod retry;
 
 #[cfg(test)]
 use self::attempt::resolve_attempt_target;
-pub(crate) use self::destination::classify_host;
 #[cfg(test)]
 use self::destination::{proxy_hosts, verdict_for_addresses};
 #[cfg(test)]
@@ -179,9 +178,7 @@ use self::{
     },
     headers::{format_request_target_for_logging, log_proxy_diagnostics, prepare_input_request_headers},
     options::{apply_request_fetch_options, ResourceRetryExecution, TextContentRetryOwner},
-    redirect::{
-        is_failover_redirect, reject_https_downgrade, same_origin, strip_sensitive_headers_for_cross_origin_redirect,
-    },
+    redirect::{is_failover_redirect, reject_https_downgrade, strip_sensitive_headers_for_cross_origin_redirect},
     retry::{
         is_retryable_text_response_status, perform_backoff, provider_start_index, should_retry_text_body_error,
         sleep_before_text_body_retry, text_body_retry_values,
@@ -231,4 +228,8 @@ pub use self::{
         send_input_with_retry_and_provider_policy_with_options_result, send_with_retry_and_provider,
         send_with_retry_and_provider_policy, send_with_retry_and_provider_policy_with_options, should_trigger_failover,
     },
+};
+pub(crate) use self::{
+    destination::{classify_host, lookup_socket_addrs},
+    redirect::{is_https_downgrade, same_origin},
 };
