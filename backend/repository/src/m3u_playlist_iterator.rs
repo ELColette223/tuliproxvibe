@@ -654,6 +654,7 @@ mod tests {
                 current_url_index: AtomicUsize::new(0),
                 dns: None,
                 dns_cache: Arc::new(ProviderDnsCache::default()),
+                transport_mirrors: false,
             })]),
             ..ConfigInput::default()
         })

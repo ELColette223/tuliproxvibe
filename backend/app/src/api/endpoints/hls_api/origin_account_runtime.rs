@@ -546,6 +546,7 @@ pub(super) async fn rebind_hls_origin_account(
             raw_request_url,
             session_entry_url,
             &fetch_url,
+            &provider_config.name,
         ),
         runtime_provider_config: Some(provider_config),
         fetch_url,
@@ -1430,8 +1431,13 @@ async fn execute_hls_group_member_handoff(
         Some(resolution) => (resolution.hls_url, resolution.session_entry_url.as_str().to_string()),
         None => (member_url.clone(), member_url.clone()),
     };
-    let url_failover_provider =
-        hls_url_failover_provider_for_origin_context(&resolved.input, &raw_request_url, &entry_url, &member_url);
+    let url_failover_provider = hls_url_failover_provider_for_origin_context(
+        &resolved.input,
+        &raw_request_url,
+        &entry_url,
+        &member_url,
+        &provider_config.name,
+    );
     let new_source = build_hls_origin_source_for_playback(
         &resolved.input,
         resolved.member.input_stream_id.to_string(),

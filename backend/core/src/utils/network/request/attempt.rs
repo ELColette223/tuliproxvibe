@@ -37,6 +37,10 @@ fn resolve_provider_url_for_attempt(
         return url.clone();
     };
 
+    if provider.transport_mirrors {
+        return provider.mirror_request_url(url, provider_url_index).unwrap_or_else(|| url.clone());
+    }
+
     match resolve_provider_scheme_url_with_provider_index(url.as_str(), Some(provider.clone()), provider_url_index) {
         Ok((_provider, resolved)) => {
             if resolved.as_ref() == url.as_str() {

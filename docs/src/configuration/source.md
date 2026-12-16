@@ -919,7 +919,16 @@ the next available connection from the pool is used.
 
 Use `aliases` for an ordered list of alternate HTTP(S) base URLs, and `accounts` for additional Xtream logins.
 Keep `url`, `username`, and `password` on the input for the primary login. The alternate URLs must not include
-credentials, a query, or a fragment. Listing a URL does not add an account or a connection slot.
+credentials, a query, or a fragment. Use only authorized mirrors of the same provider with matching catalog IDs.
+Listing a URL does not add an account or a connection slot. For an eligible account, catalog and proxied stream
+opens try the primary URL before its configured mirrors. A DNS or connection failure, or an opening timeout,
+can advance to the next mirror; an upstream HTTP status is not a transport failure. Redirect playback remains
+client-side and cannot retry a connection failure after the redirect.
+
+Each additional account's explicit `max_connections` takes precedence. Without it, the server starts with one slot
+and uses a positive limit reported by `player_api.php` when the scheduled account query obtains one. The discovered
+limit updates runtime admission, not the `source.yml` setting. Limits and reservations are shared across the
+account's mirrors.
 
 ```yaml
 inputs:

@@ -3264,6 +3264,7 @@ mod tests {
                 dns: None,
                 current_url_index: std::sync::atomic::AtomicUsize::new(0),
                 dns_cache: Arc::default(),
+                transport_mirrors: false,
             })]),
             ..ConfigInput::default()
         });
@@ -3282,6 +3283,7 @@ mod tests {
                 dns: None,
                 current_url_index: std::sync::atomic::AtomicUsize::new(0),
                 dns_cache: Arc::default(),
+                transport_mirrors: false,
             })]),
             ..ConfigInput::default()
         });
@@ -3718,6 +3720,7 @@ mod tests {
                 dns: None,
                 current_url_index: std::sync::atomic::AtomicUsize::new(0),
                 dns_cache: Arc::default(),
+                transport_mirrors: false,
             })]),
             ..ConfigInput::default()
         });

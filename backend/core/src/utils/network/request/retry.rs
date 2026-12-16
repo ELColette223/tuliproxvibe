@@ -28,6 +28,10 @@ use std::{
 use tokio::time::sleep;
 use url::Url;
 
+fn provider_for_request<'a>(provider: Option<&'a Arc<ConfigProvider>>, url: &Url) -> Option<&'a Arc<ConfigProvider>> {
+    provider.filter(|provider| !provider.transport_mirrors || provider.mirror_request_url(url, 0).is_some())
+}
+
 pub(super) fn provider_start_index(provider: Option<&Arc<ConfigProvider>>) -> usize {
     provider.map_or(0, |provider| match provider.provider_url_selection_policy() {
         ProviderUrlSelectionPolicy::ResumeLastWorking => provider.get_current_index(),
@@ -210,6 +214,9 @@ async fn send_with_provider_failover_only_with_options(
                         });
                     }
 
+                    if provider.is_some_and(|provider| provider.transport_mirrors) {
+                        return Ok(ProviderFailoverResponse { response, provider_url_index: Some(provider_url_index) });
+                    }
                     let is_failover = is_failover_redirect(response.url(), &failover_patterns);
                     if !is_failover && !should_trigger_failover(status) {
                         if status.is_success() {
@@ -414,7 +421,8 @@ async fn send_with_retry_and_provider_policy_with_options_result(
     options: RequestFetchOptions,
     mut send: impl FnMut(&Url) -> reqwest::RequestBuilder,
 ) -> Result<ProviderFailoverResponse, std::io::Error> {
-    if options.uses_provider_failover_only() {
+    let provider = provider_for_request(provider, url);
+    if options.uses_provider_failover_only() || provider.is_some_and(|provider| provider.transport_mirrors) {
         return send_with_provider_failover_only_with_options(
             app_config,
             url,
@@ -541,6 +549,9 @@ async fn send_with_retry_and_provider_policy_with_options_result(
                                         response,
                                         provider_url_index: provider.map(|_| provider_url_index),
                                     });
+                                }
+                                if provider.is_some_and(|provider| provider.transport_mirrors) {
+                                    return Ok(ProviderFailoverResponse { response, provider_url_index: Some(provider_url_index) });
                                 }
                                 let is_failover = is_failover_redirect(response.url(), &failover_patterns);
                                 if !is_failover && status.is_success() {
@@ -728,7 +739,7 @@ pub async fn send_input_with_retry_and_provider_policy_with_options_result(
     send_with_retry_and_provider_policy_with_options_result(
         app_config,
         url,
-        input.get_provider(),
+        provider_for_request(input.get_provider(), url),
         false,
         true,
         options,
@@ -774,7 +785,7 @@ pub async fn send_input_with_retry_and_provider_policy_with_manual_redirects_and
     let max_attempts = if provider_failover_only { 1 } else { configured_max_attempts };
 
     let (base_headers, default_user_agent) = prepare_input_request_headers(app_config, input, headers);
-    let provider = input.get_provider();
+    let provider = provider_for_request(input.get_provider(), url);
     let max_provider_attempts = provider.as_ref().map_or(0, |p| p.urls.len());
     let start_provider_index = provider_start_index(provider);
     let mut provider_url_index = start_provider_index;
@@ -905,6 +916,9 @@ pub async fn send_input_with_retry_and_provider_policy_with_manual_redirects_and
                                 }
 
                                 let status = response.status();
+                                if provider.is_some_and(|provider| provider.transport_mirrors) {
+                                    return Ok(ProviderFailoverResponse { response, provider_url_index: Some(provider_url_index) });
+                                }
                                 let is_failover = is_failover_redirect(response.url(), &failover_patterns);
                                 if options.stop_on_proxy_authentication_required && status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
                                     return Ok(ProviderFailoverResponse { response, provider_url_index: provider.map(|_| provider_url_index) });

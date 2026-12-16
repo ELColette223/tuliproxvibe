@@ -268,6 +268,11 @@ impl MultiProviderLineup {
                 )));
             }
         }
+        // Modern accounts are fallbacks, not round-robin peers of the primary login.
+        if !cfg_input.mirror_account_names.is_empty() || !cfg_input.dynamic_account_names.is_empty() {
+            let providers = inputs.into_iter().map(ProviderPriorityGroup::SingleProviderGroup).collect();
+            return Self { name: Arc::clone(&cfg_input.name), providers };
+        }
         let mut providers = HashMap::new();
         for provider in inputs {
             let priority = provider.get_priority();
@@ -1339,6 +1344,10 @@ mod tests {
             inline_batch: false,
             panel_api: None,
             provider_configs: None,
+            mirror_urls: Arc::default(),
+            primary_account_only: false,
+            mirror_account_names: Vec::new(),
+            dynamic_account_names: Vec::new(),
             playback_provider: None,
             cache_duration_seconds: 0,
             managed_channels: Vec::new(),
