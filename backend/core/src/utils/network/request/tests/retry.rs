@@ -36,7 +36,8 @@ async fn transport_mirrors_retry_connection_failure_but_not_http_status() {
     let primary_base = format!("http://{}", primary.local_addr().expect("address"));
     drop(primary);
     let mirror = format!("http://{addr}");
-    let profile = ConfigProvider::for_transport_mirrors("mirror-test".into(), &primary_base, &[mirror.clone()]);
+    let profile =
+        ConfigProvider::for_transport_mirrors("mirror-test".into(), &primary_base, std::slice::from_ref(&mirror));
     let url = Url::parse(&format!("{primary_base}/player_api.php?username=fixture")).expect("primary URL");
     let response = send_input_with_retry_and_provider_policy_with_options_result(
         &test_retry_config(1),
