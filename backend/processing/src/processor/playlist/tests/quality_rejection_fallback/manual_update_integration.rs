@@ -227,6 +227,26 @@ async fn mixer_target_publishes_each_mix_channel_from_its_first_available_origin
     use shared::model::{MixerLiveCandidateDto, MixerLiveChannelDto, MixerTargetDto};
     use tuliprox_repository::load_m3u_target_storage;
 
+    async fn published(
+        config: &tuliprox_core::model::AppConfig,
+        target: &ConfigTarget,
+    ) -> Vec<(String, String, String)> {
+        let mut rows: Vec<_> = load_m3u_target_storage(config, target)
+            .await
+            .unwrap()
+            .iter()
+            .map(|(_, item)| {
+                (
+                    item.name.as_ref().to_owned(),
+                    item.input_name.as_ref().to_owned(),
+                    item.input_stream_id.as_ref().to_owned(),
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
     let temp = tempfile::tempdir().unwrap();
     let ctx = processing_context(temp.path());
     let mut inputs = Vec::new();
@@ -291,25 +311,6 @@ async fn mixer_target_publishes_each_mix_channel_from_its_first_available_origin
 
     let (_, errors) = process_sources(&ctx).await;
     assert!(errors.is_empty(), "{errors:?}");
-    async fn published(
-        config: &tuliprox_core::model::AppConfig,
-        target: &ConfigTarget,
-    ) -> Vec<(String, String, String)> {
-        let mut rows: Vec<_> = load_m3u_target_storage(config, target)
-            .await
-            .unwrap()
-            .iter()
-            .map(|(_, item)| {
-                (
-                    item.name.as_ref().to_owned(),
-                    item.input_name.as_ref().to_owned(),
-                    item.input_stream_id.as_ref().to_owned(),
-                )
-            })
-            .collect();
-        rows.sort_unstable();
-        rows
-    }
     assert_eq!(
         published(&ctx.config, &mixed).await,
         [
@@ -323,6 +324,27 @@ async fn mixer_target_publishes_each_mix_channel_from_its_first_available_origin
         [("direct-0".to_owned(), "direct".to_owned(), "100".to_owned())],
         "an ordinary Target beside the Mixer Target keeps its own row"
     );
+}
+
+// Select by the snapshot's Target identity, never by which Input it happens to share.
+async fn update_saved_mixer_fixture(
+    ctx: &PlaylistProcessingContext<shared::model::NoopSink>,
+    input_id: u16,
+    selected: Option<&ConfigTarget>,
+) {
+    let mut next = ctx.clone();
+    next.processed_inputs = Arc::default();
+    next.input_completions = Arc::default();
+    if let Some(selected) = selected {
+        next.user_targets = Arc::new(ProcessTargets {
+            enabled: true,
+            inputs: vec![input_id],
+            targets: vec![selected.id],
+            target_names: vec![selected.name.clone()],
+        });
+    }
+    let (_, errors) = process_sources(&next).await;
+    assert!(errors.is_empty(), "fixture Update must only use the saved Input: {errors:?}");
 }
 
 /// Updating a Mixer cannot publish to a different Target merely because it shares the Input.
@@ -378,24 +400,6 @@ async fn mixer_target_selective_xtream_update_keeps_the_other_publication_intact
             ..Default::default()
         }));
 
-        // Select by the snapshot's Target identity, never by which Input it happens to share.
-        let update = |selected: Option<&ConfigTarget>| {
-            let mut next = ctx.clone();
-            next.processed_inputs = Arc::default();
-            next.input_completions = Arc::default();
-            if let Some(selected) = selected {
-                next.user_targets = Arc::new(ProcessTargets {
-                    enabled: true,
-                    inputs: vec![input.id],
-                    targets: vec![selected.id],
-                    target_names: vec![selected.name.clone()],
-                });
-            }
-            async move {
-                let (_, errors) = process_sources(&next).await;
-                assert!(errors.is_empty(), "fixture Update must only use the saved Input: {errors:?}");
-            }
-        };
         let config = ctx.config.config.load_full();
         let publication_bytes = |target: &ConfigTarget| {
             let storage = xtream_get_storage_path(&config, &target.name).unwrap();
@@ -407,7 +411,7 @@ async fn mixer_target_selective_xtream_update_keeps_the_other_publication_intact
         let raw = || std::fs::read(xtream_get_file_path(&input_storage, XtreamCluster::Live)).unwrap();
         let original_input = raw();
 
-        update(None).await;
+        update_saved_mixer_fixture(&ctx, input.id, None).await;
         let original_ordinary = publication_bytes(&ordinary);
         let original_mixer = publication_bytes(&mixer);
         let mut changed = (*ctx.config.sources.load_full()).clone();
@@ -419,7 +423,7 @@ async fn mixer_target_selective_xtream_update_keeps_the_other_publication_intact
         assert_eq!(publication_bytes(&mixer), original_mixer, "editing Sources alone does not publish");
         assert_eq!(publication_bytes(&ordinary), original_ordinary);
 
-        update(Some(&mixer)).await;
+        update_saved_mixer_fixture(&ctx, input.id, Some(&mixer)).await;
         assert_eq!(
             publication_bytes(&ordinary),
             original_ordinary,
@@ -438,7 +442,7 @@ async fn mixer_target_selective_xtream_update_keeps_the_other_publication_intact
         assert_eq!(row.group.as_ref(), "Mixer");
         let updated_mixer = publication_bytes(&mixer);
 
-        update(Some(&ordinary)).await;
+        update_saved_mixer_fixture(&ctx, input.id, Some(&ordinary)).await;
         assert_eq!(publication_bytes(&mixer), updated_mixer, "ordinary Update must not replace the Mixer output");
         assert_eq!(raw(), original_input);
         let published = load_xtream_target_storage(&ctx.config, &ordinary).await.unwrap();

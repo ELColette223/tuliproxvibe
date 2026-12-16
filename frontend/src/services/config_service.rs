@@ -149,56 +149,6 @@ fn decode_mixer_probe(status: u16, body: &str) -> Result<MixerProbeMetrics, Mixe
     })
 }
 
-#[cfg(test)]
-mod mixer_probe_response_tests {
-    use super::*;
-
-    #[test]
-    fn mixer_probe_metadata_status_retains_stage_and_original_code() {
-        assert_eq!(
-            decode_mixer_probe(
-                502,
-                r#"{"error":"mixer_probe_upstream_status","stage":"metadata","upstream_status":404}"#
-            ),
-            Err(MixerProbeFailure::MetadataUpstreamStatus(404))
-        );
-        assert_eq!(decode_mixer_probe(404, ""), Err(MixerProbeFailure::MissingCandidate));
-        assert_eq!(
-            decode_mixer_probe(502, r#"{"error":"mixer_probe_redirect_rejected","stage":"metadata"}"#),
-            Err(MixerProbeFailure::MetadataRedirectRejected(None))
-        );
-        assert_eq!(
-            decode_mixer_probe(
-                502,
-                r#"{"error":"mixer_probe_redirect_rejected","stage":"http","redirect_reason":"limit_or_loop"}"#,
-            ),
-            Err(MixerProbeFailure::RedirectRejected(Some(MixerProbeRedirectReason::LimitOrLoop)))
-        );
-        assert_eq!(
-            decode_mixer_probe(
-                502,
-                r#"{"error":"mixer_probe_redirect_rejected","stage":"http","redirect_reason":"private upstream string"}"#,
-            ),
-            Err(MixerProbeFailure::RedirectRejected(None))
-        );
-    }
-
-    #[test]
-    fn mixer_probe_response_decodes_stage_and_status_without_upstream_text() {
-        assert_eq!(
-            decode_mixer_probe(502, r#"{"error":"mixer_probe_upstream_status","stage":"http","upstream_status":403}"#),
-            Err(MixerProbeFailure::UpstreamStatus(403))
-        );
-        assert_eq!(
-            decode_mixer_probe(504, r#"{"error":"mixer_probe_timeout","stage":"metadata"}"#),
-            Err(MixerProbeFailure::MetadataTimeout)
-        );
-        assert_eq!(decode_mixer_probe(502, r#"{"error":"private upstream body"}"#), Err(MixerProbeFailure::Failed));
-        assert_eq!(decode_mixer_probe(429, ""), Err(MixerProbeFailure::Busy));
-        assert_eq!(decode_mixer_probe(412, ""), Err(MixerProbeFailure::StaleScope));
-    }
-}
-
 #[derive(Debug, serde::Serialize)]
 struct MixerProbeRequest<'a> {
     source_index: usize,
@@ -683,5 +633,55 @@ impl ConfigService {
                 Err(err)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod mixer_probe_response_tests {
+    use super::*;
+
+    #[test]
+    fn mixer_probe_metadata_status_retains_stage_and_original_code() {
+        assert_eq!(
+            decode_mixer_probe(
+                502,
+                r#"{"error":"mixer_probe_upstream_status","stage":"metadata","upstream_status":404}"#
+            ),
+            Err(MixerProbeFailure::MetadataUpstreamStatus(404))
+        );
+        assert_eq!(decode_mixer_probe(404, ""), Err(MixerProbeFailure::MissingCandidate));
+        assert_eq!(
+            decode_mixer_probe(502, r#"{"error":"mixer_probe_redirect_rejected","stage":"metadata"}"#),
+            Err(MixerProbeFailure::MetadataRedirectRejected(None))
+        );
+        assert_eq!(
+            decode_mixer_probe(
+                502,
+                r#"{"error":"mixer_probe_redirect_rejected","stage":"http","redirect_reason":"limit_or_loop"}"#,
+            ),
+            Err(MixerProbeFailure::RedirectRejected(Some(MixerProbeRedirectReason::LimitOrLoop)))
+        );
+        assert_eq!(
+            decode_mixer_probe(
+                502,
+                r#"{"error":"mixer_probe_redirect_rejected","stage":"http","redirect_reason":"private upstream string"}"#,
+            ),
+            Err(MixerProbeFailure::RedirectRejected(None))
+        );
+    }
+
+    #[test]
+    fn mixer_probe_response_decodes_stage_and_status_without_upstream_text() {
+        assert_eq!(
+            decode_mixer_probe(502, r#"{"error":"mixer_probe_upstream_status","stage":"http","upstream_status":403}"#),
+            Err(MixerProbeFailure::UpstreamStatus(403))
+        );
+        assert_eq!(
+            decode_mixer_probe(504, r#"{"error":"mixer_probe_timeout","stage":"metadata"}"#),
+            Err(MixerProbeFailure::MetadataTimeout)
+        );
+        assert_eq!(decode_mixer_probe(502, r#"{"error":"private upstream body"}"#), Err(MixerProbeFailure::Failed));
+        assert_eq!(decode_mixer_probe(429, ""), Err(MixerProbeFailure::Busy));
+        assert_eq!(decode_mixer_probe(412, ""), Err(MixerProbeFailure::StaleScope));
     }
 }
