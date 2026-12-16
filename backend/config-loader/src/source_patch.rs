@@ -38,15 +38,17 @@ pub struct PatchInput {
     #[serde(default)]
     pub panel_api: Option<serde_saphyr::Spanned<PatchPanelApi>>,
     #[serde(default, deserialize_with = "deserialize_patch_aliases")]
-    pub aliases: Option<serde_saphyr::Spanned<Vec<serde_saphyr::Spanned<PatchAlias>>>>,
+    pub aliases: Option<SpannedAliasList>,
 }
+
+type SpannedAliasList = serde_saphyr::Spanned<Vec<serde_saphyr::Spanned<PatchAlias>>>;
 
 fn deserialize_patch_aliases<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<serde_saphyr::Spanned<Vec<serde_saphyr::Spanned<PatchAlias>>>>, D::Error> {
+) -> Result<Option<SpannedAliasList>, D::Error> {
     // Keep serde_saphyr's spans around legacy mappings; mirror strings are not account patch targets.
     enum Entry {
-        Account(PatchAlias),
+        Account(Box<PatchAlias>),
         Mirror,
     }
     impl<'de> Deserialize<'de> for Entry {
@@ -62,7 +64,8 @@ fn deserialize_patch_aliases<'de, D: serde::Deserializer<'de>>(
                 fn visit_str<E: serde::de::Error>(self, _value: &str) -> Result<Entry, E> { Ok(Entry::Mirror) }
 
                 fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<Entry, M::Error> {
-                    PatchAlias::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Entry::Account)
+                    Box::<PatchAlias>::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                        .map(Entry::Account)
                 }
             }
             deserializer.deserialize_any(EntryVisitor)
@@ -74,7 +77,7 @@ fn deserialize_patch_aliases<'de, D: serde::Deserializer<'de>>(
     for entry in aliases.value {
         match entry.value {
             Entry::Account(value) => {
-                accounts.push(serde_saphyr::Spanned { value, defined: entry.defined, referenced: entry.referenced })
+                accounts.push(serde_saphyr::Spanned::new(*value, entry.referenced, entry.defined));
             }
             Entry::Mirror => return Ok(None),
         }
