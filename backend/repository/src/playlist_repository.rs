@@ -17,6 +17,7 @@ mod persist;
 mod publication;
 mod replacement;
 mod target;
+pub(crate) use episode::resolve_mixer_series_episode_ids;
 #[cfg(test)]
 use episode::{
     assign_local_series_info_episode_key, assign_media_server_series_info_episode,

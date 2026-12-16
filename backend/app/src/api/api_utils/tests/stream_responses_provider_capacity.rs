@@ -274,6 +274,7 @@ async fn should_pin_provider_for_session_skips_reservation_on_failure_custom_vid
         content_representation: crate::api::model::ProviderContentRepresentationMode::PreserveOrigin,
         grace_resolution_context: None,
         custom_reason: None,
+        retryable_mixer_open: false,
         response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
         session_registration: None,
     };
@@ -299,6 +300,7 @@ async fn should_pin_provider_for_session_skips_reservation_on_failure_custom_vid
         content_representation: crate::api::model::ProviderContentRepresentationMode::PreserveOrigin,
         grace_resolution_context: None,
         custom_reason: None,
+        retryable_mixer_open: false,
         response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
         session_registration: None,
     };
@@ -331,6 +333,7 @@ async fn should_pin_provider_for_session_skips_reservation_on_failure_custom_vid
             content_representation: crate::api::model::ProviderContentRepresentationMode::PreserveOrigin,
             grace_resolution_context: None,
             custom_reason: None,
+            retryable_mixer_open: false,
             response_mode: tuliprox_session::stream_options::StreamResponseMode::default(),
             session_registration: None,
         };

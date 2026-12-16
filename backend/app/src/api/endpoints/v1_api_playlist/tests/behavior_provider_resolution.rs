@@ -242,6 +242,7 @@ fn resolve_provider_url_passthrough_for_ambiguous_target_request() {
         sources: vec![source],
         mixers: vec![],
         target_mixers: std::collections::HashMap::new(),
+        target_mixes: std::collections::HashMap::new(),
         templates: None,
     };
 

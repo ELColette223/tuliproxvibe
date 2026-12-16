@@ -21,6 +21,12 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_offers_the_mixer_as_a_target() {
+        assert_eq!(BLOCK_TYPES_TARGET, [BlockType::Target, BlockType::TargetMixer]);
+        assert!(BLOCK_TYPES_TARGET.iter().all(|block_type| block_type.is_target() && !block_type.is_mixer()));
+    }
+
+    #[test]
     fn sidebar_retains_all_output_tiles() {
         assert_eq!(
             BLOCK_TYPES_OUTPUT,
@@ -36,7 +42,8 @@ mod tests {
     }
 }
 
-pub const BLOCK_TYPES_TARGET: [BlockType; 1] = [BlockType::Target];
+/// The Mixer is a Target type: it is created among Targets, never between Inputs and a Target.
+pub const BLOCK_TYPES_TARGET: [BlockType; 2] = [BlockType::Target, BlockType::TargetMixer];
 
 pub const BLOCK_TYPES_OUTPUT: [BlockType; 5] = [
     BlockType::OutputXtream,

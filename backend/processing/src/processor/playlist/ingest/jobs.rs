@@ -363,7 +363,31 @@ pub(crate) async fn process_source<E: EventSink + Clone + 'static, M: MetadataUp
                 join_arc_strs(&disabled_inputs, ", ")
             );
         }
-        if ctx.replace_target_contents && (!replacement_blockers.is_empty() || source_playlists.is_empty()) {
+        // Mixer feeds are reads of persisted playlists, not additional Input update jobs.
+        // A Target with no direct Inputs must get the same chance to consume those feeds.
+        let mut has_mixer_feed = false;
+        if blockers.is_empty() && replacement_blockers.is_empty() {
+            for name in super::super::target::mixer_feed_input_names(&sources, source, &ctx.user_targets) {
+                let Some(input) = sources.get_input_by_name(&name) else {
+                    warn!("Mixer feed Input '{name}' does not exist");
+                    continue;
+                };
+                if !is_input_enabled(input, &ctx.user_targets) {
+                    continue;
+                }
+                has_mixer_feed = true;
+                let _lock = ctx.get_input_lock(&input.name).await;
+                let (playlist, error) = super::load_cached_input_playlist(&ctx, input).await;
+                if let Some(error) = error {
+                    warn!("Mixer feed Input '{}' has no readable playlist: {error}", input.name);
+                    continue;
+                }
+                source_playlists.push(FetchedPlaylist { input, source: playlist, epg: None });
+            }
+        }
+        if ctx.replace_target_contents
+            && (!replacement_blockers.is_empty() || (source_playlists.is_empty() && !has_mixer_feed))
+        {
             if replacement_blockers.is_empty() {
                 replacement_blockers.push("no usable inputs".to_string());
             }
@@ -379,14 +403,14 @@ pub(crate) async fn process_source<E: EventSink + Clone + 'static, M: MetadataUp
                 );
                 target_stats.push(TargetStats::failure(&target.name));
             }
-        } else if source_downloaded {
+        } else if source_downloaded || has_mixer_feed {
             if !blockers.is_empty() {
                 for target in source.targets.iter().filter(|target| is_target_enabled(target, &ctx.user_targets)) {
                     for input_name in &blockers {
                         broadcast_step("Playlist download", &target_waiting_message(&target.name, input_name));
                     }
                 }
-            } else if source_playlists.is_empty() {
+            } else if source_playlists.is_empty() && source_downloaded && !ctx.replace_target_contents {
                 debug!("Source at index {source_idx} is empty");
                 errors.push(TuliproxError::RepositoryPlaylist(format!(
                     "Source at index {source_idx} is empty: {}",

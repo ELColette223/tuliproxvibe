@@ -1,6 +1,6 @@
 use crate::{
-    build_input_storage_path, resolve_mixer_catalog_candidate, test_config::app_config_in, xtream_get_file_path,
-    BPlusTree,
+    build_input_storage_path, read_mixer_live_candidate, resolve_mixer_catalog_candidate, test_config::app_config_in,
+    xtream_get_file_path, BPlusTree,
 };
 use shared::model::{
     ConfigInputAliasDto, ConfigInputOptionsDto, InputType, PlaylistItem, PlaylistItemHeader, PlaylistItemType,
@@ -71,13 +71,23 @@ async fn mixer_catalog_candidate_resolves_the_exact_root_and_id_in_each_source()
     for (index, configured_input, stable_id, numeric_id) in
         [(0, &local, "419", 419), (1, &foreign, "419", 419), (1, &foreign, "00623", 623)]
     {
-        let (resolved, id) =
+        let (resolved, id, has_direct_source) =
             resolve_mixer_catalog_candidate(&config, &sources, index, &configured_input.name, stable_id)
                 .await
                 .unwrap()
                 .expect("exact candidate");
         assert!(Arc::ptr_eq(&resolved, configured_input));
         assert_eq!(id, numeric_id);
+        assert!(!has_direct_source);
+        let (read_input, item, has_direct_source) =
+            read_mixer_live_candidate(&config, &sources, index, &configured_input.name, stable_id)
+                .await
+                .unwrap()
+                .expect("playback row from the same source catalog");
+        assert!(Arc::ptr_eq(&read_input, configured_input));
+        assert_eq!(item.provider_id, numeric_id);
+        assert_eq!(item.input_stream_id.as_ref(), stable_id);
+        assert!(!has_direct_source);
     }
 }
 

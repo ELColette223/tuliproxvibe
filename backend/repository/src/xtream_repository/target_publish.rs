@@ -16,7 +16,7 @@ use crate::{
     bplustree::{get_file_path_for_db_index, BPlusTree, BPlusTreeStagingArtifacts, BPlusTreeUpdate, IndexSnapshot},
     error_macros::cant_write_result,
     playlist_backend::PlaylistKey,
-    playlist_repository::OrdinaryPublication,
+    playlist_repository::{resolve_mixer_series_episode_ids, OrdinaryPublication},
     playlist_scratch::PlaylistScratch,
     storage::FileIdentity,
     storage_const,
@@ -838,6 +838,7 @@ pub(crate) async fn stage_complete_xtream_playlist(
     replacements: &mut Vec<TargetFileReplacement>,
     lock_paths: &mut Vec<PathBuf>,
 ) -> Result<Option<crate::PlaylistXtreamStorage>, TuliproxError> {
+    resolve_mixer_series_episode_ids(playlist);
     let mut rows = TargetPlaylistRows::prepare(playlist, storage_path).await;
     let mut cached = Vec::new();
     let token = Uuid::new_v4().simple();
@@ -1177,6 +1178,7 @@ pub(crate) async fn xtream_write_playlist_with_mode(
         ensure_xtream_storage_path(&config, target.name.as_str()).await?
     };
     let _category_view = app_cfg.file_locks.write_lock(&super::xtream_category_view_lock_path(&path)).await;
+    resolve_mixer_series_episode_ids(playlist);
     let TargetPlaylistRows { mut streams, categories } = TargetPlaylistRows::prepare(playlist, &path).await;
     let mut errors = persist_target_categories(app_cfg, &path, categories, replace_empty_clusters, publication).await?;
 

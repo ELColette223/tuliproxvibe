@@ -50,7 +50,7 @@ pub async fn resolve_resource_socket_addrs(host: &str, port: u16) -> std::io::Re
 
 /// Resolves a host name or IP literal, bracketed IPv6 included. An unresolvable name yields an empty
 /// result so that every policy decides on its own how to report it.
-async fn lookup_socket_addrs(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+pub(crate) async fn lookup_socket_addrs(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     if let Ok(address) = host_literal(host).parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(address, port)]);
     }

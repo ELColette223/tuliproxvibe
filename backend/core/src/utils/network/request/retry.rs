@@ -579,9 +579,16 @@ async fn send_with_retry_and_provider_policy_with_options_result(
                                     }
                                 }
 
-                                // Standard retry check for the same URL
+                                // A caller-owned candidate selector must see its retry-triggering status before
+                                // the standard same-URL retry policy consumes additional attempts.
                                 let is_retryable = status.is_server_error()
                                     || matches!(status, StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT);
+                                if options.return_terminal_retryable_http_errors && options.return_http_errors && is_retryable {
+                                    return Ok(ProviderFailoverResponse {
+                                        response,
+                                        provider_url_index: provider.map(|_| provider_url_index),
+                                    });
+                                }
 
                                 if attempt < max_attempts - 1 && is_retryable {
                                     perform_backoff(attempt, backoff_ms, backoff_multiplier, &response).await;
@@ -938,6 +945,12 @@ pub async fn send_input_with_retry_and_provider_policy_with_manual_redirects_and
 
                                 let is_retryable = status.is_server_error()
                                     || matches!(status, StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT);
+                                if options.return_terminal_retryable_http_errors && options.return_http_errors && is_retryable {
+                                    return Ok(ProviderFailoverResponse {
+                                        response,
+                                        provider_url_index: provider.map(|_| provider_url_index),
+                                    });
+                                }
                                 if attempt < max_attempts - 1 && is_retryable {
                                     perform_backoff(attempt, backoff_ms, backoff_multiplier, &response).await;
                                     continue 'attempt_loop;

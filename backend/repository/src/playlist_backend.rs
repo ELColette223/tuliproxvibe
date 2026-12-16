@@ -36,10 +36,7 @@ use std::{
     },
 };
 use tokio::{sync::mpsc, task};
-use tuliprox_core::{
-    model::{AppConfig, Config},
-    utils::file_exists_async,
-};
+use tuliprox_core::model::{AppConfig, Config};
 
 /// Bounded channel depth for the producer task. Large enough to keep the disk
 /// reader ahead of the consumer, small enough that a stalled consumer cannot
@@ -102,6 +99,22 @@ pub async fn ensure_storage_path<B: PlaylistBackend>(
     ensure_target_storage_subpath(cfg, target_name, B::LABEL, B::storage_path, B::repo_error).await
 }
 
+/// Legacy callers use `None` for both a missing database and a metadata read error.
+pub async fn iter_raw_playlist<B, K, F>(
+    app_config: &AppConfig,
+    path: &Path,
+    accept: F,
+) -> Option<LockedReceiverStream<Result<B::Item, TuliproxError>>>
+where
+    B: PlaylistBackend,
+    K: PlaylistKey,
+    F: Fn(&B::Item) -> bool + Send + 'static,
+{
+    try_iter_raw_playlist::<B, K, F>(app_config, path, accept).await.ok().flatten()
+}
+
+type RawPlaylistStream<B> = LockedReceiverStream<Result<<B as PlaylistBackend>::Item, TuliproxError>>;
+
 /// Stream every item in the playlist database at `path`, keeping only those
 /// `accept` returns `true` for.
 ///
@@ -117,11 +130,11 @@ pub async fn ensure_storage_path<B: PlaylistBackend>(
 /// consumer is still reading and the lock is released once both are done.
 /// Backends with `HOLD_ITER_LOCK == false` keep the guard in the producer only,
 /// matching the behaviour they had before this function was extracted.
-pub async fn iter_raw_playlist<B, K, F>(
+pub(crate) async fn try_iter_raw_playlist<B, K, F>(
     app_config: &AppConfig,
     path: &Path,
     accept: F,
-) -> Option<LockedReceiverStream<Result<B::Item, TuliproxError>>>
+) -> std::io::Result<Option<RawPlaylistStream<B>>>
 where
     B: PlaylistBackend,
     K: PlaylistKey,
@@ -132,8 +145,8 @@ where
     let stream_lock =
         if B::HOLD_ITER_LOCK { Some(Arc::new(app_config.file_locks.read_lock(path).await)) } else { None };
 
-    if !file_exists_async(path).await {
-        return None;
+    if !tokio::fs::try_exists(path).await? {
+        return Ok(None);
     }
 
     let producer_lock = match &stream_lock {
@@ -206,7 +219,7 @@ where
         }
     });
 
-    Some(LockedReceiverStream::with_optional_shared_guard(rx, stream_lock).with_skip_counter(skipped))
+    Ok(Some(LockedReceiverStream::with_optional_shared_guard(rx, stream_lock).with_skip_counter(skipped)))
 }
 
 impl PlaylistBackend for M3u {
@@ -233,7 +246,7 @@ impl PlaylistBackend for Xtream {
 
 #[cfg(test)]
 mod tests {
-    use super::{iter_raw_playlist, M3u, Xtream};
+    use super::{iter_raw_playlist, try_iter_raw_playlist, M3u, Xtream};
     use crate::{
         bplustree::BPlusTree,
         test_config::{app_config, xtream_playlist_item},
@@ -291,6 +304,30 @@ mod tests {
             tree.insert(id, item);
         }
         tree.store(path).expect("target playlist database should persist");
+    }
+
+    #[tokio::test]
+    async fn mixer_saved_live_read_distinguishes_no_database_from_storage_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = app_config();
+        let path = temp.path().join("input_xtream");
+        let file = path.join("live.db");
+        let records = try_iter_raw_playlist::<Xtream, u32, _>(&config, &file, |_| true).await.unwrap();
+        assert!(records.is_none());
+        assert!(!path.exists(), "a saved catalog read must not create the directory");
+
+        fs::write(&path, b"not a directory").unwrap();
+        // Unix reports ENOTDIR for this, while Windows can report PATH_NOT_FOUND.
+        #[cfg(unix)]
+        assert!(try_iter_raw_playlist::<Xtream, u32, _>(&config, &file, |_| true).await.is_err());
+
+        fs::remove_file(path).unwrap();
+        fs::write(temp.path().join("broken.db"), b"not a playlist database").unwrap();
+        let mut records = try_iter_raw_playlist::<Xtream, u32, _>(&config, &temp.path().join("broken.db"), |_| true)
+            .await
+            .unwrap()
+            .expect("a corrupt database is not absent");
+        assert!(records.next().await.unwrap().is_err());
     }
 
     #[tokio::test]

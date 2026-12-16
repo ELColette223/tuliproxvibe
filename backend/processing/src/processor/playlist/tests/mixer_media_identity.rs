@@ -71,6 +71,64 @@ fn mixer_media_catalog_collapses_equivalent_vod_candidates_by_identity() {
 }
 
 #[test]
+fn mixer_media_catalog_keeps_distinct_episodes_with_an_inherited_series_tmdb_id() {
+    use shared::model::{SeriesStreamDetailEpisodeProperties, SeriesStreamDetailProperties, SeriesStreamProperties};
+
+    let provider_episodes = |input_name: &str, positions: &[(u32, u32, u32)]| {
+        let input =
+            ConfigInput { name: input_name.intern(), url: "https://provider.example".into(), ..Default::default() };
+        let episodes = positions
+            .iter()
+            .map(|&(id, season, episode_num)| SeriesStreamDetailEpisodeProperties {
+                id,
+                season,
+                episode_num,
+                title: format!("Episode {season}-{episode_num}").into(),
+                container_extension: "mp4".into(),
+                ..Default::default()
+            })
+            .collect();
+        let series = SeriesStreamProperties {
+            tmdb: Some(9001),
+            details: Some(SeriesStreamDetailProperties { year: None, seasons: None, episodes: Some(episodes) }),
+            ..Default::default()
+        };
+        crate::parser::xtream::parse_xtream_series_info(
+            &UUIDType::from_valid_uuid(input_name),
+            &series,
+            input_name,
+            &"The Show".intern(),
+            &input,
+            None,
+            0,
+        )
+        .expect("Xtream episode fixtures must parse")
+    };
+
+    let catalog = mixer_media_catalog(vec![
+        PlaylistGroup {
+            id: 1,
+            title: "provider-a".intern(),
+            channels: provider_episodes("provider-a", &[(101, 1, 1), (102, 1, 2), (201, 2, 1)]),
+            xtream_cluster: XtreamCluster::Series,
+        },
+        PlaylistGroup {
+            id: 2,
+            title: "provider-b".intern(),
+            channels: provider_episodes("provider-b", &[(501, 1, 1)]),
+            xtream_cluster: XtreamCluster::Series,
+        },
+    ]);
+
+    let selected = catalog
+        .iter()
+        .flat_map(|group| &group.channels)
+        .map(|item| (item.header.input_name.as_ref(), item.header.input_stream_id.as_ref()))
+        .collect::<Vec<_>>();
+    assert_eq!(selected, [("provider-a", "101"), ("provider-a", "102"), ("provider-a", "201")]);
+}
+
+#[test]
 fn mixer_media_identity_prefers_tmdb_and_falls_back_to_normalized_metadata() {
     assert_eq!(mixer_media_identity(&video("Movie [4K]", Some(42), Some(2020))), Some("vod:tmdb:42".to_string()));
     assert_eq!(
@@ -81,5 +139,7 @@ fn mixer_media_identity_prefers_tmdb_and_falls_back_to_normalized_metadata() {
         mixer_media_identity(&episode("The Show", 2, 5, None)),
         Some("episode:title:the show:s02:e05".to_string())
     );
-    assert_eq!(mixer_media_identity(&episode("The Show", 2, 5, Some(9001))), Some("episode:tmdb:9001".to_string()));
+    let episode_identity = mixer_media_identity(&episode("The Show", 2, 5, Some(9001)));
+    assert!(episode_identity.is_some());
+    assert_eq!(episode_identity, mixer_media_identity(&episode("Alternate title", 2, 5, Some(9001))));
 }

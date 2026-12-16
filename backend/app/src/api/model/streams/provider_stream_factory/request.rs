@@ -36,6 +36,10 @@ use std::{
 use tuliprox_session::stream_ctx::ProviderStreamCtx;
 use url::Url;
 
+pub(super) fn is_retryable_mixer_http_status(allow_mixer_retry: bool, origin_status: Option<StatusCode>) -> bool {
+    allow_mixer_retry && origin_status == Some(StatusCode::SERVICE_UNAVAILABLE)
+}
+
 pub(super) fn merge_provider_request_headers(
     input_headers: Option<&HashMap<String, String>>,
     session_headers: Option<&HashMap<String, String>>,
@@ -176,10 +180,13 @@ pub(super) async fn send_with_manual_redirects(
             provider.as_ref(),
             true,
             stream_options.should_retry_provider_request(),
-            RequestFetchOptions::default().with_http_error_responses(
-                stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
-                    || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember),
-            ),
+            RequestFetchOptions::default()
+                .with_http_error_responses(
+                    stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
+                        || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember)
+                        || stream_options.allow_mixer_retry,
+                )
+                .with_terminal_retryable_http_errors(stream_options.allow_mixer_retry),
             |resolved_url| prepare_client(request_client, stream_options, Some(resolved_url), credential_state).0,
         )
         .await;
@@ -253,10 +260,13 @@ async fn provider_stream_request(
             provider.as_ref(),
             false,
             stream_options.should_retry_provider_request(),
-            RequestFetchOptions::default().with_http_error_responses(
-                stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
-                    || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember),
-            ),
+            RequestFetchOptions::default()
+                .with_http_error_responses(
+                    stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource)
+                        || stream_options.flags.contains(ProviderStreamFactoryFlags::GroupMember)
+                        || stream_options.allow_mixer_retry,
+                )
+                .with_terminal_retryable_http_errors(stream_options.allow_mixer_retry),
             |resolved_url| {
                 let (client, _partial_content) = prepare_client(
                     request_client,
@@ -340,6 +350,14 @@ async fn provider_stream_request(
                 let status =
                     if status.is_client_error() || status.is_server_error() { status } else { StatusCode::BAD_GATEWAY };
                 return Err(ProviderStreamRequestFailure::HlsStatus { status, headers });
+            }
+
+            if is_retryable_mixer_http_status(
+                stream_options.allow_mixer_retry
+                    && !stream_options.flags.contains(ProviderStreamFactoryFlags::HlsResource),
+                Some(status),
+            ) {
+                return Err(ProviderStreamRequestFailure::MixerRetryableStatus { status });
             }
 
             if status.is_client_error() {

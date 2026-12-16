@@ -491,6 +491,14 @@ pub async fn request_get_binary(url: &str, if_match: Option<&str>) -> Result<Vec
     }
 }
 
+pub(crate) async fn request_get_scoped<T>(url: &str, revision: &str) -> Result<Option<T>, Error>
+where
+    T: DeserializeOwned + 'static + std::fmt::Debug,
+{
+    let headers = [("If-Match".to_owned(), revision.to_owned())];
+    request(RequestMethod::Get, url, (), None, None, Some(&headers), None).await.map(|response| response.body)
+}
+
 pub async fn request_get_meta<T>(
     url: &str,
     content_type: Option<Encoding>,

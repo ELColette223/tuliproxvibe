@@ -36,6 +36,7 @@ struct SessionState {
     generation: u64,
     authenticated: bool,
     identity: Option<String>,
+    credential_hash: Option<blake3::Hash>,
 }
 
 impl SessionState {
@@ -88,6 +89,13 @@ impl AuthService {
     pub fn is_authenticated(&self) -> bool { self.session.lock_ref().authenticated }
 
     pub fn token_exp_timestamp(&self) -> Option<i64> { *self.token_exp.borrow() }
+
+    pub fn token_is_current_authenticated_identity(&self, token: &str) -> bool {
+        let session = self.session.lock_ref();
+        session.authenticated
+            && session.credential_hash == Some(blake3::hash(token.as_bytes()))
+            && self.token_exp_timestamp().is_some_and(|exp| exp > chrono::Utc::now().timestamp())
+    }
 
     pub async fn auth_subscribe<F, U>(&self, callback: &mut F)
     where
@@ -179,6 +187,7 @@ impl AuthService {
         *self.token_exp.borrow_mut() = None;
         let mut session = self.session.lock_mut();
         session.authenticated = true;
+        session.credential_hash = None;
 
         if token == TOKEN_NO_AUTH {
             roles.push(ROLE_ADMIN.to_string());
@@ -198,6 +207,7 @@ impl AuthService {
                     subject.to_string()
                 };
                 session.record_identity(identity);
+                session.credential_hash = Some(blake3::hash(token.as_bytes()));
             }
             *permissions = claims.permissions;
             *self.token_exp.borrow_mut() = Some(claims.exp);
@@ -215,6 +225,60 @@ impl Default for AuthService {
 mod tests {
     use super::resolve_auth_path;
     use crate::model::{ApiConfig, WebConfig};
+
+    #[test]
+    fn probe_credential_must_be_a_current_web_token_for_the_loaded_identity() {
+        use super::{AuthService, SessionState};
+        use base64::Engine as _;
+        use futures_signals::signal::Mutable;
+        use shared::model::{Claims, PermissionSet, RoleSet, UserId, TOKEN_NO_AUTH};
+        use std::cell::RefCell;
+
+        let service = AuthService {
+            auth_path: String::new(),
+            username: RefCell::new(String::new()),
+            roles: RefCell::new(Vec::new()),
+            permissions: RefCell::new(PermissionSet::new()),
+            token_exp: RefCell::new(None),
+            session: Mutable::new(SessionState::default()),
+        };
+        let now = chrono::Utc::now().timestamp();
+        let make_token = |username: &str, subject: &str, pwd_version| {
+            let claims = Claims {
+                username: username.into(),
+                iss: "test".into(),
+                iat: now,
+                exp: now + 300,
+                roles: RoleSet::default(),
+                permissions: PermissionSet::new(),
+                pwd_version,
+                subject_id: Some(UserId::web(subject)),
+                permission_schema_version: shared::model::CURRENT_PERMISSION_SCHEMA_VERSION,
+            };
+            format!(
+                "header.{}.signature",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap())
+            )
+        };
+        let alice = make_token("Alice", "alice", 0);
+        let replacement = make_token("Alice", "alice", 1);
+        let bob = make_token("Bob", "bob", 0);
+        service.handle_token(TOKEN_NO_AUTH);
+        assert!(service.is_authenticated(), "the no-auth UI still uses a local admin session");
+        assert!(!service.token_is_current_authenticated_identity(TOKEN_NO_AUTH));
+        service.handle_token(&alice);
+        assert!(service.token_is_current_authenticated_identity(&alice));
+        assert!(!service.token_is_current_authenticated_identity(&bob));
+        assert!(
+            !service.token_is_current_authenticated_identity(&replacement),
+            "same subject and expiry do not identify the credential loaded by this tab"
+        );
+        service.handle_token(&replacement);
+        assert!(service.token_is_current_authenticated_identity(&replacement));
+        assert!(!service.token_is_current_authenticated_identity(&alice));
+        service.reset_auth_state();
+        assert!(!service.token_is_current_authenticated_identity(&replacement));
+    }
 
     #[test]
     fn resolve_auth_path_prefers_configured_auth_url() {

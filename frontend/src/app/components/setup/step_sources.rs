@@ -150,6 +150,7 @@ mod tests {
             sources: SourcesConfigDto {
                 inputs: vec![shared::model::ConfigInputDto { name: "input".into(), ..Default::default() }],
                 sources: vec![ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["input".into()],
                     targets: vec![shared::model::ConfigTargetDto {
                         name: "bound".into(),

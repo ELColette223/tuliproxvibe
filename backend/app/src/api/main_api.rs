@@ -453,6 +453,7 @@ async fn create_shared_data(
         shared_stream_manager: Arc::clone(&shared_stream_manager),
         hls: HlsState::new(hls_proxy),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
+        mixer_measurements: crate::api::model::MixerCandidateMeasurements::default(),
         active_users,
         recording: crate::api::model::RecordingState::new(
             Arc::new(recordings),
@@ -1275,6 +1276,7 @@ mod tests {
                 sources: vec![],
                 mixers: vec![],
                 target_mixers: std::collections::HashMap::new(),
+                target_mixes: std::collections::HashMap::new(),
             };
             Arc::new(AppConfig {
                 config: Arc::new(ArcSwap::from_pointee(Config::default())),
@@ -1349,6 +1351,7 @@ mod tests {
                 shared_stream_manager,
                 hls: crate::api::model::HlsState::new(Arc::new(HlsProxyManager::new())),
                 epg_scans: crate::api::model::EpgScanCoordinator::default(),
+                mixer_measurements: crate::api::model::MixerCandidateMeasurements::default(),
                 active_users,
                 active_provider,
                 connection_manager,

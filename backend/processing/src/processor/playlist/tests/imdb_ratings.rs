@@ -90,6 +90,7 @@ async fn run_pipeline(
         None,
         ManagedStageItems::default(),
         runtime,
+        None,
     )
     .await
     .expect("pipeline should not abort");

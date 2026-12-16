@@ -705,11 +705,13 @@ mod tests {
         let sources = shared::model::SourcesConfigDto {
             sources: vec![
                 shared::model::ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["input-a".to_string().into()],
                     mixers: Vec::new(),
                     targets: vec![target(11, "target-a")],
                 },
                 shared::model::ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["input-b".to_string().into()],
                     mixers: Vec::new(),
                     targets: vec![target(12, "stable-target")],

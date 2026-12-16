@@ -10,6 +10,7 @@ mod input_update_card_model;
 pub mod mixer_checkout;
 #[cfg(test)]
 mod mixer_checkout_tests;
+pub(crate) mod mixer_status_model;
 mod pipeline_transparency_model;
 mod playlist_stats_model;
 mod playlist_update_card_status;

@@ -40,6 +40,7 @@ pub(crate) struct ProviderStreamFactoryParams<'a> {
     pub stream_channel: Option<&'a StreamChannel>,
     pub connect_failure_stage: Option<FailureStage>,
     pub content_representation: ProviderContentRepresentationMode,
+    pub allow_mixer_retry: bool,
     /// Extra upstream headers of `inject-upstream-headers`, already
     /// denylist-filtered (plan §7 *Session-edge header injection*). `Some` only
     /// at a stream-session setup; every other constructor passes `None`.
@@ -100,6 +101,7 @@ impl ProviderStreamFactoryOptions {
             stream_channel,
             connect_failure_stage,
             content_representation,
+            allow_mixer_retry,
             plugin_headers,
         } = request;
         let buffer_size = if stream_options.buffer_enabled { stream_options.buffer_size } else { 0 };
@@ -176,6 +178,7 @@ impl ProviderStreamFactoryOptions {
             completion_token: None,
             close_reason: None,
             account: None,
+            allow_mixer_retry: *allow_mixer_retry,
         }
     }
 

@@ -1,6 +1,7 @@
 # Ignore build artifacts
 target/
-bin/
+bin/*
+!bin/build_docker_backend.sh
 debug/
 
 # Ignore the entire docker directory...

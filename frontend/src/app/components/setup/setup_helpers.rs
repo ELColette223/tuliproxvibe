@@ -490,6 +490,7 @@ mod tests {
                 ConfigInputDto { name: "".intern(), input_type: InputType::Emby, ..Default::default() },
             ],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["".intern(), "".intern()],
                 mixers: Vec::new(),
                 targets: vec![],

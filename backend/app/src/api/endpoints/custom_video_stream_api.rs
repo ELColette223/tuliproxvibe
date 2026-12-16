@@ -745,6 +745,7 @@ mod tests {
             shared_stream_manager,
             hls: crate::api::model::HlsState::new(Arc::new(HlsProxyManager::new())),
             epg_scans: crate::api::model::EpgScanCoordinator::default(),
+            mixer_measurements: crate::api::model::MixerCandidateMeasurements::default(),
             active_users,
             active_provider,
             connection_manager,

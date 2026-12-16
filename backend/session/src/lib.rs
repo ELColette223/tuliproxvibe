@@ -26,6 +26,8 @@ pub mod event_manager;
 pub mod failover_group;
 pub mod meter;
 pub mod meter_registry;
+#[cfg(test)]
+mod mixer_retry_policy_tests;
 pub mod provider_dns_manager;
 pub mod provider_leases;
 pub mod provider_lineup_manager;

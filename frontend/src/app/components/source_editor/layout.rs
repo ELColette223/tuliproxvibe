@@ -460,4 +460,28 @@ pub fn layout(blocks: &mut [Block], connections: &[Connection]) {
 
         start_y += component_height + Y_GAP;
     }
+
+    place_mixers(blocks, connections, start_x);
+}
+
+/// Add a Mixer column in the free space between the original Input and Target columns.
+fn place_mixers(blocks: &mut [Block], connections: &[Connection], target_x: f32) {
+    let mixer_x = f32::midpoint(CANVAS_OFFSET, target_x);
+    let mut target_rows: HashMap<BlockId, f32> = HashMap::new();
+    for edge in connections {
+        let Some(from) = edge.from.checked_sub(1).and_then(|index| blocks.get(usize::from(index))) else { continue };
+        let Some(to) = edge.to.checked_sub(1).and_then(|index| blocks.get(usize::from(index))) else { continue };
+        if from.block_type.is_mixer() && to.block_type.is_target() {
+            target_rows.entry(from.id).and_modify(|row| *row = row.min(to.position.1)).or_insert(to.position.1);
+        }
+    }
+    let mut mixers: Vec<_> = blocks.iter_mut().filter(|block| block.block_type.is_mixer()).collect();
+    let desired_row = |id| target_rows.get(&id).copied().unwrap_or(CANVAS_OFFSET);
+    mixers.sort_by(|a, b| desired_row(a.id).total_cmp(&desired_row(b.id)).then_with(|| a.id.cmp(&b.id)));
+    let mut next_y = CANVAS_OFFSET;
+    for mixer in mixers {
+        let y = desired_row(mixer.id).max(next_y);
+        mixer.position = (mixer_x, y);
+        next_y = y + INPUT_VERTICAL_STEP_BASE;
+    }
 }

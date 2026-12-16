@@ -1,8 +1,8 @@
 use crate::{
     error::{Error, ErrorInfo},
     services::{
-        get_base_href, request_get, request_get_binary, request_get_meta, request_post, request_post_meta,
-        request_post_with_error_body, request_put_raw, Encoding, RawResponse, WriteFailure,
+        get_base_href, request_get, request_get_binary, request_get_meta, request_get_scoped, request_post,
+        request_post_meta, request_post_with_error_body, request_put_raw, Encoding, RawResponse, WriteFailure,
     },
 };
 use futures::join;
@@ -11,13 +11,14 @@ use log::error;
 use shared::{
     model::{
         EpgChannel, EpgChannelFilter, EpgGridRequest, EpgGridRow, EpgGroupInfo, EpgGroupsRequest, EpgSearchResultDto,
-        EpgTv, FieldError, InputRefreshOverride, InputRefreshPolicy, OperationRunAccepted, OverrideConflictDto,
-        OverrideDiscardRequest, OverrideFieldErrorsDto, OverrideFileDto, OverrideItemKind, OverrideOrphansDto,
-        OverrideProvenanceDto, OverrideRevisionDto, OverrideSaveRequest, OverrideScopeDto, PlaylistEpgRequest,
-        PlaylistRequest, PlaylistUpdateRequestDto, PlaylistUpdateViewSnapshotDto, PlaylistUrlResolveRequest,
-        SeriesStreamProperties, StreamEpgItemRequest, StreamEpgRequest, StreamEpgResponse, TargetAnalyticsResponseDto,
-        TargetGroupCluster, TargetGroupOrderDto, TargetGroupOrderSaveRequest, TargetGroupOrderSaveResponse,
-        UiPlaylistCategories, UiPlaylistGroup, UiPlaylistItem, XtreamCluster, XtreamSeriesInfoDoc,
+        EpgTv, FieldError, InputRefreshOverride, InputRefreshPolicy, MixerStatusDto, OperationRunAccepted,
+        OverrideConflictDto, OverrideDiscardRequest, OverrideFieldErrorsDto, OverrideFileDto, OverrideItemKind,
+        OverrideOrphansDto, OverrideProvenanceDto, OverrideRevisionDto, OverrideSaveRequest, OverrideScopeDto,
+        PlaylistEpgRequest, PlaylistRequest, PlaylistUpdateRequestDto, PlaylistUpdateViewSnapshotDto,
+        PlaylistUrlResolveRequest, SeriesStreamProperties, StreamEpgItemRequest, StreamEpgRequest, StreamEpgResponse,
+        TargetAnalyticsResponseDto, TargetGroupCluster, TargetGroupOrderDto, TargetGroupOrderSaveRequest,
+        TargetGroupOrderSaveResponse, UiPlaylistCategories, UiPlaylistGroup, UiPlaylistItem, XtreamCluster,
+        XtreamSeriesInfoDoc,
     },
     utils::{concat_path_leading_slash, HEADER_IF_MATCH, HEADER_PLAYLIST_SCOPE_REVISION},
 };
@@ -186,6 +187,11 @@ impl PlaylistService {
 
     pub async fn get_target_analytics(&self) -> Result<super::ResponseMeta<TargetAnalyticsResponseDto>, Error> {
         request_get_meta(&self.playlist_analytics_path, None, None, &[HEADER_PLAYLIST_SCOPE_REVISION]).await
+    }
+
+    pub(crate) async fn get_mixer_status(&self, target_id: u16, revision: &str) -> Result<MixerStatusDto, Error> {
+        let path = format!("{}/{target_id}/mixer-status", self.playlist_analytics_path);
+        request_get_scoped(&path, revision).await?.ok_or(Error::DeserializeError)
     }
 
     pub fn unmapped_csv_url_from_base(base_href: &str, target_id: u16) -> String {

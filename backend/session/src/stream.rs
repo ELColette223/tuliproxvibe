@@ -94,6 +94,8 @@ pub struct StreamDetails {
     /// `stream_grace_period` so remaining strategies can be evaluated if the grace fails.
     pub grace_resolution_context: Option<crate::GraceResolutionContext>,
     pub custom_reason: Option<ProviderStreamCustomReason>,
+    /// True only when an explicitly opted-in single stream open received an exact HTTP 503 from its origin.
+    pub retryable_mixer_open: bool,
     pub response_mode: StreamResponseMode,
     pub session_registration: Option<PlaybackSessionRegistration>,
 }
@@ -119,6 +121,7 @@ impl Clone for StreamDetails {
             content_representation: self.content_representation,
             grace_resolution_context: self.grace_resolution_context.clone(),
             custom_reason: self.custom_reason,
+            retryable_mixer_open: self.retryable_mixer_open,
             response_mode: self.response_mode,
             session_registration: self.session_registration,
         }
@@ -144,6 +147,7 @@ impl StreamDetails {
             content_representation: ProviderContentRepresentationMode::PreserveOrigin,
             grace_resolution_context: None,
             custom_reason: None,
+            retryable_mixer_open: false,
             response_mode: crate::stream_options::StreamResponseMode::default(),
             session_registration: None,
         }

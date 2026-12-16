@@ -6,6 +6,7 @@ mod input_output_panel;
 mod kpi_card;
 mod kpi_row;
 mod missing_epg_chips;
+mod mixer_status_view;
 mod playlist_stats_view;
 mod stats_meta_line;
 mod targets_table;

@@ -6,7 +6,7 @@ use super::{
 use crate::{
     bplustree::{BPlusTreeError, BPlusTreeQuery},
     error_macros::cant_read_result,
-    playlist_backend::{iter_raw_playlist, Xtream},
+    playlist_backend::{iter_raw_playlist, try_iter_raw_playlist, Xtream},
     playlist_scratch::PlaylistScratch,
     storage::{build_input_storage_path, get_input_storage_path, get_target_id_mapping_file, get_target_storage_path},
     storage_const,
@@ -24,7 +24,7 @@ use shared::{
     error::{string_to_io_error, TuliproxError},
     model::{
         xtream_const::XTREAM_CLUSTER, ClusterFlags, PlaylistGroup, PlaylistItem, PlaylistItemType, ProviderId,
-        VirtualId, XtreamCluster, XtreamPlaylistItem,
+        StreamProperties, VirtualId, XtreamCluster, XtreamPlaylistItem,
     },
     utils::Internable,
 };
@@ -316,13 +316,20 @@ pub async fn iter_raw_xtream_target_playlist(
     target: &ConfigTarget,
     cluster: XtreamCluster,
 ) -> Option<LockedReceiverStream<Result<XtreamPlaylistItem, TuliproxError>>> {
-    let config = app_config.config.load();
-    let storage_path = xtream_get_storage_path(&config, target.name.as_str())?;
-    let xtream_path = xtream_get_file_path(&storage_path, cluster);
+    try_iter_saved_xtream_target(app_config, target, cluster).await.ok().flatten()
+}
 
-    // Xtream partitions by cluster at the file level, so every item in this
-    // database already belongs to `cluster` and no per-item filter is needed.
-    iter_raw_playlist::<Xtream, u32, _>(app_config, &xtream_path, |_| true).await
+/// Read only the saved output, distinguishing a missing database from an unreadable one.
+pub async fn try_iter_saved_xtream_target(
+    app_config: &AppConfig,
+    target: &ConfigTarget,
+    cluster: XtreamCluster,
+) -> io::Result<Option<LockedReceiverStream<Result<XtreamPlaylistItem, TuliproxError>>>> {
+    let config = app_config.config.load_full();
+    let storage_path = xtream_get_storage_path(&config, &target.name)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "invalid target storage path"))?;
+    let path = xtream_get_file_path(&storage_path, cluster);
+    try_iter_raw_playlist::<Xtream, u32, _>(app_config, &path, |_| true).await
 }
 
 pub async fn iter_raw_xtream_input_playlist(
@@ -338,12 +345,25 @@ pub async fn iter_raw_xtream_input_playlist(
     iter_raw_playlist::<Xtream, u32, _>(app_config, &xtream_path, |_| true).await
 }
 
+/// Read the persisted Live catalog without creating Input storage or contacting a provider.
+/// `Ok(None)` means there is no saved Live database, not that a filesystem read failed.
+pub async fn try_iter_saved_xtream_live_input(
+    app_config: &AppConfig,
+    input: &ConfigInput,
+) -> io::Result<Option<LockedReceiverStream<Result<XtreamPlaylistItem, TuliproxError>>>> {
+    let config = app_config.config.load();
+    let storage_path = build_input_storage_path(&input.name, &config.storage_dir);
+    let path = xtream_get_file_path(&storage_path, XtreamCluster::Live);
+    try_iter_raw_playlist::<Xtream, u32, _>(app_config, &path, |_| true).await
+}
+
 /// Resolves a Mixer candidate against the selected Source in the caller's `sources` snapshot.
 ///
 /// Only exact names of enabled Xtream or Xtream Batch root inputs with Live enabled are eligible.
 /// The stream ID must parse as a positive `u32` and exactly match the frozen identity of the keyed Live row.
 /// This point read does not create input directories or contact a provider. It returns only the
-/// configured input and upstream ID for internal use; catalog membership is not provider admission.
+/// configured input, upstream ID, and whether the row has a direct-source override. Catalog
+/// membership is not provider admission. The override URL is never returned.
 ///
 /// Missing, invalid, unsupported, or out-of-scope candidates return `Ok(None)`.
 /// Other catalog read failures are returned as errors.
@@ -353,7 +373,20 @@ pub async fn resolve_mixer_catalog_candidate(
     source_index: usize,
     input_name: &str,
     input_stream_id: &str,
-) -> io::Result<Option<(Arc<ConfigInput>, u32)>> {
+) -> io::Result<Option<(Arc<ConfigInput>, u32, bool)>> {
+    Ok(read_mixer_live_candidate(config, sources, source_index, input_name, input_stream_id)
+        .await?
+        .map(|(input, item, direct_source)| (input, item.provider_id, direct_source)))
+}
+
+/// Read the exact persisted Live candidate and direct-source flag for one Source.
+pub async fn read_mixer_live_candidate(
+    config: &AppConfig,
+    sources: &SourcesConfig,
+    source_index: usize,
+    input_name: &str,
+    input_stream_id: &str,
+) -> io::Result<Option<(Arc<ConfigInput>, XtreamPlaylistItem, bool)>> {
     let Ok(stream_id) = input_stream_id.parse::<u32>() else {
         return Ok(None);
     };
@@ -379,12 +412,16 @@ pub async fn resolve_mixer_catalog_candidate(
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
+    let has_direct_source = matches!(
+        item.additional_properties.as_ref(),
+        Some(StreamProperties::Live(properties)) if !properties.direct_source.trim().is_empty()
+    );
     Ok((item.xtream_cluster == XtreamCluster::Live
         && item.item_type == PlaylistItemType::Live
         && item.input_name.as_ref() == input_name
         && item.input_stream_id.as_ref() == input_stream_id
         && item.provider_id == stream_id)
-        .then(|| (Arc::clone(input), stream_id)))
+        .then(|| (Arc::clone(input), item, has_direct_source)))
 }
 
 /// Counts entries in one active persisted raw input cluster without materializing them.

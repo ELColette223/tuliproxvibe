@@ -176,6 +176,7 @@ pub(in crate::api::endpoints::hls_api::tests) fn store_test_sources_with_target(
         sources: vec![ConfigSource { inputs: vec![Arc::clone(&input.name)], targets: vec![Arc::new(target)] }],
         mixers: vec![],
         target_mixers: HashMap::new(),
+        target_mixes: HashMap::new(),
         templates: None,
     }));
 }
@@ -289,6 +290,7 @@ pub(in crate::api::endpoints::hls_api::tests) fn test_app_state_with_hls_proxy_a
             sources: vec![],
             mixers: vec![],
             target_mixers: HashMap::new(),
+            target_mixes: HashMap::new(),
             templates: None,
         }));
     }
@@ -336,6 +338,7 @@ pub(in crate::api::endpoints::hls_api::tests) fn test_app_state_with_config_and_
         shared_stream_manager,
         hls: crate::api::model::HlsState::new(hls_proxy),
         epg_scans: crate::api::model::EpgScanCoordinator::default(),
+        mixer_measurements: crate::api::model::MixerCandidateMeasurements::default(),
         active_users,
         active_provider,
         connection_manager,

@@ -1380,6 +1380,42 @@ async fn test_b2_orphan_detection_scans_aliases_and_missing_sets_unknown() {
 }
 
 #[tokio::test]
+async fn mixer_saved_live_read_returns_empty_for_a_registered_input_without_a_catalog() {
+    let fixture = fixture();
+    let (status, body) =
+        fixture.call("POST", "/playlist/live", Some(&fixture.reader), Some(json!({ "Input": OTHER_INPUT }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!([]));
+
+    let cbor_type = shared::utils::CONTENT_TYPE_CBOR;
+    let response = fixture
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/playlist/live")
+                .header("Authorization", format!("Bearer {}", fixture.reader))
+                .header("Content-Type", "application/json")
+                .header("Accept", cbor_type)
+                .body(Body::from(json!({"Input": OTHER_INPUT}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["Content-Type"], cbor_type);
+    let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(shared::utils::bin_deserialize::<Vec<UiPlaylistItem>>(&bytes).unwrap(), [] as [UiPlaylistItem; 0]);
+    assert!(!fixture.input_storage(OTHER_INPUT).exists());
+
+    let (status, _) = fixture
+        .call("POST", "/playlist/live", Some(&fixture.reader), Some(json!({ "Input": "unregistered-input" })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn test_b4_explorer_flag_controls_meta_and_streaming() {
     use shared::model::UiPlaylistItem;
 

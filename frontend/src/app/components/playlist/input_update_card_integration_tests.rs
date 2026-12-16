@@ -58,12 +58,19 @@ fn sources() -> SourcesConfigDto {
     ];
     let configured_sources = vec![
         ConfigSourceDto {
+            source_key: String::new(),
             inputs: inputs.iter().map(|input| input.name.clone()).collect(),
             mixers: Vec::new(),
             targets: targets.clone(),
         },
-        ConfigSourceDto { inputs: vec![inputs[0].name.clone()], mixers: Vec::new(), targets: vec![targets[0].clone()] },
         ConfigSourceDto {
+            source_key: String::new(),
+            inputs: vec![inputs[0].name.clone()],
+            mixers: Vec::new(),
+            targets: vec![targets[0].clone()],
+        },
+        ConfigSourceDto {
+            source_key: String::new(),
             inputs: vec!["disabled".intern()],
             mixers: Vec::new(),
             targets: vec![ConfigTargetDto {
@@ -310,6 +317,7 @@ fn update_view_export_browser_fixture() -> Result<(), Box<dyn std::error::Error>
             ..Default::default()
         });
         config.sources.sources.push(ConfigSourceDto {
+            source_key: String::new(),
             inputs: vec![name.intern()],
             mixers: Vec::new(),
             targets: vec![ConfigTargetDto { id: target_id, name: target_name.into(), ..Default::default() }],

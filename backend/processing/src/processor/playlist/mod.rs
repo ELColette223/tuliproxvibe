@@ -83,6 +83,7 @@ mod analytics;
 mod fetch_outcome;
 mod ingest;
 mod input_status;
+mod mixer_series;
 pub(crate) mod overrides;
 mod plugin_output;
 mod target;

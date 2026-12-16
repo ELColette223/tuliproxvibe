@@ -37,6 +37,9 @@ pub struct BlockProps {
     /// A plugin block whose plugin cannot run: why, already localized.
     #[prop_or_default]
     pub(crate) plugin_issue: Option<String>,
+    /// Name of a saved Mixer; a new block still displays its type.
+    #[prop_or_default]
+    pub(crate) mixer_label: Option<String>,
 }
 
 #[derive(Properties, PartialEq)]
@@ -170,6 +173,7 @@ pub fn BlockView(props: &BlockProps) -> Html {
                 }
             }),
             BlockInstance::Target(dto) => (dto.name.clone(), true, false),
+            BlockInstance::Mixer { .. } => (props.mixer_label.clone().unwrap_or_default(), true, false),
             BlockInstance::Output(_output) => (type_label.clone(), false, false),
         };
         if dto_title.is_empty() {

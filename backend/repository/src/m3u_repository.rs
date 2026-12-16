@@ -3,7 +3,7 @@ use crate::{
     bplustree::{BPlusTree, BPlusTreeQuery},
     error_macros::{await_playlist_write, cant_read_result, cant_write_result},
     m3u_playlist_iterator::M3uPlaylistM3uTextIterator,
-    playlist_backend::{ensure_storage_path, iter_raw_playlist, M3u, PlaylistBackend},
+    playlist_backend::{ensure_storage_path, try_iter_raw_playlist, M3u, PlaylistBackend},
     storage::{
         existing_file_identity, file_digest, get_target_storage_path, lock_regular_target_exports, FileIdentity,
     },
@@ -701,7 +701,7 @@ pub async fn m3u_get_item_for_stream_id(
 
 /// Keep items belonging to `cluster`; keep everything when `None`.
 ///
-/// Returned as an opaque closure so `iter_raw_playlist` monomorphizes over it
+/// Returned as an opaque closure so `try_iter_raw_playlist` monomorphizes over it
 /// rather than taking a boxed predicate.
 fn m3u_cluster_filter(cluster: Option<XtreamCluster>) -> impl Fn(&M3uPlaylistItem) -> bool + Send + 'static {
     move |item| cluster.is_none_or(|wanted| item.item_type.is_cluster(wanted))
@@ -712,10 +712,19 @@ pub async fn iter_raw_m3u_target_playlist(
     target: &ConfigTarget,
     cluster: Option<XtreamCluster>,
 ) -> Option<LockedReceiverStream<Result<M3uPlaylistItem, TuliproxError>>> {
-    let target_path = get_target_storage_path(&config.config.load(), target.name.as_str())?;
-    let m3u_path = m3u_get_file_path_for_db(&target_path);
+    try_iter_saved_m3u_target(config, target, cluster).await.ok().flatten()
+}
 
-    iter_raw_playlist::<M3u, u32, _>(config, &m3u_path, m3u_cluster_filter(cluster)).await
+/// Read only the saved output, distinguishing a missing database from an unreadable one.
+pub async fn try_iter_saved_m3u_target(
+    config: &AppConfig,
+    target: &ConfigTarget,
+    cluster: Option<XtreamCluster>,
+) -> io::Result<Option<LockedReceiverStream<Result<M3uPlaylistItem, TuliproxError>>>> {
+    let target_path = get_target_storage_path(&config.config.load(), &target.name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid target storage path"))?;
+    let path = m3u_get_file_path_for_db(&target_path);
+    try_iter_raw_playlist::<M3u, u32, _>(config, &path, m3u_cluster_filter(cluster)).await
 }
 
 #[cfg(test)]

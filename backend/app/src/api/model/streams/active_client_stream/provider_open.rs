@@ -273,6 +273,7 @@ pub(super) fn create_deferred_provider_open_future(
             stream_channel: Some(stream_channel),
             connect_failure_stage: Some(FailureStage::ProviderOpen),
             content_representation: stream_details.content_representation,
+            allow_mixer_retry: false,
             plugin_headers,
         })
         .for_deferred_open();

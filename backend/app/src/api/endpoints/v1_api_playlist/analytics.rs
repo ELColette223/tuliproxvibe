@@ -101,6 +101,7 @@ pub(super) async fn playlist_analytics(
         entries.push(TargetAnalyticsEntryDto {
             target_id: target.id,
             name: target.name.clone(),
+            is_mixer: sources.mixer_target(&target.name).is_some(),
             outputs,
             next_scheduled,
             analytics,

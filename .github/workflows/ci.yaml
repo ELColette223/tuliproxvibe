@@ -150,6 +150,48 @@ jobs:
           chmod +x ./bin/build_docs.sh ./bin/build_fe.sh
           ./bin/build_fe.sh release
 
+  mixer-browser-tests:
+    name: Mixer Browser Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Firefox
+        uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795 # v1.7.2
+        with:
+          firefox-version: latest
+
+      - name: Install geckodriver
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz \
+            --output /tmp/geckodriver.tar.gz
+          echo "e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e  /tmp/geckodriver.tar.gz" | sha256sum --check
+          tar -xzf /tmp/geckodriver.tar.gz -C /usr/local/bin geckodriver
+          chmod +x /usr/local/bin/geckodriver
+          geckodriver --version
+
+      - name: Install WASM test toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Install matching wasm-bindgen runner
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - name: Run Mixer browser tests
+        env:
+          MOZ_HEADLESS: '1'
+          GECKODRIVER_ARGS: '--allow-system-access'
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test -p frontend --target wasm32-unknown-unknown frontend::app::components::mixer_checkout::browser_tests -- --nocapture
+
   windows:
     name: Windows Build
     runs-on: windows-latest

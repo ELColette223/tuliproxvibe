@@ -11,7 +11,7 @@ pub struct MixerQosRanking {
     pub unclassified: Vec<usize>,
 }
 
-/// Rank fresh measurements in declared candidate order using [`MixerProbeMeasurement::classify`].
+/// Rank fresh measurements in declared candidate order using [`MixerProbeMeasurement::classify_known`].
 ///
 /// The caller must pass `None` for missing, expired, or failed measurements. Time to first
 /// payload does not affect rank. This function does not select a candidate for delivery.
@@ -19,11 +19,10 @@ pub struct MixerQosRanking {
 pub fn rank_mixer_candidates(samples: &[Option<MixerProbeMeasurement>]) -> MixerQosRanking {
     let mut result = MixerQosRanking { ranked: Vec::new(), unclassified: Vec::new() };
     for (index, sample) in samples.iter().enumerate() {
-        match sample {
-            Some(measurement) if measurement.required_bitrate_bps.is_some_and(|bitrate| bitrate > 0) => {
-                result.ranked.push((index, measurement.classify()));
-            }
-            _ => result.unclassified.push(index),
+        if let Some(class) = sample.and_then(|measurement| measurement.classify_known()) {
+            result.ranked.push((index, class));
+        } else {
+            result.unclassified.push(index);
         }
     }
     result.ranked.sort_by_key(|&(_, class)| match class {
@@ -44,6 +43,16 @@ mod tests {
 
     fn measurement(throughput_bps: u64, required_bitrate_bps: Option<u64>, ttff_ms: u64) -> MixerProbeMeasurement {
         MixerProbeMeasurement { throughput_bps, required_bitrate_bps, ttff_ms }
+    }
+
+    #[test]
+    fn mixer_qos_exact_thresholds_and_unknown_bitrate_are_shared_with_the_api() {
+        for (bandwidth, expected) in [(999, Insufficient), (1000, Acceptable), (1999, Acceptable), (2000, Good)] {
+            assert_eq!(measurement(bandwidth, Some(1000), 7).classify_known(), Some(expected));
+        }
+        assert_eq!(measurement(u64::MAX, Some(u64::MAX), 1).classify_known(), Some(Acceptable));
+        assert_eq!(measurement(u64::MAX, None, 1).classify_known(), None);
+        assert_eq!(measurement(1, Some(0), 1).classify_known(), None);
     }
 
     #[test]

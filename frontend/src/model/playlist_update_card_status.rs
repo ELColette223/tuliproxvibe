@@ -1045,6 +1045,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![input(50, "jellyfin", InputType::Jellyfin)],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["jellyfin".intern()],
                 mixers: Vec::new(),
                 targets: vec![target(5, "jellyfin-target")],
@@ -1063,6 +1064,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![input(7, "xtream", InputType::Xtream), input(50, "jellyfin", InputType::Jellyfin)],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["xtream".intern(), "jellyfin".intern()],
                 mixers: Vec::new(),
                 targets: vec![target(1, "shared")],
@@ -1091,6 +1093,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![input(7, "xtream", InputType::Xtream)],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["xtream".intern()],
                 mixers: Vec::new(),
                 targets: vec![disabled_target],
@@ -1102,7 +1105,12 @@ mod tests {
 
         let no_targets = SourcesConfigDto {
             inputs: vec![input(7, "xtream", InputType::Xtream)],
-            sources: vec![ConfigSourceDto { inputs: vec!["xtream".intern()], mixers: Vec::new(), targets: Vec::new() }],
+            sources: vec![ConfigSourceDto {
+                source_key: String::new(),
+                inputs: vec!["xtream".intern()],
+                mixers: Vec::new(),
+                targets: Vec::new(),
+            }],
             ..SourcesConfigDto::default()
         };
         assert_eq!(playlist_update_bulk_scope(&no_targets, &[card(7, &[])]), PlaylistUpdateBulkScope::default());
@@ -1116,6 +1124,7 @@ mod tests {
                 input(50, "same", InputType::Jellyfin),
             ],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["same".intern(), "same".intern()],
                 mixers: Vec::new(),
                 targets: vec![target(1, "shared")],
@@ -1141,6 +1150,7 @@ mod tests {
             let sources = SourcesConfigDto {
                 inputs: vec![input(50, "provider", input_type)],
                 sources: vec![ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["provider".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(5, "target")],
@@ -1165,6 +1175,7 @@ mod tests {
                 input(20, "batch-b", InputType::XtreamBatch),
             ],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["xtream-batch".intern(), "batch-b".intern(), "batch-a".intern()],
                 mixers: Vec::new(),
                 targets: vec![target(5, "shared")],
@@ -1188,13 +1199,20 @@ mod tests {
                 input(9, "active-target", InputType::XtreamBatch),
             ],
             sources: vec![
-                ConfigSourceDto { inputs: vec!["targetless".intern()], mixers: Vec::new(), targets: Vec::new() },
                 ConfigSourceDto {
+                    source_key: String::new(),
+                    inputs: vec!["targetless".intern()],
+                    mixers: Vec::new(),
+                    targets: Vec::new(),
+                },
+                ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["disabled-target".intern()],
                     mixers: Vec::new(),
                     targets: vec![ConfigTargetDto { enabled: false, ..target(1, "disabled") }],
                 },
                 ConfigSourceDto {
+                    source_key: String::new(),
                     inputs: vec!["active-target".intern()],
                     mixers: Vec::new(),
                     targets: vec![target(2, "active")],
@@ -1215,6 +1233,7 @@ mod tests {
         let sources = SourcesConfigDto {
             inputs: vec![ConfigInputDto { enabled: false, ..input(7, "disabled", InputType::Xtream) }],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["disabled".intern()],
                 mixers: Vec::new(),
                 targets: vec![target(1, "active")],
@@ -1234,6 +1253,7 @@ mod tests {
                 input(8, "enabled", InputType::XtreamBatch),
             ],
             sources: vec![ConfigSourceDto {
+                source_key: String::new(),
                 inputs: vec!["disabled".intern(), "enabled".intern()],
                 mixers: Vec::new(),
                 targets: vec![target(1, "shared")],

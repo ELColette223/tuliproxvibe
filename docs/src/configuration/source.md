@@ -447,9 +447,9 @@ A live-only refresh can keep a previously published movie catalogue. If you remo
 disable it, or set `skip_vod: true`, its films disappear from `get_vod_streams`. Categories with no remaining
 visible movies disappear from `get_vod_categories` when the input is disabled or skipped, or when no movie input
 remains. After you remove one of several movie inputs, unfiltered users still see the emptied categories until the
-next refresh. A saved `/movie` URL for one of the removed films returns
-`404`; the retained catalogue is not deleted. If every target input sets `skip_live: true`, the movies remain
-available through VOD, but the live channel no longer offers replay.
+next refresh. A saved `/movie` URL for one of the removed films returns `404`; the retained catalogue is not deleted.
+See [Mixer feed delivery](#mixer-feed-delivery) for how Mixer wires affect retained movies. If every target input
+sets `skip_live: true`, the movies remain available through VOD, but the live channel no longer offers replay.
 
 Older versions without `vod_catchup` cannot decode any EPG rows written by this binary, even when `vod_catchup` was
 never enabled or no movie link is present. When downgrading, remove `vod_catchup` from the configuration if set and
@@ -1373,9 +1373,10 @@ sources:
 ### 3.2 Mixer contract (`mixers`)
 
 `mixers` is a source-local `source.yml` setting. It records named live mixes, their ordered input/stream candidates,
-and custom categories without replacing a Target's output configuration. A Target selects a Mixer by name using `mixer`.
-The [Mixer checkout](../operator/mixer-checkout.md) previews a new local draft; it does not change these saved settings
-or run the internal probe.
+and custom categories without replacing a Target's output configuration. The legacy Target `mixer` setting selects a
+Mixer by name and is separate from [Mixer canvas wiring](#mixer-canvas-wiring).
+The [Mixer checkout](../operator/mixer-checkout.md) edits a local draft; only **Save** changes saved settings. Testing
+one origin or a channel's origins is explicit and does not write the draft.
 
 ```yaml
 sources:
@@ -1398,31 +1399,24 @@ sources:
 ```
 
 `candidates[].input` references an existing configured input name and `stream_id` is the upstream Xtream stream ID.
-A target that names a Mixer processes only playlists from inputs referenced by that Mixer's live candidates; their source
-order is retained. It replaces ordinary live groups with one `Mixer` live category: each configured MIX publishes one
-named channel from the first available candidate, while retaining that candidate's input and stream identity for normal
-Target-owned Xtream delivery. A target without `mixer` continues processing every input in its Source. Mixer does not
-create a new output type or a new public Xtream endpoint. Mixer media identity prioritizes a positive TMDB ID; when
-absent, VOD falls back to normalized title plus year and episodes fall back to normalized series title plus season and
-episode. Equivalent VOD and Series candidates collapse to the first source item after identity matching, so existing
-Target-owned Xtream publication and playback retain the selected candidate's stream identity. The internal Mixer probe
-contract can now measure a bounded HTTP(S) candidate sample with enforced manual redirect tracking, an identity-coded
-byte-range request, time-to-first-payload, sampled-byte throughput, and an in-memory TTL result cache keyed by input,
-stream ID, and profile.
+A target that selects a Mixer with the legacy `mixer` setting processes only playlists from inputs referenced by that
+Mixer's live candidates; their source order is retained. It replaces ordinary live groups with one `Mixer` live category:
+each configured MIX publishes one named channel from the first available candidate, while retaining that candidate's
+input and stream identity for normal Target-owned Xtream delivery. A target without `mixer` continues processing every
+input in its Source. Mixer does not create a new output type or a new public Xtream endpoint. Mixer media identity
+prioritizes a positive TMDB ID; when absent, VOD falls back to normalized title plus year. Episodes match by TMDB ID or
+normalized title, always combined with season and episode numbers so distinct episodes can share an inherited series
+TMDB ID without merging. Equivalent VOD and Series candidates collapse to the first source item after identity
+matching, so existing Target-owned Xtream publication and playback retain the selected candidate's stream identity.
 
-The internal `MixerProbeResult::probe_ffprobe` adapter in `backend/core/src/mixer_probe.rs` can enrich a cached HTTP
-result on demand. The caller supplies the same resolved HTTP(S) source, its HTTP client, and a nonzero byte budget. The
-existing executor makes a separate bounded read and feeds it to ffprobe over stdin. A positive media bitrate becomes the
-required bitrate for bandwidth-first QoS classification; raw audio and video metadata are retained when present.
-Failures and cancellation leave the HTTP result and its cache intact. The adapter does not cache ffprobe metadata or
-run automatically.
-
-`MixerHttpProbe::test_candidate` composes the HTTP and ffprobe stages for one server-resolved candidate. They start
-from the same URL. The internal caller owns provider admission, the cache lifetime, and a source client whose redirects
-preserve candidate identity. A fresh cache hit skips HTTP measurement but still takes a separate ffprobe sample. On
-success, the result identifies whether the HTTP sample was newly measured or cached. A successful HTTP sample remains
-reusable after ffprobe failure. No public test endpoint, runtime fallback, or checkout UI is wired by this method,
-and Target delivery is unchanged.
+`MixerHttpProbe::test_candidate` (`backend/core/src/mixer_probe.rs`) composes the bandwidth and metadata reads for one
+server-resolved candidate. They start at the same admitted URL and share the bounded redirect transport
+(`backend/core/src/mixer_probe/transport.rs`). The caller owns provider admission, cache lifetime and the effective
+proxy policy. Both reads request identity encoding and apply their byte limits locally without a seek range. The
+separate metadata read feeds the bounded bytes to a pipe-only ffprobe with a media-format allowlist. A positive total
+or estimated media bitrate becomes the required bitrate for bandwidth-first QoS classification. A fresh cache hit skips
+bandwidth measurement but still reads metadata; a failed metadata read does not invalidate a successful bandwidth sample.
+Metadata is not cached and this test does not run automatically.
 
 `MixerHttpProbe::test_candidate_shared` offers the same staged test with an instance-owned `MixerSharedProbeCache`
 (`backend/core/src/mixer_probe/shared_cache.rs`). The caller sets a nonzero entry capacity and fixed monotonic TTL.
@@ -1433,35 +1427,226 @@ coalesce reads. The local `test_candidate` still uses its caller-supplied clock 
 
 Before either test, obtain provider admission and resolve the same source for both stages. For the shared path, derive
 `MixerProbeKey.profile` from the actual admitted account, resolved source/route, and effective HTTP measurement settings
-(including client and redirect policy); change it when those inputs change. Use an opaque scope identifier, not a raw URL
+(including the transport profile); change it when those inputs change. Use an opaque scope identifier, not a raw URL
 or credential. The shared cache keys a private digest of input, stream ID, and profile and stores only raw HTTP metrics.
 `MixerSharedCandidateTestContext.now_ms` labels the measurement without controlling freshness. On success, `Fresh` means
 HTTP was measured by this call and `Cached` means its raw sample was reused; both still run ffprobe separately. A failed
 or cancelled HTTP read is not cached. A successful, still-current sample is published before ffprobe, so enrichment
-failure or cancellation does not erase it. This path adds no endpoint, configuration, or Target behavior.
+failure or cancellation does not erase it. The authenticated [Mixer candidate test](../rest-api-cookbook.md#test-a-mixer-live-candidate)
+uses the shared path after provider admission. It opts into `MixerHttpProbe::with_sample_window`: `timeout` bounds
+connection through first payload, then a separate deadline ends the throughput sample. The default core mode without a
+window still uses one total deadline and accepts EOF or the byte cap as the end of a sample. Target behavior is unchanged.
 
 The internal Mixer QoS ranker, `rank_mixer_candidates` in `backend/core/src/mixer_qos_ranking.rs`, accepts fresh probe
 measurements for one live mix in declared candidate order. Callers pass `None` for missing, expired, or failed results.
 It returns original candidate indexes with their QoS classes (Good, Acceptable, then Insufficient), preserving declared
 order within each class. Missing measurements and measurements without a positive required bitrate go in a separate
-unclassified list, also in declared order. Time to first payload does not affect ranking. The ranker is not wired into
-Target publication, playback selection, or runtime fallback and adds no configuration.
+unclassified list, also in declared order. Time to first payload does not affect ranking. Target publication remains
+unchanged. Target Xtream playback now opts into measured alternatives only for an ordinary Live `.ts` startup where the
+published input/stream identity matches exactly one enabled Mixer definition. Alternatives come from the same Source's
+persisted Xtream Live catalog and use the Target's existing VID, output/content authorization, and connection admission.
+Only fresh measurements classified Good or Acceptable are attempted, in rank order (configured order breaks ties); an
+Insufficient, absent, expired, or bitrate-unknown measurement is not used. Retry is limited to a pre-registration exact
+upstream HTTP `503`; transport errors, synthetic/local `503` responses, redirects, direct-source URLs, and existing
+sessions do not trigger it. HTTP probe samples become playback measurements only after a successful authenticated probe
+and are held in a bounded in-memory cache for up to 60 seconds, scoped to the exact loaded Sources snapshot. The initial
+runtime implementation does not dynamically switch a stream after a successful playback begins.
+
+The Mixer status view uses a separate in-memory store of up to 256 observed candidates, scoped to that same snapshot
+and the exact `(source_index, input, stream_id)` identity. After catalogue validation, the probe registers an attempt
+and stores its typed failure or completed measurement. Responses from superseded attempts cannot replace newer results.
+The status store can retain an expired result for display, but never renews the bandwidth sample's monotonic lifetime
+on a cache hit. Recording status does not invalidate or extend the player's own fallback measurement.
+
+#### Mixer Target (`targets[].mix`)
+
+> Findable terms: Mixer Target, `mix`, Mixer tile, unified Inputs, Xtream Inputs, previous Mixer format.
+
+A **Mixer Target** is a Target that unifies several Xtream or Xtream Batch Inputs and publishes through its own
+Outputs. The flow is **Inputs → Mixer Target → Outputs**; no block sits between the Inputs and the Target.
+
+```yaml
+sources:
+  - inputs: [server-a, server-b]
+    targets:
+      - name: Sports Mix
+        mix:
+          live:
+            - name: Sports
+              candidates:
+                - input: server-a
+                  stream_id: "100"
+                - input: server-b
+                  stream_id: "200"
+          categories:
+            - name: Sports
+              channels: [Sports]
+        output:
+          - type: xtream
+```
+
+* **`mix` present**, even as `mix: {}`, makes the Target a Mixer Target. Without `mix` the Target is ordinary and its
+  saved configuration is unchanged. The Target keeps its own `name`, `enabled` and `output`. It needs at least one
+  Output and cannot also set the legacy `mixer` selection.
+* **Inputs:** every Input of the Target's Source feeds it, in the configured order. A Source with a Mixer Target may
+  list only Xtream and Xtream Batch Inputs (`Mixer Target '<name>' accepts only Xtream inputs, but '<input>' is not
+  one`). The Target can be saved before any Input is connected. A Mixer saved by the previous format never feeds a
+  Mixer Target, even if its `targets` still names it.
+* **Live:** each channel under `mix.live` publishes one row under its configured name in the Target's `Mixer` Live
+  category. The selected row comes from the first configured candidate that the Target processed. The name and group
+  are set on the projected copy; its Input and stream ID remain unchanged. An ordinary Target sharing that Input still
+  reads its own groups, channels and virtual IDs. An Update that selects only the Mixer does not publish to that
+  ordinary Target. A channel with no available candidate is skipped. With no configured channels, the Live groups pass
+  through unchanged. Saving Sources alone does not replace the last published playlist.
+* **Movies and Series:** equivalent items are collapsed to the first Input's item, as for the legacy binding.
+* **Source Editor:** the **Mixer** tile under Targets adds a Mixer Target. Only the Xtream input tile connects to it,
+  and it connects to Output blocks like any Target. Double-click it to open the
+  [Mixer checkout](../operator/mixer-checkout.md). **Target options** in the checkout header opens the ordinary Target
+  form for its name, filter, sort and mapping.
+* **Previous format:** `sources[].mixers` with `input_refs` and `targets` is still read and is preserved by saves that
+  do not touch it. Its blocks stay between Inputs and Targets, cannot be edited or duplicated, and keep delivering as
+  described in [Mixer canvas wiring](#mixer-canvas-wiring). They are not converted: recreate the Mixer as a Mixer
+  Target and remove the old definition from `source.yml`.
+
+Validation lives in `ConfigTargetDto::prepare` and `SourcesConfigDto::prepare`. The runtime keeps each Mixer Target's
+mix in `SourcesConfig::target_mixes` and reads it through `SourcesConfig::mixer_target`.
 
 #### Saving Mixer Sources in the Web UI Source Editor
 
 The Source Editor keeps a Mixer-bearing Source together when you edit its Targets or outputs. It preserves the ordered
 input list, all Mixer definitions (including unbound ones), and the remaining Targets' Mixer bindings. A Source that
 already had no Targets stays in its original order. A separate Source with the same inputs stays separate. Sources
-without Mixers still save as one Source per Target.
+without Mixers still save as one Source per Target. [Mixer checkout](../operator/mixer-checkout.md) can use Live catalogs
+from different Sources, including eligible Inputs of saved candidates when `input_refs` is empty. The location of
+its definition in `source.yml` is internal; no Input owns a Mixer. Confirmation saves the current canvas, including the
+Mixer definition and its wires, without rewriting unchanged Mixer input references or legacy Mixer output fields.
 
 Save is blocked if you change a protected Target's input connections, rename or replace any of the Source's original
-input blocks, delete its last original Target, or duplicate a Mixer-bound Target. Reusing the original input name on a
-new block does not restore the original connection. Correct the graph before saving; use `source.yml` for deliberate
-changes to Mixer definitions or bindings.
+input blocks, or duplicate a legacy Mixer-bound Target. Reusing the original input name on a new block does not restore
+its connection. If no original Target remains on a protected Source, save retains the original Targets rather than
+reassigning them to another Source. Use `source.yml` for deliberate changes to legacy Target bindings.
 
 A graph reload or block deletion closes open edit forms; reopen the form on the current block. In Setup, the Sources
 step waits for the server draft before enabling editing or Next. A delivered empty draft is valid for a fresh install.
 An invalid edit blocks forward navigation until corrected or until you leave the Sources step and discard the invalid edit.
+
+#### Mixer canvas wiring
+
+> Findable terms: Mixer block, Mixer wire, canvas, `input_refs`, `targets`, `outputs`, Source Editor, Xtream input tile.
+
+This is the **previous** Mixer format. New Mixers are [Mixer Targets](#mixer-target-targetsmix); the editor no longer
+creates these blocks, but it still loads and saves the ones a file already has.
+
+The canvas flow is **Input → optional Mixer → Target → Outputs**. An Input can feed a Target directly. Adding a Mixer
+feed does not change existing Input → Target → Output connections, Target settings, or the legacy Target `mixer`
+selection described above.
+
+* **Mixer input port:** accepts only the Xtream input tile, which covers Xtream and Xtream Batch. Jellyfin and Emby
+  inputs, Targets, Outputs, and other Mixers cannot feed a Mixer.
+* **Mixer output port:** connects only to Targets. One Mixer may feed several Targets.
+* **Output blocks:** Xtream, M3U, HDHomeRun, STRM, and Plugin Outputs are terminal. Each has a single upstream Target;
+  a Mixer cannot connect directly to an Output.
+
+Saving the canvas writes the wires into the Mixer's own definition and nowhere else:
+
+* `input_refs` stores Input → Mixer wires as one `source_key` and `input_name` pair per connected Input. When the wires
+  change, the editor saves them in connection order, not sorted by Source key or Input name. Reloading restores the
+  saved order; saving without changing the incoming wires does not reorder them.
+* `targets` stores Mixer → Target wires by Target `name`. Names can refer to Targets in any Source, and more than one
+  Mixer can reference the same Target. Configuration validation trims surrounding whitespace and rejects an unknown
+  name with `Mixer '<mixer>' references unknown Target '<target>'`. When editing the YAML by hand, update or remove
+  the reference in the same edit that renames or deletes the Target. Validation lives in `SourcesConfigDto::prepare`
+  in `shared/src/model/config/source.rs`.
+
+Deleting a Target from the **Playlists** table also removes wires to that Target from every Mixer, including Mixers
+in other Sources. It does not remove the Mixers or change their other wires.
+
+Deleting a saved Mixer block in the Source Editor makes the next canvas save fail with an error naming the Mixer.
+Reload **Sources** to restore the block from the saved configuration; reloading discards unsaved canvas edits.
+Discarding a new, unsaved Mixer block does not block save. To remove a Mixer permanently, edit `source.yml` and
+check for any legacy `targets[].mixer` references to it. The editor does not change those references automatically.
+
+Empty fields are omitted. When `input_refs` is absent or empty, the editor uses the owning Source's input list as
+legacy wiring. It only draws a wire for a registered Xtream or Xtream Batch Input. When `targets` is absent or empty,
+the Mixer has no outgoing wires. The editor does not create a default Output for a Mixer.
+
+Existing files may contain the obsolete experimental `mixers[].outputs` field. It is preserved for compatibility but
+does not create canvas blocks, publish anything, or move its entries into a Target. Configure Outputs in `targets[].output`.
+
+A Mixer input that was not rewired keeps its saved `input_refs` exactly, so an Input name shared by several Sources is
+never resolved again. A rewired input is resolved by Input name: the save is blocked when that name is listed by more
+than one Source or by none (`Cannot save Mixer wire for Input '<name>': its Source ownership is ambiguous.`).
+
+A Mixer → Target wire delivers the Mixer feed described in [Mixer feed delivery](#mixer-feed-delivery).
+
+When Sources loads or you run auto-layout, Mixer blocks are stacked between the Input and Target columns without
+changing the layout of Inputs, Targets, or Outputs. The layout aligns Mixers to the topmost Targets they feed where
+space permits, without overlapping other Mixers.
+
+Double-click a Mixer block with connected Xtream Inputs to open [checkout](../operator/mixer-checkout.md), even with
+unsaved canvas changes. **Save** in Confirmation writes the Mixer definition, its wires, and the other pending edits as
+one Sources change. The canvas Save directs you to checkout if a new Mixer has not been reviewed.
+
+Duplicating a Mixer block creates an independent, unnamed draft, so the saved Mixer keeps its wires. The copy is wired
+only to the copies of the selected neighbours. Connect and confirm it in checkout, or discard the copy before saving.
+
+#### Mixer feed delivery
+
+> Findable terms: Mixer feed, wired Mixer, `mixer.targets`, `Mixer` category, persisted playlist, playlist update.
+
+An enabled Mixer that lists a Target in `targets` delivers its content to that Target during a playlist update. The
+Target keeps its own inputs and runs the delivery through its ordinary filter, mapping and rename pipeline.
+
+* **Trigger:** the Mixer is enabled and the Target is updated. A disabled Mixer delivers nothing.
+* **Inputs:** the Mixer's wired Inputs (`input_refs`), or the Inputs of its live candidates when it has no saved wires.
+  When `input_refs` is set, live candidates from unlisted Inputs are skipped, even if a direct connection or another
+  Mixer makes those Inputs available to the same Target. The remaining candidates keep their configured order.
+* **Loading:** when a Source is updated, each such Input that the Source does not already list is read from its
+  persisted playlist under the Input's update lock. No provider is contacted and no download starts. An unreadable
+  playlist contributes nothing and logs a warning during a normal update.
+* **Replace Target Contents:** if a Target uses a Mixer feed from outside its Source and an enabled feed Input has no
+  usable saved playlist (missing, unreadable, or empty), that Target's replacement fails and its published playlist
+  stays in place. The error names the unavailable Input. Unrelated Targets can still be replaced.
+* **Live projection:** before Target processing, the Mixer selects the first available feed candidate per configured
+  channel and assigns the configured name and the `Mixer` category, keeping the Input and stream identity. The Target's
+  regular filters, mapping, and rename rules then act on those rows. When there are no configured live channels, the
+  feed's live groups pass through without projection.
+* **Movie cards:** after Target processing, equivalent feed movies from one Mixer with explicit `input_refs` keep the
+  row from the first Input in the saved wire order that still has the movie. Download and cache loading order do not
+  decide this priority. If a movie's rows span more than one Mixer, a contributing Input is shared by Mixers, or the
+  order is implicit, the previous first-processed-row rule still applies. Direct Target rows are not part of the
+  collapse.
+* **Xtream movie visibility:** listing, details, and playback recognize already published movie rows from enabled
+  Xtream or Xtream Batch Inputs that feed the Target through an enabled Mixer, in addition to its direct Inputs.
+  The usual `skip_vod`, disabled Input or alias, user permissions, and content rules still apply. If the direct
+  Inputs all skip VOD, an active Mixer can still supply movies. Removing the wire or disabling the Mixer hides its
+  retained movie rows once the new configuration is active, unless another eligible path still supplies that Input.
+  When other suppliers remain, unfiltered users may still see the emptied categories until the next refresh.
+  The retained playlist and Target IDs do not change. A legacy `target.mixer` selection does not add canvas
+  suppliers to its VOD scope.
+* **Series cards and episodes:** already resolved series with the same positive series TMDB ID can be joined when
+  their rows come from a single Mixer with explicit `input_refs`. The first Input in that order supplies the series
+  card, even if the Target keeps the card but filters out all of that Input's episodes and another Input still
+  contributes confirmed episodes. Each episode is linked to its original series before matching by season and episode
+  number. Overlapping positions must agree on title, TMDB ID (if present), release date, duration, and the available
+  audio and video metadata. An unresolved or conflicting group keeps its previous behavior; there is no review queue
+  yet. The Xtream series card lists the selected episodes that survive its output filter, using their Target virtual
+  IDs rather than the providers' numeric IDs. This does not retain playback alternatives or add VOD QoS.
+* **Scope:** Targets of the same Source that the Mixer does not wire receive none of the feed. An Input already connected
+  directly is not loaded again or copied into the `Mixer` category: the Target keeps its direct rows and their existing
+  identities. Several Mixers wired to one Target contribute Live rows to the same initial `Mixer` category.
+* **Legacy:** a Target with the legacy `mixer` selection keeps that exclusive behavior and receives no canvas feed.
+
+Not delivered yet: an Input whose own Source has no Target is never downloaded by an update, so its feed uses the last
+persisted playlist. A feed carries no Input EPG guide.
+
+Source map: `mixer_feed_input_names`, `wired_mixer_feed_for_target`, `project_wired_mixer_live`, and
+`merge_wired_mixer_media` in `backend/processing/src/processor/playlist/target.rs`; feed loading in `process_source`
+in `backend/processing/src/processor/playlist/ingest/jobs.rs`. Series reconciliation lives in
+`backend/processing/src/processor/playlist/mixer_series.rs`; `resolve_mixer_series_episode_ids` in
+`backend/repository/src/playlist_repository/episode.rs` resolves the visible episode IDs for each Xtream publication.
+`AppConfig::vod_catalogue_sources` in `backend/core/src/model/config/app.rs` resolves current VOD suppliers for
+Xtream listings and playback; cluster skip checks use that same supplier set only for VOD.
 
 ### 3.3 `targets`
 

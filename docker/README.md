@@ -19,7 +19,8 @@ docker build --rm -f docker/Dockerfile -t tuliprox --target scratch-final --buil
 
 Both targets have the path prefix: `/app`
 
-This will build the complete project and create a docker image.
+This builds the complete project and creates a Docker image. For a smaller local build that does not run external plugins,
+see [Local Alpine preview without the plugin runtime](../docs/src/build-and-deploy.md#local-alpine-preview-without-the-plugin-runtime).
 
 To start the container, you can use the `docker-compose.yml`
 But you need to change `image: ghcr.io/euzu/tuliprox:latest` to `image: tuliprox`
@@ -62,10 +63,10 @@ Tuliprox supports loading secrets from `.env` files for `${env:VAR}` interpolati
 
 ### Plugins and Volumes
 
-Tuliprox ships official bundled plugins under `/app/plugins` inside the container image. With no
-`plugins.directories` configured, the container searches `/app/plugins` first and then `plugins.directory`
-(default `plugins`, resolved against the config dir, so `/app/config/plugins`). Plugins installed or uploaded
-through the Web UI land in that last directory, which is on the config volume and survives container recreation.
+The native Docker image leaves `/app/plugins` empty. In a plugin-capable image with no `plugins.directories`
+configured, the container searches `/app/plugins` first and then `plugins.directory` (default `plugins`, resolved
+against the config dir, so `/app/config/plugins`). Plugins installed or uploaded through the Web UI land in that last
+directory, which is on the config volume and survives container recreation.
 
 - **Config Decoupling:** Mounting your configuration into `/app/config` does not affect or hide the bundled plugins.
 - **Custom Plugins:** Put user-provided plugins in `./config/plugins` on the host (with `./config:/app/config`

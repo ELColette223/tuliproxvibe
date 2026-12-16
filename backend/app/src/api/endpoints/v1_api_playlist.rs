@@ -65,6 +65,7 @@ mod filter_preview;
 mod group_order;
 pub(in crate::api::endpoints) mod inspect_common;
 pub(in crate::api::endpoints) mod items;
+mod mixer_status;
 mod overrides;
 mod recording;
 mod resources;

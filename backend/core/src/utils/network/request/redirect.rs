@@ -100,7 +100,7 @@ async fn get_remote_content_with_manual_redirects_and_headers_and_options(
 }
 
 /// Whether following a redirect from `from` to `to` moves the request from `https` to plain `http`.
-pub(super) fn is_https_downgrade(from: &Url, to: &Url) -> bool {
+pub(crate) fn is_https_downgrade(from: &Url, to: &Url) -> bool {
     from.scheme().eq_ignore_ascii_case("https") && to.scheme().eq_ignore_ascii_case("http")
 }
 
@@ -124,7 +124,7 @@ pub(super) fn reject_https_downgrade(from: &Url, to: &Url, options: RequestFetch
     Ok(())
 }
 
-pub(super) fn same_origin(lhs: &Url, rhs: &Url) -> bool {
+pub(crate) fn same_origin(lhs: &Url, rhs: &Url) -> bool {
     lhs.scheme().eq_ignore_ascii_case(rhs.scheme())
         && lhs.host_str() == rhs.host_str()
         && lhs.port_or_known_default() == rhs.port_or_known_default()
