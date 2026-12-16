@@ -1,5 +1,15 @@
 //! Read-only Playlist Stats DTOs. Probe history is not playlist configuration or playback state.
 
+/// Operator-facing primary address. Show the origin only: legacy paths can also contain credentials.
+pub fn mixer_primary_address(configured_url: &str) -> Option<String> {
+    let url = url::Url::parse(configured_url).ok()?;
+    match url.scheme() {
+        "http" | "https" => Some(url.origin().ascii_serialization()),
+        "provider" => Some(format!("provider://{}", url.host_str()?)),
+        _ => None,
+    }
+}
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +48,8 @@ pub enum MixerLivePublication {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MixerOriginStatusDto {
     pub input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_url: Option<String>,
     pub stream_id: String,
     /// Provider is in maintenance; no recommendation is made from its cached sample.
     pub maintenance: bool,

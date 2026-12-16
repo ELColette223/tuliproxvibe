@@ -41,6 +41,10 @@ if anything is incomplete. Navigation never writes configuration.
    The checkout queues its eligible origins together, with up to four requests running at a time and the normal
    provider slot limits. **Test source** and **Retry** act on one row. You can switch channels and start another test
    while the first runs. Each row finishes independently and stays in the configured priority order.
+   - Each row shows the configured primary address (scheme, host and port), not the mirror serving the test.
+     With authorized Xtream URL aliases, an opening failure or first-payload timeout can take the probe to the
+     next mirror under the same account reservation. HTTP errors and low QoS do not trigger a mirror change.
+     A successful mirror sample is retained for the same Input and stream ID.
    - Results show bandwidth and required bitrate in decimal **Mbps**, and time to first byte in **ms**. With a known
      bitrate, **Insufficient** means below the required rate, **Acceptable** means at least that rate but less than
      double, and **Good** means at least double. A bitrate may be marked **Estimated**. An unknown bitrate or a failed

@@ -296,19 +296,13 @@ async fn run_probe(
     let url = admitted_url(input, admission.provider(), stream_id)
         .ok_or_else(|| unavailable(Level::Warn, "invalid_provider_route"))?;
     let user_agent = config.default_user_agent.as_deref().filter(|agent| !agent.is_empty());
-    let mut profile = blake3::Hasher::new();
-    for value in
-        ["mixer-checkout-live-get-v3", &admission.provider().name, url.as_str(), user_agent.unwrap_or_default()]
-    {
-        profile.update(&value.len().to_le_bytes());
-        profile.update(value.as_bytes());
-    }
-    let profile = profile.finalize().to_hex();
+    let mirrors = input.transport_mirrors_for_account(&admission.provider().name, &url);
+    let attempt_count = mirrors.as_ref().map_or(1, |mirrors| mirrors.urls.len());
     let proxy = hyper_util::client::proxy::matcher::Matcher::from_system();
     let limits = MixerHttpProbeLimits {
         max_sample_bytes: HTTP_BYTES,
         max_redirects: MAX_REDIRECTS,
-        timeout: HTTP_FIRST_PAYLOAD_TIMEOUT,
+        timeout: HTTP_FIRST_PAYLOAD_TIMEOUT / u32::try_from(attempt_count).unwrap_or(u32::MAX),
     };
     let provider = admission.provider();
     let mut http = MixerHttpProbe::new(limits)
@@ -325,10 +319,6 @@ async fn run_probe(
                 .parse::<axum::http::Uri>()
                 .is_ok_and(|destination| proxy.intercept(&destination).is_none())
         });
-    // Keep proxy rejection ahead of cache lookup, even for metadata-only hits.
-    if !http.destination_allowed(&url) {
-        return Err(unavailable(Level::Warn, "destination_policy"));
-    }
     if let Some(agent) = user_agent {
         http = http
             .with_user_agent(agent)
@@ -341,12 +331,47 @@ async fn run_probe(
         timeout_secs: 8,
         cancel: Some(admission.cancel_token()),
     };
-    let key = MixerProbeKey { input: &input.name, stream_id: &request.stream_id, profile: profile.as_str() };
     let completion =
         admission.register_transport().ok_or_else(|| unavailable(Level::Warn, "completion_unavailable"))?;
     // The awaited future owns both local response bodies. On request drop it
     // drops before completion, which in turn drops before the admission handle.
-    let result = http.test_candidate_shared(cache, MixerTestCandidate { key, url }, context).await;
+    let mut index = 0;
+    let result = loop {
+        let attempt_url = if index == 0 {
+            url.clone()
+        } else {
+            mirrors
+                .as_ref()
+                .and_then(|mirrors| mirrors.mirror_request_url(&url, index))
+                .ok_or_else(|| unavailable(Level::Warn, "invalid_provider_route"))?
+        };
+        // Keep proxy rejection ahead of cache lookup, even for metadata-only hits.
+        if !http.destination_allowed(&attempt_url) {
+            return Err(unavailable(Level::Warn, "destination_policy"));
+        }
+        let mut profile = blake3::Hasher::new();
+        for value in [
+            "mixer-checkout-live-get-v3",
+            &admission.provider().name,
+            attempt_url.as_str(),
+            user_agent.unwrap_or_default(),
+        ] {
+            profile.update(&value.len().to_le_bytes());
+            profile.update(value.as_bytes());
+        }
+        let profile = profile.finalize().to_hex();
+        let key = MixerProbeKey { input: &input.name, stream_id: &request.stream_id, profile: profile.as_str() };
+        let result = http.test_candidate_shared(cache, MixerTestCandidate { key, url: attempt_url }, context).await;
+        if index + 1 == attempt_count
+            || !matches!(
+                result,
+                Err(MixerCandidateTestError::Http(MixerProbeError::Request | MixerProbeError::Timeout))
+            )
+        {
+            break result;
+        }
+        index += 1;
+    };
     drop(completion);
     drop(admission);
 

@@ -155,6 +155,7 @@ mod tests {
                 .enumerate()
                 .map(|(index, last_test)| MixerOriginStatusDto {
                     input: format!("Server {index}"),
+                    primary_url: None,
                     stream_id: "007".into(),
                     maintenance: false,
                     last_test,

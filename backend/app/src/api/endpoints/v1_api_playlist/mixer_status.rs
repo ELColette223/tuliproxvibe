@@ -119,6 +119,9 @@ fn channel_statuses(
             .zip(ranks)
             .map(|(((candidate, observation), maintenance), rank)| MixerOriginStatusDto {
                 input: candidate.input.to_string(),
+                primary_url: sources
+                    .get_input_by_name(&candidate.input)
+                    .and_then(|input| shared::model::mixer_primary_address(&input.url)),
                 stream_id: candidate.stream_id.to_string(),
                 maintenance,
                 last_test: observation.map(|observation| test_status(observation, now, rank)),

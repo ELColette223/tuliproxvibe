@@ -327,6 +327,24 @@ async fn mixer_probe_uses_live_get_without_a_seek_range() {
 }
 
 #[tokio::test]
+async fn mixer_probe_reaches_authorized_mirror_after_primary_connection_failure() {
+    let mut fixture = ProbeFixture::start(StatusCode::SERVICE_UNAVAILABLE).await;
+    let closed = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
+    let primary = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let mut sources = (*fixture.state.app_config.sources.load_full()).clone();
+    let input = Arc::make_mut(&mut sources.inputs[0]);
+    input.mirror_urls = Arc::from([std::mem::replace(&mut input.url, primary)]);
+    fixture.revision = sources.playlist_update_scope().revision();
+    fixture.state.app_config.sources.store(Arc::new(sources));
+    fixture.state.active_provider.update_config(&fixture.state.app_config);
+
+    assert_eq!(fixture.probe().await.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(fixture.requests.try_recv().unwrap(), None, "the mirror received the probe");
+    assert_eq!(fixture.state.active_provider.get_provider_connections_count(), 0);
+}
+
+#[tokio::test]
 async fn mixer_probe_failed_http_sample_releases_its_provider_slot() {
     let mut fixture = ProbeFixture::start(StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(fixture.probe().await.status(), StatusCode::BAD_GATEWAY);
