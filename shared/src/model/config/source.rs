@@ -420,7 +420,7 @@ sources:
     fn mixer_only_target_prepares_without_a_direct_input() {
         let mut sources = mixer_only_target_sources();
         sources.prepare(false, None, None).expect("the Mixer wire supplies the Target");
-        assert!(sources.sources[2].inputs.is_empty());
+        assert_eq!(sources.sources[2].inputs, [] as [std::sync::Arc<str>; 0]);
         assert!(sources.sources[2].targets[0].mixer.is_none());
     }
 
@@ -458,8 +458,8 @@ sources:
             serde_saphyr::from_str("inputs: []\nsources: [{inputs: [], targets: [], mixers: [{name: Empty Mix}]}]")
                 .unwrap();
         sources.prepare(false, None, None).expect("a named Mixer can be configured before adding Inputs");
-        assert!(sources.sources[0].inputs.is_empty());
-        assert!(sources.sources[0].mixers[0].input_refs.is_empty());
+        assert_eq!(sources.sources[0].inputs, [] as [std::sync::Arc<str>; 0]);
+        assert_eq!(sources.sources[0].mixers[0].input_refs, [] as [crate::model::MixerInputRefDto; 0]);
     }
 
     fn mixer_target_sources() -> SourcesConfigDto {

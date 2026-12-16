@@ -119,46 +119,6 @@ impl MixerProbeTransport {
     }
 }
 
-#[cfg(test)]
-mod mixer_probe_tests {
-    use super::*;
-
-    #[test]
-    fn rejects_downgrade_url_userinfo_and_credential_echo_but_allows_signed_cdn_locations() {
-        let from: Url = "https://provider.invalid/live/fixture-user/fixture-pass/123.ts".parse().unwrap();
-        for (location, reason) in [
-            ("http://provider.invalid/x", RedirectFailure::HttpsDowngrade),
-            ("https://user:pass@cdn.invalid/x", RedirectFailure::InvalidDestination),
-            ("file:///tmp/fixture", RedirectFailure::InvalidDestination),
-        ] {
-            assert_eq!(redirect_target(&from, location), Err(MixerProbeError::Redirect(reason)));
-        }
-        let transport = MixerProbeTransport {
-            credentials: Some(Arc::new(("fixture-user".to_owned(), "fixture-pass".to_owned()))),
-            ..Default::default()
-        };
-        for location in [
-            "//cdn.invalid/live/%66ixture-user/%66ixture-pass/123.ts",
-            "https://cdn.invalid/media?password=fixture-pass",
-        ] {
-            assert!(transport.carries_admitted_credentials(&redirect_target(&from, location).unwrap()));
-        }
-        let signed = redirect_target(&from, "//cdn.invalid/media?token=fixture-signature#discard").unwrap();
-        assert_eq!(signed.as_str(), "https://cdn.invalid/media?token=fixture-signature");
-        assert!(!transport.carries_admitted_credentials(&signed));
-    }
-
-    #[tokio::test]
-    async fn resolver_only_returns_the_pinned_dns_answers() {
-        use reqwest::dns::Resolve;
-        let addresses = vec!["8.8.8.8:80".parse().unwrap(), "[2606:4700::1111]:80".parse().unwrap()];
-        let resolver = PinnedResolver { host: "fixture.invalid".into(), addresses: addresses.clone() };
-        let answer: Vec<_> = resolver.resolve("fixture.invalid".parse().unwrap()).await.unwrap().collect();
-        assert_eq!(answer, addresses);
-        assert!(resolver.resolve("localhost".parse().unwrap()).await.is_err());
-    }
-}
-
 fn redirect_target(from: &Url, location: &str) -> Result<Url, MixerProbeError> {
     let mut to = from.join(location).map_err(|_| MixerProbeError::Redirect(RedirectFailure::InvalidLocation))?;
     if !valid_url(&to) {
@@ -236,4 +196,44 @@ fn public_redirect_ip(ip: IpAddr) -> bool {
                 && !(first == 0x2001 && second < 0x0200)
                 && !matches!(first, 0x2002 | 0x3fff)),
         }
+}
+
+#[cfg(test)]
+mod mixer_probe_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_downgrade_url_userinfo_and_credential_echo_but_allows_signed_cdn_locations() {
+        let from: Url = "https://provider.invalid/live/fixture-user/fixture-pass/123.ts".parse().unwrap();
+        for (location, reason) in [
+            ("http://provider.invalid/x", RedirectFailure::HttpsDowngrade),
+            ("https://user:pass@cdn.invalid/x", RedirectFailure::InvalidDestination),
+            ("file:///tmp/fixture", RedirectFailure::InvalidDestination),
+        ] {
+            assert_eq!(redirect_target(&from, location), Err(MixerProbeError::Redirect(reason)));
+        }
+        let transport = MixerProbeTransport {
+            credentials: Some(Arc::new(("fixture-user".to_owned(), "fixture-pass".to_owned()))),
+            ..Default::default()
+        };
+        for location in [
+            "//cdn.invalid/live/%66ixture-user/%66ixture-pass/123.ts",
+            "https://cdn.invalid/media?password=fixture-pass",
+        ] {
+            assert!(transport.carries_admitted_credentials(&redirect_target(&from, location).unwrap()));
+        }
+        let signed = redirect_target(&from, "//cdn.invalid/media?token=fixture-signature#discard").unwrap();
+        assert_eq!(signed.as_str(), "https://cdn.invalid/media?token=fixture-signature");
+        assert!(!transport.carries_admitted_credentials(&signed));
+    }
+
+    #[tokio::test]
+    async fn resolver_only_returns_the_pinned_dns_answers() {
+        use reqwest::dns::Resolve;
+        let addresses = vec!["8.8.8.8:80".parse().unwrap(), "[2606:4700::1111]:80".parse().unwrap()];
+        let resolver = PinnedResolver { host: "fixture.invalid".into(), addresses: addresses.clone() };
+        let answer: Vec<_> = resolver.resolve("fixture.invalid".parse().unwrap()).await.unwrap().collect();
+        assert_eq!(answer, addresses);
+        assert!(resolver.resolve("localhost".parse().unwrap()).await.is_err());
+    }
 }

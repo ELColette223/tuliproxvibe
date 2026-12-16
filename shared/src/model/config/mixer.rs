@@ -139,7 +139,7 @@ mod tests {
 
         let disconnected: MixerDto = serde_saphyr::from_str("name: Disconnected\nexplicit_input_wiring: true").unwrap();
         assert!(disconnected.has_explicit_input_wiring());
-        assert!(disconnected.input_refs.is_empty());
+        assert_eq!(disconnected.input_refs, [] as [MixerInputRefDto; 0]);
         let reloaded: MixerDto = serde_saphyr::from_str(&serde_saphyr::to_string(&disconnected).unwrap()).unwrap();
         assert_eq!(reloaded, disconnected);
         assert!(reloaded.has_explicit_input_wiring());

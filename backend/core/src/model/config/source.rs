@@ -782,7 +782,7 @@ mod tests {
         .unwrap();
         assert_eq!(ConfigMixer::from(&dto).feed_input_names(), [Arc::<str>::from("old")]);
         dto.explicit_input_wiring = true;
-        assert!(ConfigMixer::from(&dto).feed_input_names().is_empty());
+        assert_eq!(ConfigMixer::from(&dto).feed_input_names(), [] as [std::sync::Arc<str>; 0]);
     }
 
     #[test]
