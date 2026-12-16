@@ -328,6 +328,7 @@ impl From<&ConfigInputAliasDto> for ConfigInputAlias {
 }
 
 #[derive(Debug, Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // Input enablement, account binding and batch origin are independent.
 pub struct ConfigInput {
     pub id: u16,
     pub name: Arc<str>,
