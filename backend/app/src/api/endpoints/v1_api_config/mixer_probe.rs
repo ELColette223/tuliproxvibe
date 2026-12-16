@@ -225,6 +225,9 @@ pub(super) async fn probe_mixer_candidate(
     let Some((input, stream_id, has_direct_source)) = candidate else {
         return Err(identity.rejected(Level::Warn, StatusCode::NOT_FOUND, "candidate_not_in_catalog"));
     };
+    if !Arc::ptr_eq(&sources, &state.app_config.sources.load_full()) {
+        return Err(identity.rejected(Level::Debug, StatusCode::SERVICE_UNAVAILABLE, "stale_snapshot"));
+    }
     let attempt =
         state.mixer_measurements.begin_observation(&sources, request.source_index, &input.name, &request.stream_id);
     let result = run_probe(&state, &cache, &sources, &identity, &request, (&input, stream_id, has_direct_source)).await;

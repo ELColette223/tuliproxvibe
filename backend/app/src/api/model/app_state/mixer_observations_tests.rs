@@ -98,6 +98,10 @@ fn mixer_status_observation_is_bounded_and_scoped_to_the_exact_origin_and_config
     assert_eq!(cache.observations(&sources, 1, &candidates), [Some(failure), None]);
     assert_eq!(cache.observations(&sources, 0, &candidates), [None, None]);
     assert_eq!(cache.observations(&replaced, 1, &candidates), [None, None]);
+    assert_eq!(
+        cache.observations(&sources, 1, &[MixerLiveCandidateDto { input: a.input.clone(), stream_id: "7".into() }]),
+        [None]
+    );
     let evicted = cache.begin_observation(&sources, 1, &a.input, &a.stream_id);
     cache.begin_observation(&sources, 1, &b.input, &b.stream_id).finish(failure);
     evicted.finish(failure);
