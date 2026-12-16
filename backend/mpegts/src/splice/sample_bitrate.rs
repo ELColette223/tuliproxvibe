@@ -16,11 +16,11 @@ pub fn estimate_live_ts_sample_bitrate(sample: &[u8]) -> Option<u32> {
     let mut ticks = 0u64;
     let mut intervals = 0;
 
-    for (index, raw) in sample[alignment..].chunks_exact(TS_PACKET_SIZE).enumerate() {
+    for (index, raw) in sample[alignment..].as_chunks::<TS_PACKET_SIZE>().0.iter().enumerate() {
         if raw[0] != TS_SYNC_BYTE || raw[1] & 0x80 != 0 || raw[3] & 0x30 == 0 {
             return None;
         }
-        let packet = TsPacket(raw);
+        let packet = TsPacket(raw.as_slice());
         let pid = packet.pid();
         if packet.payload_unit_start() && (pid == 0 || program.is_some_and(|(_, pmt)| pmt == pid)) {
             let payload = packet.payload();

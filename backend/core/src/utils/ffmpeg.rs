@@ -375,7 +375,7 @@ impl FfmpegExecutor {
             tokio::pin!(feed, output);
             tokio::select! {
                 biased;
-                fed = &mut feed => if fed? { output.await } else { return Ok(failed()) },
+                supplied = &mut feed => if supplied? { output.await } else { return Ok(failed()) },
                 status = &mut output => status,
             }
         };
@@ -384,7 +384,7 @@ impl FfmpegExecutor {
         }
         let Ok(json) = serde_json::from_slice::<Value>(&metadata) else { return Ok(failed()) };
         let outcome = parse_ffprobe_json(&json);
-        let ProbeUrlOutcome::Success(quality, video, audio, mut stats) = outcome else { return Ok(failed()) };
+        let ProbeUrlOutcome::Success(quality, video, audio, mut stream_stats) = outcome else { return Ok(failed()) };
         let declared = mixer_declared_bitrate(&json);
         let estimate =
             if declared.is_none() && json.pointer("/format/format_name").and_then(Value::as_str) == Some("mpegts") {
@@ -392,8 +392,8 @@ impl FfmpegExecutor {
             } else {
                 None
             };
-        stats.bitrate = declared.or(estimate);
-        Ok((ProbeUrlOutcome::Success(quality, video, audio, stats), estimate.is_some()))
+        stream_stats.bitrate = declared.or(estimate);
+        Ok((ProbeUrlOutcome::Success(quality, video, audio, stream_stats), estimate.is_some()))
     }
 
     async fn probe_remote_url_inner(
@@ -1063,12 +1063,11 @@ fn parse_ffprobe_output(url: &str, output: &Output) -> ProbeUrlOutcome {
         return ProbeUrlOutcome::Failed(ProbeFailureKind::Other);
     }
 
-    match serde_json::from_slice::<Value>(&output.stdout) {
-        Ok(json) => parse_ffprobe_json(&json),
-        Err(_) => {
-            warn!("Failed to parse ffprobe json output for {}", sanitize_sensitive_info(url));
-            ProbeUrlOutcome::Failed(ProbeFailureKind::Other)
-        }
+    if let Ok(json) = serde_json::from_slice::<Value>(&output.stdout) {
+        parse_ffprobe_json(&json)
+    } else {
+        warn!("Failed to parse ffprobe json output for {}", sanitize_sensitive_info(url));
+        ProbeUrlOutcome::Failed(ProbeFailureKind::Other)
     }
 }
 

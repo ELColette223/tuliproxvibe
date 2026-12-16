@@ -504,8 +504,8 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
 
         let mut sources = Vec::new();
         let mut mixers = Vec::new();
-        let mut target_mixers = HashMap::new();
-        let mut target_mixes = HashMap::new();
+        let mut legacy_bindings = HashMap::new();
+        let mut mixes_by_target = HashMap::new();
         for source_dto in &dto.sources {
             // Validate that all input references exist
             for input_name in &source_dto.inputs {
@@ -515,10 +515,10 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
             }
             for target in &source_dto.targets {
                 if let Some(mixer) = target.mixer.as_deref() {
-                    target_mixers.insert(target.name.clone(), Arc::from(mixer));
+                    legacy_bindings.insert(target.name.clone(), Arc::from(mixer));
                 }
                 if let Some(mix) = &target.mix {
-                    target_mixes.insert(target.name.clone(), mix.clone());
+                    mixes_by_target.insert(target.name.clone(), mix.clone());
                 }
             }
             mixers.push(source_dto.mixers.iter().map(ConfigMixer::from).collect());
@@ -532,8 +532,8 @@ impl TryFrom<&SourcesConfigDto> for SourcesConfig {
             inputs,
             sources,
             mixers,
-            target_mixers,
-            target_mixes,
+            target_mixers: legacy_bindings,
+            target_mixes: mixes_by_target,
             group_lookup,
         })
     }
