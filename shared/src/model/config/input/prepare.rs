@@ -17,7 +17,74 @@ impl ConfigInputDto {
         self.url.trim().is_empty()
             && self.username.as_deref().is_none_or(|value| value.trim().is_empty())
             && self.password.as_deref().is_none_or(|value| value.trim().is_empty())
-            && self.aliases.as_ref().is_some_and(|aliases| !aliases.is_empty())
+            && (self.aliases.as_ref().is_some_and(|aliases| !aliases.is_empty())
+                || (!self.accounts.is_empty()
+                    && self.accounts.iter().all(|account| account.url.is_some() && account.name.is_some())))
+    }
+
+    fn prepare_account_lists(&mut self) -> Result<(), TuliproxError> {
+        if self.mirror_urls().is_empty() && self.accounts.is_empty() && !self.primary_account_only {
+            return Ok(());
+        }
+        let invalid = |message: &str| TuliproxError::ConfigInput(format!("{message} (input: {})", self.name));
+        if !self.input_type.is_xtream() {
+            return Err(invalid("URL aliases and accounts require an Xtream input"));
+        }
+        if self.aliases.as_ref().is_some_and(|aliases| !aliases.is_empty())
+            || (self.input_type.is_batch() && (!self.is_inline_batch() || !self.mirror_urls().is_empty()))
+        {
+            return Err(invalid("URL aliases and accounts cannot be mixed with legacy aliases or a CSV batch"));
+        }
+        if self.url.is_empty() && !self.is_inline_batch() {
+            return Err(invalid("a primary URL is mandatory"));
+        }
+        let base_url = |value: &str| {
+            let url = url::Url::parse(value).ok()?;
+            (matches!(url.scheme(), "http" | "https")
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none())
+            .then(|| url.as_str().trim_end_matches('/').to_owned())
+        };
+        if let Some(super::AliasEndpointsDto::Mirrors(mirrors)) = &mut self.alias_endpoints {
+            let mut urls = HashSet::new();
+            if !mirrors.is_empty() {
+                urls.insert(
+                    base_url(&self.url).ok_or_else(|| invalid("URL aliases require an HTTP(S) primary base URL"))?,
+                );
+            }
+            for mirror in mirrors {
+                let normalized = base_url(mirror.trim()).ok_or_else(|| invalid("invalid HTTP(S) alias base URL"))?;
+                if !urls.insert(normalized.clone()) {
+                    return Err(invalid("duplicate alias base URL"));
+                }
+                *mirror = normalized;
+            }
+        }
+        let mut shared_logins = HashSet::new();
+        if let Some(username) = self.username.as_deref() {
+            shared_logins.insert(username.trim().to_owned());
+        }
+        for account in &mut self.accounts {
+            if account.username.trim().is_empty() || account.password.trim().is_empty() {
+                return Err(invalid("each account requires both username and password"));
+            }
+            if let Some(url) = &mut account.url {
+                *url = url.trim().to_owned();
+                if url.is_empty() {
+                    return Err(invalid("an account URL binding must not be empty"));
+                }
+            }
+            if account.name.as_ref().is_some_and(|name| name.trim().is_empty()) {
+                return Err(invalid("an explicit account name must not be empty"));
+            }
+            if account.url.is_none() && !shared_logins.insert(account.username.trim().to_owned()) {
+                return Err(invalid("duplicate login among accounts sharing the input URLs"));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn normalize_input_type_from_batch_url(&mut self) {
@@ -130,6 +197,7 @@ impl ConfigInputDto {
 
         self.url = self.url.trim().to_string();
         self.normalize_input_type_from_batch_url();
+        self.prepare_account_lists()?;
         if let Some(options) = self.options.as_ref() {
             if options.disable_hls_streaming && !self.input_type.is_xtream() {
                 return Err(TuliproxError::ConfigInput(format!(
@@ -178,6 +246,13 @@ impl ConfigInputDto {
             }
         }
 
+        if !self.accounts.is_empty() {
+            for mut account in self.additional_accounts().skip(self.aliases.as_ref().map_or(0, Vec::len)) {
+                current_index = account.prepare(current_index, &self.input_type)?;
+                check_provider_scheme_url!(account.url.as_str(), provider_names);
+            }
+        }
+
         if let Some(panel_api) = self.panel_api.as_mut() {
             panel_api.prepare(&self.name)?;
         }
@@ -218,12 +293,9 @@ impl ConfigInputDto {
             }
 
             let (u, p, r) = self
-                .aliases
-                .as_ref()
-                .and_then(|aliases| aliases.iter().find(|a| a.enabled))
-                .map_or((None, None, None), |alias| {
-                    (alias.username.clone(), alias.password.clone(), Some(alias.url.clone()))
-                });
+                .additional_accounts()
+                .find(|account| account.enabled)
+                .map_or((None, None, None), |account| (account.username, account.password, Some(account.url)));
 
             if u.is_some() && p.is_some() && r.is_some() {
                 return (u, p, r);

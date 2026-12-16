@@ -915,9 +915,35 @@ By merging these "aliases," Tuliprox tracks connection availability across all a
 subscription is at its limit,
 the next available connection from the pool is used.
 
-#### Defining Aliases in YAML
+#### Xtream mirror URLs and accounts
 
-Aliases are ideal for a small number of fixed accounts. Note that in YAML, `max_connections: 0` signifies "unlimited,"
+Use `aliases` for an ordered list of alternate HTTP(S) base URLs, and `accounts` for additional Xtream logins.
+Keep `url`, `username`, and `password` on the input for the primary login. The alternate URLs must not include
+credentials, a query, or a fragment. Listing a URL does not add an account or a connection slot.
+
+```yaml
+inputs:
+  - type: xtream
+    name: my_provider
+    url: https://primary.example.invalid
+    username: primary
+    password: example-password
+    aliases:
+      - https://mirror.example.invalid
+    accounts:
+      - username: spare
+        password: example-password
+        max_connections: 2
+```
+
+Existing YAML alias objects still load. Saving Sources in the Source Editor converts those objects to `accounts`
+with an explicit account `url` and keeps their name, limit, priority, expiration, and enabled state. The migrated
+primary account is restricted to the input's primary URL by `primary_account_only: true`. Loading a file does not
+rewrite it, and CSV-backed batches retain their CSV format.
+
+#### Legacy YAML alias objects
+
+Legacy aliases are used for a small number of fixed accounts. Note that in YAML, `max_connections: 0` signifies "unlimited,"
 which is the default setting.
 
 ```yaml

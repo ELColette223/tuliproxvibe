@@ -817,7 +817,8 @@ impl From<&ConfigInputDto> for ConfigInput {
             sequential_group: dto.sequential_group,
             options: Some(options),
             media_server: dto.media_server.as_ref().map(MediaServerInputConfig::from),
-            aliases: dto.aliases.as_ref().map(|list| list.iter().map(ConfigInputAlias::from).collect()),
+            aliases: (dto.aliases.is_some() || !dto.accounts.is_empty())
+                .then(|| dto.additional_accounts().map(|account| ConfigInputAlias::from(&account)).collect()),
             priority: dto.priority,
             max_connections: dto.max_connections,
             method: dto.method,
