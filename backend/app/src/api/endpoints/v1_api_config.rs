@@ -1777,7 +1777,7 @@ sources:
         assert!(matches!(updates.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
 
         let runtime = state.app_config.sources.load_full();
-        assert!(runtime.sources[2].inputs.is_empty());
+        assert_eq!(runtime.sources[2].inputs, [] as [std::sync::Arc<str>; 0]);
         assert_eq!(runtime.sources[2].targets[0].name, "News TV");
         assert!(runtime.target_mixers.is_empty());
         assert!(runtime.mixers[1][0].feeds_target("News TV"));

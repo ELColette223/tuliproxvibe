@@ -257,6 +257,7 @@ pub(super) async fn probe_mixer_candidate(
 
 fn timestamp_ms() -> u64 { u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default() }
 
+#[allow(clippy::too_many_lines)]
 async fn run_probe(
     state: &AppState,
     cache: &MixerSharedProbeCache,
@@ -418,7 +419,7 @@ fn failure_log(identity: &ProbeLogIdentity<'_>, error: &MixerProbeRouteError) ->
     Some(line)
 }
 
-/// One log line per successful probe with the returned measurement and QoS.
+/// One log line per successful probe with the returned measurement and `QoS`.
 fn success_log(identity: &ProbeLogIdentity<'_>, response: &MixerProbeResponse) -> String {
     let qos = match response.qos {
         Some(MixerQosClass::Good) => "good",
@@ -584,7 +585,8 @@ mod tests {
                 exp_date: None,
                 enabled: true,
             };
-            let provider = ProviderConfig::new_alias(&input, &alias, Arc::new(Default::default()), Arc::new(|_, _| {}));
+            let provider =
+                ProviderConfig::new_alias(&input, &alias, Arc::new(std::sync::RwLock::default()), Arc::new(|_, _| {}));
             let playback_input =
                 ConfigInput { url: alias.url, username: alias.username, password: alias.password, ..input.clone() };
             let sources = SourcesConfig { inputs: vec![Arc::new(playback_input.clone())], ..Default::default() };

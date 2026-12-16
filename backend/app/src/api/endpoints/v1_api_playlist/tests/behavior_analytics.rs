@@ -33,7 +33,7 @@ use tower::ServiceExt;
 
 struct Fixture {
     _dir: tempfile::TempDir,
-    _app_state: Arc<AppState>,
+    app_state: Arc<AppState>,
     router: Router,
     reader: String,
     epg_only: String,
@@ -169,7 +169,7 @@ async fn setup_fixture() -> Fixture {
 
     let router =
         v1_api_playlist_register_with_permissions(Router::new(), &app_state).with_state(Arc::clone(&app_state));
-    Fixture { _dir: dir, _app_state: app_state, router, reader, epg_only }
+    Fixture { _dir: dir, app_state, router, reader, epg_only }
 }
 
 impl Fixture {
@@ -227,10 +227,10 @@ async fn playlist_analytics_lists_all_targets_with_analytics_and_schedules() {
 async fn mixer_status_requires_playlist_read_and_does_not_select_another_target() {
     use shared::{model::MixerTargetDto, utils::HEADER_PLAYLIST_SCOPE_REVISION};
     let fixture = setup_fixture().await;
-    let mut sources = (*fixture._app_state.app_config.sources.load_full()).clone();
+    let mut sources = (*fixture.app_state.app_config.sources.load_full()).clone();
     sources.target_mixes.insert("target-beta".into(), MixerTargetDto::default());
     let revision = sources.playlist_update_scope().revision();
-    fixture._app_state.app_config.sources.store(Arc::new(sources));
+    fixture.app_state.app_config.sources.store(Arc::new(sources));
 
     let response = fixture.get("/playlist/analytics").await;
     assert_eq!(response.headers().get(HEADER_PLAYLIST_SCOPE_REVISION).unwrap(), revision.as_str());
@@ -262,10 +262,9 @@ async fn mixer_status_requires_playlist_read_and_does_not_select_another_target(
     assert_eq!(status["target_id"], 2);
     assert_eq!(status["channels"], serde_json::json!([]));
     assert_eq!(status["published_live_count"], serde_json::Value::Null);
-    assert_eq!(fixture._app_state.active_provider.get_provider_connections_count(), 0);
+    assert_eq!(fixture.app_state.active_provider.get_provider_connections_count(), 0);
     let beta_path =
-        crate::repository::get_target_storage_path(&fixture._app_state.app_config.config.load(), "target-beta")
-            .unwrap();
+        crate::repository::get_target_storage_path(&fixture.app_state.app_config.config.load(), "target-beta").unwrap();
     assert_eq!(std::fs::read_dir(beta_path).unwrap().count(), 0, "viewing status does not write a catalogue");
 }
 
@@ -278,7 +277,7 @@ async fn mixer_status_ranks_only_fresh_sustainable_origins_of_the_selected_mixer
     use tuliprox_core::MixerProbeMeasurement;
 
     let fixture = setup_fixture().await;
-    let state = &fixture._app_state;
+    let state = &fixture.app_state;
     let origin = |input: &str| MixerLiveCandidateDto { input: input.into(), stream_id: "007".into() };
     let candidates = ["in-a", "in-b", "in-c", "in-expired", "in-unknown"].map(origin);
     let mut sources = (*state.app_config.sources.load_full()).clone();
@@ -370,6 +369,7 @@ async fn mixer_status_ranks_only_fresh_sustainable_origins_of_the_selected_mixer
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn mixer_status_matches_only_the_selected_targets_saved_live_origin() {
     use crate::repository::{m3u_get_file_path_for_db, xtream_get_file_path, xtream_get_storage_path, BPlusTree};
     use shared::model::{
@@ -377,7 +377,7 @@ async fn mixer_status_matches_only_the_selected_targets_saved_live_origin() {
         PlaylistItemType, VirtualId, XtreamCluster, XtreamPlaylistItem,
     };
     let fixture = setup_fixture().await;
-    let state = &fixture._app_state;
+    let state = &fixture.app_state;
     let mut sources = (*state.app_config.sources.load_full()).clone();
     let origin = MixerLiveCandidateDto { input: "input-a".into(), stream_id: "007".into() };
     sources.sources[0].inputs = vec![origin.input.clone()];

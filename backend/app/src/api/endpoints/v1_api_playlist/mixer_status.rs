@@ -65,6 +65,7 @@ pub(super) async fn playlist_mixer_status(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(status)))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn channel_statuses(
     state: &AppState,
     sources: &Arc<tuliprox_core::model::SourcesConfig>,

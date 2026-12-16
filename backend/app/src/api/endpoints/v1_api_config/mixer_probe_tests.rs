@@ -166,12 +166,12 @@ impl ProbeFixture {
                 let first = seen_requests.fetch_add(1, Ordering::Relaxed) == 0;
                 let status = if first { first_status } else { followup_status };
                 async move {
-                    let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
-                    sender.send(range).unwrap();
                     const MEDIA: &[u8] = include_bytes!(concat!(
                         env!("CARGO_MANIFEST_DIR"),
                         "/../../test/fixtures/hls/channel_unavailable.ts"
                     ));
+                    let range = headers.get(header::RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
+                    sender.send(range).unwrap();
                     let body = if first && status.is_success() {
                         let chunks = futures::stream::iter([Ok::<_, std::convert::Infallible>(
                             bytes::Bytes::from_static(MEDIA),
@@ -302,9 +302,9 @@ async fn mixer_probe_uses_live_get_without_a_seek_range() {
         get(move |headers: axum::http::HeaderMap| {
             let sender = sender.clone();
             async move {
-                let seek = headers.contains_key(header::RANGE);
-                sender.send(seek).unwrap();
-                (if seek { StatusCode::RANGE_NOT_SATISFIABLE } else { StatusCode::OK }, "fixture")
+                let with_range = headers.contains_key(header::RANGE);
+                sender.send(with_range).unwrap();
+                (if with_range { StatusCode::RANGE_NOT_SATISFIABLE } else { StatusCode::OK }, "fixture")
             }
         }),
     );

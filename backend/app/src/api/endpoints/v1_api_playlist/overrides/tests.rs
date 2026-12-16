@@ -1406,7 +1406,7 @@ async fn mixer_saved_live_read_returns_empty_for_a_registered_input_without_a_ca
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["Content-Type"], cbor_type);
     let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
-    assert!(shared::utils::bin_deserialize::<Vec<UiPlaylistItem>>(&bytes).unwrap().is_empty());
+    assert_eq!(shared::utils::bin_deserialize::<Vec<UiPlaylistItem>>(&bytes).unwrap(), [] as [UiPlaylistItem; 0]);
     assert!(!fixture.input_storage(OTHER_INPUT).exists());
 
     let (status, _) = fixture
