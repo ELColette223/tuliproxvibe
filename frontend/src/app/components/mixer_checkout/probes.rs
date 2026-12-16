@@ -339,9 +339,7 @@ fn outcome(translate: &YewI18n, status: ProbeStatus, available: bool) -> Html {
     if let ProbeStatus::Ready(metrics) = status {
         return probe_metrics(translate, metrics);
     }
-    let message = if !available {
-        translate.t("MIXER_CHECKOUT.SAVE_WIRE_TO_TEST")
-    } else {
+    let message = if available {
         match status {
             ProbeStatus::Idle => translate.t("MIXER_CHECKOUT.PROBE_NOT_TESTED"),
             ProbeStatus::Queued => translate.t("MIXER_CHECKOUT.PROBE_QUEUED"),
@@ -349,6 +347,8 @@ fn outcome(translate: &YewI18n, status: ProbeStatus, available: bool) -> Html {
             ProbeStatus::Failed(failure) => failure_message(translate, failure),
             ProbeStatus::Ready(_) => unreachable!(),
         }
+    } else {
+        translate.t("MIXER_CHECKOUT.SAVE_WIRE_TO_TEST")
     };
     html! {
         <div class="tp__mixer-test__result">

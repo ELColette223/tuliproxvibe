@@ -93,7 +93,7 @@ pub(super) fn CatalogRows(props: &CatalogRowsProps) -> Html {
     {
         let viewport = viewport.setter();
         let viewport_ref = viewport_ref.clone();
-        use_effect_with((), move |_| {
+        use_effect_with((), move |()| {
             let element = viewport_ref.cast::<HtmlElement>();
             let update = {
                 let element = element.clone();

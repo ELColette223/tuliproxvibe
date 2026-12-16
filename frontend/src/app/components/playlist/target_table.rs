@@ -281,7 +281,7 @@ mod tests {
         remove_target_and_mixer_wires(&mut config, "Remove");
         assert_eq!(config.sources.len(), 1);
         assert_eq!(config.sources[0].source_key, "mix");
-        assert!(config.sources[0].mixers[0].targets.is_empty());
+        assert_eq!(config.sources[0].mixers[0].targets, [] as [std::string::String; 0]);
         config.prepare(false, None, None).expect("removing the Target leaves only the valid empty Mixer");
     }
 

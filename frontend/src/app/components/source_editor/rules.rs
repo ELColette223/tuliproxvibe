@@ -10,6 +10,7 @@ use crate::app::components::{Block, BlockType, Connection};
 ///   - 1x `OutputXtream`
 ///   - 1x `OutputHdhomerun`
 ///   - up to 4x `OutputStrm`
+///
 /// A Mixer saved by the previous format keeps its block between Xtream Inputs and Targets.
 pub fn can_connect(from_block: &Block, to_block: &Block, connections: &[Connection], blocks: &[Block]) -> bool {
     // Prevent self-connection

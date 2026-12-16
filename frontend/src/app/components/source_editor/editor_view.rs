@@ -614,7 +614,9 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
                     draft_id: format!("{}:{}", base.sources.sources[source_index].source_key, mixer.name),
                 },
             ));
-            let input_refs = if !mixer.has_explicit_input_wiring() {
+            let input_refs = if mixer.has_explicit_input_wiring() {
+                mixer.input_refs.clone()
+            } else {
                 base.sources.sources[source_index]
                     .inputs
                     .iter()
@@ -623,8 +625,6 @@ fn load_editor_graph(base: Rc<AppConfigDto>) -> EditorState {
                         input_name: name.clone(),
                     })
                     .collect::<Vec<_>>()
-            } else {
-                mixer.input_refs.clone()
             };
             mixer_input_edges.extend(input_refs.into_iter().map(|input_ref| (mixer_id, input_ref)));
             mixer_target_edges.extend(mixer.targets.iter().cloned().map(|target_name| (mixer_id, target_name)));
@@ -3405,7 +3405,7 @@ mod tests {
         assert!(editor.apply_block_form(token, instance.clone()));
         let BlockInstance::Target(target) = &instance else { panic!("Target") };
         assert_eq!(target.name, "Saved Mix", "a saved Target keeps its name; only its mix changes");
-        assert!(target.mix.as_ref().unwrap().live.is_empty());
+        assert_eq!(target.mix.as_ref().unwrap().live, [] as [shared::model::MixerLiveChannelDto; 0]);
     }
 
     #[test]
@@ -4152,17 +4152,17 @@ mod tests {
         let mixer = state.next_id;
         state.blocks.push(create_block(mixer, BlockType::Mixer, create_instance(&BlockSpec::of(BlockType::Mixer))));
         let selection = mixer_checkout_selection(&state, mixer).expect("open an empty Mixer");
-        assert!(selection.connected_inputs.is_empty());
+        assert_eq!(selection.connected_inputs, [] as [std::sync::Arc<str>; 0]);
         assert!(state.loaded_config.as_ref().unwrap().sources.sources.is_empty(), "opening does not create a Source");
         let reviewed = MixerDto { name: "Mix in progress".into(), ..selection.initial_mixer };
         let payload = canvas_save_with_mixer(&state, &selection.draft_id, &reviewed).unwrap();
         validate_canvas_sources(&payload, None).unwrap();
-        assert!(payload.inputs.is_empty());
+        assert_eq!(payload.inputs, [] as [shared::model::ConfigInputDto; 0]);
         let [source] = payload.sources.as_slice() else { panic!("one Mixer-only Source") };
-        assert!(!source.source_key.is_empty());
+        assert_ne!(source.source_key, "");
         assert!(source.inputs.is_empty() && source.targets.is_empty());
         let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: payload.clone(), ..Default::default() }));
-        assert!(reloaded.connections.is_empty());
+        assert_eq!(reloaded.connections, [] as [Connection; 0]);
         assert_eq!(editor_state_to_sources_config(&reloaded).unwrap(), payload);
     }
 
@@ -4246,7 +4246,7 @@ mod tests {
         let record =
             saved.sources.iter().find(|source| source.source_key == definition.input_refs[0].source_key).unwrap();
         assert_eq!(record.source_key, "source-one");
-        assert!(record.targets.is_empty());
+        assert_eq!(record.targets, [] as [shared::model::ConfigTargetDto; 0]);
         assert_eq!(record.inputs, [std::sync::Arc::<str>::from("one")]);
         assert_eq!(definition.targets, ["TV"]);
         let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved.clone(), ..Default::default() }));
@@ -4260,15 +4260,18 @@ mod tests {
         base.sources[1].source_key = "other".into();
         let mut state = load_editor_graph(Rc::new(AppConfigDto { sources: base, ..Default::default() }));
         let mixer = state.blocks.iter().find(|block| block.block_type.is_mixer()).unwrap().id;
-        assert!(!mixer_wired_inputs(&state, mixer).is_empty());
+        assert_ne!(mixer_wired_inputs(&state, mixer), [] as [std::string::String; 0]);
         state.connections.retain(|edge| edge.to != mixer);
         let saved = editor_state_to_sources_config(&state).unwrap();
         assert!(saved.sources[0].mixers[0].has_explicit_input_wiring());
-        assert!(saved.sources[0].mixers[0].input_refs.is_empty());
+        assert_eq!(saved.sources[0].mixers[0].input_refs, [] as [shared::model::MixerInputRefDto; 0]);
         let reloaded = load_editor_graph(Rc::new(AppConfigDto { sources: saved, ..Default::default() }));
         let mixer = reloaded.blocks.iter().find(|block| block.block_type.is_mixer()).unwrap().id;
-        assert!(mixer_wired_inputs(&reloaded, mixer).is_empty());
-        assert!(mixer_checkout_selection(&reloaded, mixer).unwrap().connected_inputs.is_empty());
+        assert_eq!(mixer_wired_inputs(&reloaded, mixer), [] as [std::string::String; 0]);
+        assert_eq!(
+            mixer_checkout_selection(&reloaded, mixer).unwrap().connected_inputs,
+            [] as [std::sync::Arc<str>; 0]
+        );
     }
 
     #[test]
@@ -4288,7 +4291,7 @@ mod tests {
         assert_eq!(original.mixers[0].targets, ["plain"]);
         let mixed =
             saved.sources.iter().find(|source| source.targets.iter().any(|target| target.name == "plain")).unwrap();
-        assert!(mixed.inputs.is_empty());
+        assert_eq!(mixed.inputs, [] as [std::sync::Arc<str>; 0]);
         assert_eq!(mixed.targets[0].id, 2);
     }
 

@@ -381,7 +381,7 @@ fn Checkout(props: &CheckoutProps) -> Html {
     // A Mixer Target keeps the ordinary Target form for its name, filter, sort and mapping.
     let open_target_options = props.target_block.map(|block_id| {
         let source_editor = source_editor.clone();
-        Callback::from(move |_: ()| {
+        Callback::from(move |(): ()| {
             if let Some(editor) = &source_editor {
                 editor.close_source_mixer.emit(());
                 editor.open_target_options.emit(block_id);

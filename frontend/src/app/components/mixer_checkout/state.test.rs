@@ -142,7 +142,7 @@ fn mixer_checkout_origin_toggles_target_the_rendered_channel_and_preserve_order(
     let (sports, _) = state.active_channel().unwrap();
     assert_ne!(news, sports);
     state.edit(Edit::SetCandidate(news, first.generation, local.clone(), false)).unwrap();
-    assert!(state.active_channel().unwrap().1.candidates.is_empty());
+    assert_eq!(state.active_channel().unwrap().1.candidates, [] as [shared::model::MixerLiveCandidateDto; 0]);
     state.edit(Edit::SetCandidate(sports, first.generation, local.clone(), true)).unwrap();
     state.edit(Edit::SelectChannel(news)).unwrap();
     assert_eq!(state.active_channel().unwrap().1.candidates, [local, fallback]);
@@ -203,7 +203,7 @@ fn mixer_checkout_opens_saved_catalogs_without_a_search_and_resumes_browsing() {
     state.open_catalogs();
     let requests = state.queue_requested_catalogs(&names, |_| true);
     assert_eq!(requests.len(), 4);
-    assert!(state.catalog_query().is_empty());
+    assert_eq!(state.catalog_query(), "");
     assert!(state.queue_requested_catalogs(&names, |_| true).is_empty());
     state.navigate(Navigation::Open(MixerCheckoutStep::Test)).unwrap();
     assert!(!state.start_catalog_request(&requests[3]));
@@ -471,7 +471,7 @@ fn mixer_checkout_rejects_old_input_and_source_responses_even_when_reselecting_t
     state.edit(Edit::AddChannel).unwrap();
     add_origin(&mut state, &first, "current");
     add_origin(&mut state, &current, "stale");
-    assert!(state.draft().unwrap().mixer().live[0].candidates.is_empty());
+    assert_eq!(state.draft().unwrap().mixer().live[0].candidates, [] as [shared::model::MixerLiveCandidateDto; 0]);
     add_origin(&mut state, &current, "current");
     assert_eq!(state.draft().unwrap().mixer().live[0].candidates[0].stream_id.as_ref(), "current");
     state.select_source(None, &sources);
