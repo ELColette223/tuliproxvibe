@@ -1414,9 +1414,9 @@ server-resolved candidate. They start at the same admitted URL and share the bou
 (`backend/core/src/mixer_probe/transport.rs`). The caller owns provider admission, cache lifetime and the effective
 proxy policy. Both reads request identity encoding and apply their byte limits locally without a seek range. The
 separate metadata read feeds the bounded bytes to a pipe-only ffprobe with a media-format allowlist. A positive total
-or estimated media bitrate becomes the required bitrate for bandwidth-first QoS classification. A fresh cache hit skips bandwidth measurement but still reads metadata; a failed
-metadata read does not invalidate a successful bandwidth sample. Metadata is not cached and this test does not run
-automatically.
+or estimated media bitrate becomes the required bitrate for bandwidth-first QoS classification. A fresh cache hit skips
+bandwidth measurement but still reads metadata; a failed metadata read does not invalidate a successful bandwidth sample.
+Metadata is not cached and this test does not run automatically.
 
 `MixerHttpProbe::test_candidate_shared` offers the same staged test with an instance-owned `MixerSharedProbeCache`
 (`backend/core/src/mixer_probe/shared_cache.rs`). The caller sets a nonzero entry capacity and fixed monotonic TTL.
