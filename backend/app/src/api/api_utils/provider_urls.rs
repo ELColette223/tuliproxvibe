@@ -15,7 +15,29 @@ pub fn get_stream_alternative_url(
     input: &ConfigInput,
     alias_input: &Arc<ProviderConfig>,
 ) -> Option<String> {
-    let (source_base_url, source_username, source_password) = input.get_matched_config_by_url(stream_url)?;
+    let (source_base_url, source_username, source_password) =
+        if input.mirror_urls.is_empty() && input.mirror_account_names.is_empty() {
+            input.get_matched_config_by_url(stream_url)?
+        } else {
+            let root = std::iter::once((input.name.as_ref(), &input.url, &input.username, &input.password));
+            let alternatives = input
+                .aliases
+                .iter()
+                .flatten()
+                .map(|account| (account.name.as_ref(), &account.url, &account.username, &account.password));
+            root.chain(alternatives).find_map(|(name, base, username, password)| {
+                let info =
+                    crate::model::InputUserInfo::new(input.input_type, username.as_deref(), password.as_deref(), base)?;
+                if !stream_url_account_matches(stream_url, &info) {
+                    return None;
+                }
+                let matched_base = std::iter::once(base)
+                    .chain(input.account_mirror_urls(name))
+                    .filter(|base| stream_url_base_matches(stream_url, base.trim_end_matches('/')))
+                    .max_by_key(|base| base.len())?;
+                Some((matched_base.trim_end_matches('/'), username.as_ref(), password.as_ref()))
+            })?
+        };
     let alt_input_user_info = alias_input.get_user_info()?;
 
     let modified = stream_url.replacen(source_base_url, &alt_input_user_info.base_url, 1);

@@ -1011,6 +1011,7 @@ impl GroupPlaybackEnvBuilder {
                 dns: None,
                 current_url_index: std::sync::atomic::AtomicUsize::new(0),
                 dns_cache: Arc::default(),
+                transport_mirrors: false,
             };
             let input = Arc::new(ConfigInput {
                 id: u16::try_from(config_inputs.len()).unwrap_or(0) + 1,

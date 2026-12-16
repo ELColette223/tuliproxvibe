@@ -197,6 +197,8 @@ pub struct ConfigProvider {
     pub current_url_index: AtomicUsize,
     pub dns: Option<ProviderDnsConfig>,
     pub dns_cache: Arc<ProviderDnsCache>,
+    /// An input's HTTP(S) mirror bases, not a global provider profile.
+    pub transport_mirrors: bool,
 }
 
 impl Clone for ConfigProvider {
@@ -208,6 +210,7 @@ impl Clone for ConfigProvider {
             current_url_index: AtomicUsize::new(self.current_url_index.load(Ordering::Relaxed)),
             dns: self.dns.clone(),
             dns_cache: Arc::clone(&self.dns_cache),
+            transport_mirrors: self.transport_mirrors,
         }
     }
 }
@@ -224,11 +227,54 @@ impl From<&ConfigProviderDto> for ConfigProvider {
             current_url_index: AtomicUsize::new(0),
             dns: dns_cfg,
             dns_cache,
+            transport_mirrors: false,
         }
     }
 }
 
 impl ConfigProvider {
+    pub fn for_transport_mirrors(name: Arc<str>, primary: &str, mirrors: &[String]) -> Option<Arc<Self>> {
+        if mirrors.is_empty() {
+            return None;
+        }
+        let urls = std::iter::once(primary).chain(mirrors.iter().map(String::as_str)).map(Arc::from).collect();
+        Some(Arc::new(Self {
+            name,
+            urls,
+            provider_url_selection_policy: ProviderUrlSelectionPolicy::RestartFromFirst,
+            current_url_index: AtomicUsize::new(0),
+            dns: None,
+            dns_cache: Arc::default(),
+            transport_mirrors: true,
+        }))
+    }
+
+    /// Match a configured HTTP base on parsed origin and a complete path segment.
+    pub fn mirror_request_url(&self, request: &url::Url, to_index: usize) -> Option<url::Url> {
+        if !self.transport_mirrors || !matches!(request.scheme(), "http" | "https") {
+            return None;
+        }
+        let suffix = self
+            .urls
+            .iter()
+            .filter_map(|base| {
+                let base = url::Url::parse(base).ok()?;
+                if request.origin() != base.origin() {
+                    return None;
+                }
+                let path = base.path().trim_end_matches('/');
+                let suffix = request.path().strip_prefix(path)?;
+                (suffix.is_empty() || suffix.starts_with('/')).then_some((path.len(), suffix))
+            })
+            .max_by_key(|(path_len, _)| *path_len)?
+            .1;
+        let mut target = url::Url::parse(self.urls.get(to_index)?).ok()?;
+        let path = format!("{}{suffix}", target.path().trim_end_matches('/'));
+        target.set_path(&path);
+        target.set_query(request.query());
+        Some(target)
+    }
+
     /// Gets the current URL from the provider
     pub fn get_current_url(&self) -> Option<&Arc<str>> {
         let len = self.urls.len();
@@ -1038,6 +1084,28 @@ mod tests {
                 "extra-b.example.net".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn transport_mirrors_preserve_request_suffix_and_reject_foreign_bases() {
+        let profile = ConfigProvider::for_transport_mirrors(
+            "root".into(),
+            "https://main.example.invalid/panel",
+            &["https://backup.example.invalid:8443/base".to_owned()],
+        )
+        .expect("two authorized endpoints");
+        let primary = url::Url::parse("https://main.example.invalid/panel/live/a%20b/fixture/1.ts?token=sample")
+            .expect("primary request");
+        let backup = profile.mirror_request_url(&primary, 1).expect("backup request");
+        assert_eq!(backup.as_str(), "https://backup.example.invalid:8443/base/live/a%20b/fixture/1.ts?token=sample");
+        assert_eq!(profile.mirror_request_url(&backup, 0), Some(primary));
+        for foreign in [
+            "https://main.example.invalid/panel-foreign/live/1.ts",
+            "https://main.example.invalid.evil.invalid/panel/live/1.ts",
+        ] {
+            let url = url::Url::parse(foreign).expect("foreign request");
+            assert_eq!(profile.mirror_request_url(&url, 1), None);
+        }
     }
 
     #[test]

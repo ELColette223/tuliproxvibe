@@ -311,6 +311,9 @@ Replace `my-xtream` with the configured input name. Update the input before prev
 
 ### Test a Mixer Live candidate
 
+An authorized Xtream mirror can serve the probe after a primary opening failure. It does not change the
+request’s logical Input or stream identity; the response does not disclose the mirror address.
+
 `POST /api/v1/config/mixer/probe` requires bearer authentication and `source.write`. Send the current
 `X-Tuliprox-Playlist-Scope-Revision` value from the config response as `If-Match`. The JSON body accepts only the
 zero-based `source_index`, exact `input` name, and frozen `stream_id` string from the stored Live catalog. The Source at

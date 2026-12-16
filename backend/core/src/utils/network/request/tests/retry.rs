@@ -27,6 +27,54 @@ fn content_coding_prefix_read_error_is_retryable_but_unsupported_coding_is_not()
 }
 
 #[tokio::test]
+async fn transport_mirrors_retry_connection_failure_but_not_http_status() {
+    use crate::utils::request::RequestFetchOptions;
+
+    let (addr, requests, handle) =
+        start_recording_http_server(vec![response_with_body("200 OK", "mirror")]).await.expect("mirror should start");
+    let primary = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("reserve unused port");
+    let primary_base = format!("http://{}", primary.local_addr().expect("address"));
+    drop(primary);
+    let mirror = format!("http://{addr}");
+    let profile =
+        ConfigProvider::for_transport_mirrors("mirror-test".into(), &primary_base, std::slice::from_ref(&mirror));
+    let url = Url::parse(&format!("{primary_base}/player_api.php?username=fixture")).expect("primary URL");
+    let response = send_input_with_retry_and_provider_policy_with_options_result(
+        &test_retry_config(1),
+        &make_epg_test_client(),
+        &test_input_source(url.to_string(), profile),
+        None,
+        &url,
+        RequestFetchOptions::with_attempt_idle_timeout(Duration::from_secs(2)),
+    )
+    .await
+    .expect("mirror should answer");
+    assert_eq!(response.provider_url_index, Some(1));
+    assert_eq!(requests.lock().await.len(), 1);
+    handle.abort();
+
+    let (addr, _, handle) = start_recording_http_server(vec![response_with_body("429 Too Many Requests", "limit")])
+        .await
+        .expect("primary should start");
+    let primary_base = format!("http://{addr}");
+    let profile = ConfigProvider::for_transport_mirrors("mirror-test".into(), &primary_base, &[mirror]);
+    let url = Url::parse(&primary_base).expect("primary URL");
+    let response = send_input_with_retry_and_provider_policy_with_options_result(
+        &test_retry_config(1),
+        &make_epg_test_client(),
+        &test_input_source(url.to_string(), profile),
+        None,
+        &url,
+        RequestFetchOptions::default(),
+    )
+    .await
+    .expect("primary status should be returned");
+    assert_eq!(response.response.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.provider_url_index, Some(0));
+    handle.abort();
+}
+
+#[tokio::test]
 async fn content_coding_identity_is_reapplied_for_retry() {
     let responses = vec![response_with_body("500 Internal Server Error", ""), response_with_body("200 OK", "ok")];
     let (addr, requests, handle) = start_recording_http_server(responses).await.expect("recording origin should start");

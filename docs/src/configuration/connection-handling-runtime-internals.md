@@ -52,6 +52,9 @@ The current code path behaves roughly like this:
 
 ## Mixer probe provider admission (internal)
 
+For Xtream URL aliases, the probe keeps one reservation while trying the authorized primary and mirror hosts.
+The HTTP sample cache distinguishes endpoints; the retained result identifies the Input and stream, not a host.
+
 `MixerProbeAdmission::acquire(manager, input)` reserves one free slot in the supplied root input's lineup. It uses the
 existing provider manager without grace, preemption, or a playback lease. The actual allocated account must match an
 eligible root or alias in `input` by name and account fingerprint. `IneligibleInput` means the input is disabled or has

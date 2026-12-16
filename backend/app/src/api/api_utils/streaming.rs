@@ -410,7 +410,11 @@ pub(super) async fn create_stream_response_details(
                             provider_stream_factory_options.apply_user_agent_stream_index(stream_index);
                         }
 
-                        let provider_config = input.get_resolve_provider(url.as_ref());
+                        let provider_config = input.get_resolve_provider(url.as_ref()).or_else(|| {
+                            let account =
+                                streaming_strategy.provider_handle.as_ref()?.handle()?.allocation.provider()?;
+                            input.transport_mirrors_for_account(&account.name, &url)
+                        });
                         provider_stream_factory_options.set_provider(provider_config);
                         provider_stream_factory_options.apply_input_options(input);
 

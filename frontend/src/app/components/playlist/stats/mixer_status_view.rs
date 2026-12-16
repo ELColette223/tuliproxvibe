@@ -296,6 +296,7 @@ fn origin_view(
         <li key={index}>
             <div class="tp__mixer-status__identity">
                 <strong>{origin.input.as_str()}</strong>
+                if let Some(url) = &origin.primary_url { <small>{url.as_str()}</small> }
                 <small>{t_fmt(translate, "MIXER_STATUS.ORIGIN_ID", &[("position", &(index + 1).to_string()), ("id", &origin.stream_id)])}</small>
                 if published { <small>{translate.t("MIXER_STATUS.PUBLISHED_ORIGIN")}</small> }
                 if recommended { <small>{translate.t("MIXER_STATUS.PREFERRED")}</small> }

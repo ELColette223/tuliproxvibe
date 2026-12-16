@@ -39,6 +39,36 @@ fn config_input_alias_serialization_preserves_empty_and_missing_lists() {
 }
 
 #[test]
+fn xtream_mirrors_and_accounts_round_trip_without_creating_mirror_slots() {
+    let yaml = "name: sports\nurl: https://main.example.invalid\nusername: root\npassword: fixture\naliases:\n  - https://mirror.example.invalid/\naccounts:\n  - username: spare\n    password: fixture\n  - username: backup\n    password: fixture\n    max_connections: 3\n";
+    let mut input: ConfigInputDto = serde_saphyr::from_str(yaml).expect("parse mirror and account lists");
+    assert_eq!(input.prepare(5, false, &HashSet::new(), None).expect("prepare"), 8);
+    assert_eq!(input.mirror_urls(), ["https://mirror.example.invalid"]);
+    let accounts: Vec<_> = input.additional_accounts().collect();
+    assert_eq!(accounts.len(), 2);
+    assert_eq!((accounts[0].id, accounts[0].max_connections), (7, 1));
+    assert_eq!((accounts[1].id, accounts[1].max_connections), (8, 3));
+    let serialized = serde_saphyr::to_string(&input).expect("serialize input");
+    assert_eq!(serde_saphyr::from_str::<ConfigInputDto>(&serialized).expect("round-trip"), input);
+}
+
+#[test]
+fn xtream_migration_keeps_original_account_route_and_metadata() {
+    let yaml = "name: sports\nurl: https://main.example.invalid\nusername: root\npassword: fixture\naliases:\n  - name: old-spare\n    url: https://old.example.invalid\n    username: spare\n    password: fixture\n    max_connections: 0\n    priority: 2\n    exp_date: 1900000000\n    enabled: false\n";
+    let mut input: ConfigInputDto = serde_saphyr::from_str(yaml).expect("parse legacy aliases");
+    input.prepare(0, false, &HashSet::new(), None).expect("prepare legacy input");
+    let before: Vec<_> = input.additional_accounts().collect();
+    input.migrate_legacy_accounts();
+    let saved = serde_saphyr::to_string(&input).expect("serialize migrated input");
+    assert!(saved.contains("accounts:"));
+    assert!(!saved.contains("aliases:"));
+    let mut input: ConfigInputDto = serde_saphyr::from_str(&saved).expect("parse migrated input");
+    input.prepare(0, false, &HashSet::new(), None).expect("prepare migrated input");
+    assert!(input.primary_account_only);
+    assert_eq!(input.additional_accounts().collect::<Vec<_>>(), before);
+}
+
+#[test]
 fn test_epg_url_from_explicit_main_credentials() {
     let mut dto = create_test_dto();
     // Hier testen wir auch gleich mit, ob der Trailing Slash sauber entfernt wird!

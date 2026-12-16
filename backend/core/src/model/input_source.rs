@@ -63,7 +63,13 @@ impl From<&ConfigInput> for InputSource {
         Self {
             name: input.name.clone(),
             url: input.url.clone(),
-            provider: input.get_resolve_provider(&input.url),
+            provider: input.get_resolve_provider(&input.url).or_else(|| {
+                ConfigProvider::for_transport_mirrors(
+                    Arc::clone(&input.name),
+                    &input.url,
+                    input.account_mirror_urls(&input.name),
+                )
+            }),
             username: input.username.clone(),
             password: input.password.clone(),
             method: input.method,

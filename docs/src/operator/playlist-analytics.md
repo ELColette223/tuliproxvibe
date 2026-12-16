@@ -92,6 +92,7 @@ named `mix` does not. **Back to stats** returns to the same selected Target.
 
 - The channel list follows the configured Live mix. Filter by channel, category, or Input, and expand a row for each
   origin's configured priority, exact stream ID, last test, bandwidth and bitrate in Mbps, and time to first byte in ms.
+  The address shown is the configured primary origin, even when the last test used an authorized URL alias.
 - **Published** means the saved Xtream catalogue (or M3U if the Target has no Xtream output) has a matching Live row
   with the same name and exact Input/stream ID. This is not proof that a client is playing it. A missing, unreadable,
   or unsupported catalogue is shown separately. With no configured Live mix, the view shows the saved Live count if
@@ -165,7 +166,8 @@ The read-only, `no-store` response contains `target_id`, `target_name`, `enabled
 Rates are in bits/s, latency is in ms, and wall timestamps are Unix milliseconds. `valid_for_ms` is the remaining
 monotonic lifetime when the response is generated; zero means the retained test is expired. `recommended_origin`
 and `published_origin` are zero-based indexes into that channel's `origins` array or `null`. An eligible measurement
-has a one-based `rank`. No upstream URLs, credentials, or provider response bodies are included.
+has a one-based `rank`. An origin can include `primary_url` (scheme, host and port from the Input). The response
+never includes the tested mirror URL, credentials, or provider response bodies.
 
 Returns `404` for an unknown or non-Mixer Target, `428` without `If-Match`, and `412` if the scope is stale or Sources
 change during the read. `503` means the bounded catalogue scan is busy; retry the request. This route does not run

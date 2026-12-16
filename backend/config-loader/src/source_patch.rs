@@ -37,8 +37,52 @@ pub struct PatchInput {
     pub max_connections: Option<serde_saphyr::Spanned<u16>>,
     #[serde(default)]
     pub panel_api: Option<serde_saphyr::Spanned<PatchPanelApi>>,
-    #[serde(default)]
-    pub aliases: Option<serde_saphyr::Spanned<Vec<serde_saphyr::Spanned<PatchAlias>>>>,
+    #[serde(default, deserialize_with = "deserialize_patch_aliases")]
+    pub aliases: Option<SpannedAliasList>,
+}
+
+type SpannedAliasList = serde_saphyr::Spanned<Vec<serde_saphyr::Spanned<PatchAlias>>>;
+
+fn deserialize_patch_aliases<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<SpannedAliasList>, D::Error> {
+    // Keep serde_saphyr's spans around legacy mappings; mirror strings are not account patch targets.
+    enum Entry {
+        Account(Box<PatchAlias>),
+        Mirror,
+    }
+    impl<'de> Deserialize<'de> for Entry {
+        fn deserialize<T: serde::Deserializer<'de>>(deserializer: T) -> Result<Self, T::Error> {
+            struct EntryVisitor;
+            impl<'de> serde::de::Visitor<'de> for EntryVisitor {
+                type Value = Entry;
+
+                fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    formatter.write_str("a legacy alias mapping or mirror URL")
+                }
+
+                fn visit_str<E: serde::de::Error>(self, _value: &str) -> Result<Entry, E> { Ok(Entry::Mirror) }
+
+                fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<Entry, M::Error> {
+                    Box::<PatchAlias>::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                        .map(Entry::Account)
+                }
+            }
+            deserializer.deserialize_any(EntryVisitor)
+        }
+    }
+    let aliases = Option::<serde_saphyr::Spanned<Vec<serde_saphyr::Spanned<Entry>>>>::deserialize(deserializer)?;
+    let Some(aliases) = aliases else { return Ok(None) };
+    let mut accounts = Vec::with_capacity(aliases.value.len());
+    for entry in aliases.value {
+        match entry.value {
+            Entry::Account(value) => {
+                accounts.push(serde_saphyr::Spanned::new(*value, entry.referenced, entry.defined));
+            }
+            Entry::Mirror => return Ok(None),
+        }
+    }
+    Ok(Some(serde_saphyr::Spanned { value: accounts, defined: aliases.defined, referenced: aliases.referenced }))
 }
 
 #[derive(Debug, Deserialize)]

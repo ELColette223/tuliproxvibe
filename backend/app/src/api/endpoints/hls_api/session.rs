@@ -369,10 +369,12 @@ pub(super) fn hls_url_failover_provider_for_origin_context(
     raw_request_url: &str,
     session_entry_url: &str,
     fetch_url: &str,
+    account_name: &str,
 ) -> Option<Arc<ConfigProvider>> {
     hls_url_failover_provider_for_origin_url(input, session_entry_url)
         .or_else(|| hls_url_failover_provider_for_origin_url(input, raw_request_url))
         .or_else(|| hls_url_failover_provider_for_origin_url(input, fetch_url))
+        .or_else(|| input.transport_mirrors_for_account(account_name, &url::Url::parse(fetch_url).ok()?))
 }
 
 pub(super) struct PreparedHlsOriginRuntime {
@@ -414,10 +416,11 @@ pub(super) fn effective_hls_url_failover_provider_for_fetch_url(
     prepared_url_failover_provider: Option<Arc<ConfigProvider>>,
     origin_url_failover_provider: Option<Arc<ConfigProvider>>,
 ) -> Option<Arc<ConfigProvider>> {
-    if !fetch_url.starts_with(PROVIDER_SCHEME_PREFIX) {
-        return None;
+    if fetch_url.starts_with(PROVIDER_SCHEME_PREFIX) {
+        return prepared_url_failover_provider.or(origin_url_failover_provider);
     }
-    prepared_url_failover_provider.or(origin_url_failover_provider)
+    let url = url::Url::parse(fetch_url).ok()?;
+    prepared_url_failover_provider.filter(|provider| provider.mirror_request_url(&url, 0).is_some())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -766,6 +769,7 @@ pub(super) async fn prepare_hls_origin_runtime_with_new_account(
             raw_request_url,
             session_entry_url,
             &fetch_url,
+            &provider_config.name,
         ),
         runtime_provider_config: Some(provider_config),
         fetch_url,
@@ -819,6 +823,7 @@ pub(super) async fn prepared_hls_origin_runtime_for_known_binding(
             raw_request_url,
             session_entry_url,
             &fetch_url,
+            &binding.account_name,
         ),
         fetch_url,
         binding_to_publish: None,
@@ -1087,6 +1092,7 @@ pub(super) async fn prepare_hls_origin_policy_preempt_runtime(
             raw_request_url,
             session_entry_url,
             &fetch_url,
+            &provider_config.name,
         ),
         runtime_provider_config: Some(provider_config),
         fetch_url,
@@ -1293,6 +1299,7 @@ pub(super) async fn prepare_hls_speculative_origin_runtime(
             raw_request_url,
             session_entry_url,
             &fetch_url,
+            &provider_config.name,
         ),
         runtime_provider_config: Some(provider_config),
         fetch_url,

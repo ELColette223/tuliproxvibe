@@ -261,6 +261,7 @@ fn hls_runtime_origin_fetch_url_uses_selected_provider_account() {
         "provider://demo/live/source-user/source-pass/12345.m3u8",
         "provider://demo/live/source-user/source-pass/12345.m3u8",
         &provider_scheme_fetch_url,
+        &provider.name,
     )
     .expect("provider failover context");
     assert_eq!(failover_context.name.as_ref(), "demo");

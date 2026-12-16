@@ -26,6 +26,8 @@ struct Account {
     password: String,
     exp_date: Option<i64>,
     panel: Arc<str>,
+    discover_limit: bool,
+    mirrors: Option<Arc<crate::model::ConfigProvider>>,
 }
 
 impl Account {
@@ -111,7 +113,7 @@ async fn fetch_due_accounts(
         let last_attempt = state.last_attempt.get(&key).copied();
         let probe_requested = app_state.active_provider.is_account_probe_requested(&account.name);
         if !is_expiry_refresh_due(account.exp_date, last_refresh, last_attempt, now) {
-            if !probe_requested {
+            if !probe_requested && !account.discover_limit {
                 continue;
             }
             if !is_probe_due(last_refresh, last_attempt, now) {
@@ -280,6 +282,12 @@ fn collect_accounts(app_state: &AppState) -> Vec<Account> {
                     username: username.clone(),
                     password: password.clone(),
                     exp_date: input.exp_date,
+                    discover_limit: false,
+                    mirrors: crate::model::ConfigProvider::for_transport_mirrors(
+                        Arc::clone(&input.name),
+                        &input.url,
+                        input.account_mirror_urls(&input.name),
+                    ),
                     panel: Arc::clone(&panel),
                 })
             });
@@ -295,6 +303,12 @@ fn collect_accounts(app_state: &AppState) -> Vec<Account> {
                             username: username.clone(),
                             password: password.clone(),
                             exp_date: alias.exp_date,
+                            discover_limit: input.dynamic_account_names.contains(&alias.name),
+                            mirrors: crate::model::ConfigProvider::for_transport_mirrors(
+                                Arc::clone(&input.name),
+                                &alias.url,
+                                input.account_mirror_urls(&alias.name),
+                            ),
                             panel: Arc::clone(&panel),
                         })
                     })
@@ -352,15 +366,23 @@ fn classify_response_status(status: reqwest::StatusCode) -> Result<(), FetchErro
 
 async fn fetch_expiry_date(app_state: &AppState, account: &Account, url: &str) -> Result<i64, FetchError> {
     let client = app_state.http_clients.default.load();
-    let response = client
-        .get(url)
-        .headers(request::get_request_headers(Some(&account.headers), None, None, None))
-        .send()
+    let url = url::Url::parse(url).map_err(|_| FetchError::Account)?;
+    let headers = request::get_request_headers(Some(&account.headers), None, None, None);
+    let response = if let Some(mirrors) = &account.mirrors {
+        request::send_with_retry_and_provider_policy_with_options(
+            &app_state.app_config,
+            &url,
+            Some(mirrors),
+            false,
+            false,
+            request::RequestFetchOptions::default(),
+            |url| client.get(url.clone()).headers(headers.clone()),
+        )
         .await
-        .map_err(|err| {
-            debug!("Xtream expiry request failed: {err}");
-            FetchError::Panel
-        })?;
+        .map_err(|_| FetchError::Panel)?
+    } else {
+        client.get(url).headers(headers).send().await.map_err(|_| FetchError::Panel)?
+    };
     if let Err(err) = classify_response_status(response.status()) {
         debug!("Xtream expiry request returned {}", response.status());
         return Err(err);
@@ -372,6 +394,19 @@ async fn fetch_expiry_date(app_state: &AppState, account: &Account, url: &str) -
     let status =
         value.pointer("/user_info/status").and_then(serde_json::Value::as_str).and_then(|status| status.parse().ok());
     let exp_date = parse_expiry_date(&value).ok();
+    if account.discover_limit {
+        let limit = value
+            .pointer("/user_info/max_connections")
+            .and_then(shared::utils::get_i64_from_serde_value)
+            .and_then(|limit| u16::try_from(limit).ok())
+            .filter(|limit| *limit > 0);
+        if let (Some(limit), Some(provider)) = (limit, app_state.active_provider.find_provider_config(&account.name)) {
+            if provider.update_discovered_limit(account.identity(), limit) {
+                app_state.active_provider.provider_capacity_notify(&account.name).notify_waiters();
+                app_state.active_provider.provider_capacity_notify(&account.input_name).notify_waiters();
+            }
+        }
+    }
     if status.is_some() || exp_date.is_some() {
         let _ = app_state.active_provider.observe_account(crate::model::ProviderAccountObservation {
             name: Arc::clone(&account.name),
@@ -518,6 +553,8 @@ mod tests {
             password: password.to_string(),
             exp_date: None,
             panel: Arc::from("http://panel.example"),
+            discover_limit: false,
+            mirrors: None,
         }
     }
 

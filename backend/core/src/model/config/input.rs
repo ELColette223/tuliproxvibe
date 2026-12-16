@@ -328,6 +328,7 @@ impl From<&ConfigInputAliasDto> for ConfigInputAlias {
 }
 
 #[derive(Debug, Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // Input enablement, account binding and batch origin are independent.
 pub struct ConfigInput {
     pub id: u16,
     pub name: Arc<str>,
@@ -344,6 +345,10 @@ pub struct ConfigInput {
     pub options: Option<ConfigInputOptions>,
     pub media_server: Option<MediaServerInputConfig>,
     pub aliases: Option<Vec<ConfigInputAlias>>,
+    pub mirror_urls: Arc<[String]>,
+    pub primary_account_only: bool,
+    pub mirror_account_names: Vec<Arc<str>>,
+    pub dynamic_account_names: Vec<Arc<str>>,
     pub priority: i16,
     pub max_connections: u16,
     pub method: InputFetchMethod,
@@ -685,6 +690,24 @@ impl ConfigInput {
         }
     }
 
+    /// Only accounts without an explicit endpoint binding can use the input's mirrors.
+    pub fn account_mirror_urls(&self, name: &str) -> &[String] {
+        if (name == self.name.as_ref() && !self.primary_account_only)
+            || self.mirror_account_names.iter().any(|account| account.as_ref() == name)
+        {
+            &self.mirror_urls
+        } else {
+            &[]
+        }
+    }
+
+    pub fn transport_mirrors_for_account(&self, name: &str, request_url: &Url) -> Option<Arc<ConfigProvider>> {
+        let profile =
+            ConfigProvider::for_transport_mirrors(Arc::clone(&self.name), &self.url, self.account_mirror_urls(name))?;
+        profile.mirror_request_url(request_url, 0)?;
+        Some(profile)
+    }
+
     pub fn as_input(&self, alias: &ConfigInputAlias) -> ConfigInput {
         ConfigInput {
             id: alias.id,
@@ -703,6 +726,14 @@ impl ConfigInput {
             options: self.options.clone(),
             media_server: self.media_server.clone(),
             aliases: None,
+            mirror_urls: if self.mirror_account_names.contains(&alias.name) {
+                Arc::clone(&self.mirror_urls)
+            } else {
+                Arc::default()
+            },
+            primary_account_only: false,
+            mirror_account_names: Vec::new(),
+            dynamic_account_names: Vec::new(),
             priority: alias.priority,
             max_connections: alias.max_connections,
             method: self.method,
@@ -817,7 +848,22 @@ impl From<&ConfigInputDto> for ConfigInput {
             sequential_group: dto.sequential_group,
             options: Some(options),
             media_server: dto.media_server.as_ref().map(MediaServerInputConfig::from),
-            aliases: dto.aliases.as_ref().map(|list| list.iter().map(ConfigInputAlias::from).collect()),
+            aliases: (dto.aliases.is_some() || !dto.accounts.is_empty())
+                .then(|| dto.additional_accounts().map(|account| ConfigInputAlias::from(&account)).collect()),
+            mirror_urls: Arc::from(dto.mirror_urls()),
+            primary_account_only: dto.primary_account_only,
+            mirror_account_names: dto
+                .additional_accounts()
+                .skip(dto.aliases.as_ref().map_or(0, Vec::len))
+                .zip(&dto.accounts)
+                .filter_map(|(projected, account)| account.url.is_none().then_some(projected.name))
+                .collect(),
+            dynamic_account_names: dto
+                .additional_accounts()
+                .skip(dto.aliases.as_ref().map_or(0, Vec::len))
+                .zip(&dto.accounts)
+                .filter_map(|(projected, account)| account.max_connections.is_none().then_some(projected.name))
+                .collect(),
             priority: dto.priority,
             max_connections: dto.max_connections,
             method: dto.method,

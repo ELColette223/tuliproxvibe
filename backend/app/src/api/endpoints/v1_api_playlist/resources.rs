@@ -218,6 +218,7 @@ mod web_ui_resource_tests {
             current_url_index: std::sync::atomic::AtomicUsize::new(0),
             dns: None,
             dns_cache: Arc::new(ProviderDnsCache::default()),
+            transport_mirrors: false,
         });
 
         let mut headers = HashMap::new();
@@ -313,6 +314,7 @@ mod web_ui_resource_tests {
             current_url_index: std::sync::atomic::AtomicUsize::new(0),
             dns: None,
             dns_cache: Arc::new(ProviderDnsCache::default()),
+            transport_mirrors: false,
         });
         let input = Arc::new(ConfigInput {
             id: 3,

@@ -200,6 +200,7 @@ pub struct ProviderConfigConnection {
     pub grace_started_at: Option<Instant>,
     pub health_status: Option<ProviderAccountObservation>,
     pub pending_health: Option<ProviderAccountObservation>,
+    discovered_limit: Option<(ProviderAccountIdentity, usize)>,
     /// Set after an authorization failure; the expiry worker checks the account within its own throttle.
     pub probe_requested: bool,
 }
@@ -244,6 +245,7 @@ pub struct ProviderConfig {
     pub password: Option<String>,
     pub input_type: InputType,
     max_connections: usize,
+    discover_limit: bool,
     priority: i16,
     exp_date: Option<i64>,
     account_identity: ProviderAccountIdentity,
@@ -284,6 +286,7 @@ impl PartialEq for ProviderConfig {
             && self.password == other.password
             && self.input_type == other.input_type
             && self.max_connections == other.max_connections
+            && self.discover_limit == other.discover_limit
             && self.priority == other.priority
             && self.exp_date == other.exp_date
         // Note: self.connection is skipped
@@ -369,6 +372,7 @@ impl ProviderConfig {
             password: cfg.password.clone(),
             input_type: cfg.input_type,
             max_connections: effective_max_connections,
+            discover_limit: false,
             priority: cfg.priority,
             exp_date: cfg.exp_date,
             account_disabled: cfg.account_disabled,
@@ -402,6 +406,7 @@ impl ProviderConfig {
             password: alias.password.clone(),
             input_type: cfg.input_type,
             max_connections: effective_max_connections,
+            discover_limit: cfg.dynamic_account_names.contains(&alias.name),
             priority: alias.priority,
             exp_date: alias.exp_date,
             account_disabled: !alias.enabled,
@@ -412,10 +417,31 @@ impl ProviderConfig {
     }
 
     #[inline]
-    pub fn max_connections(&self) -> usize { self.max_connections }
+    pub fn max_connections(&self) -> usize { self.effective_limit(&self.read_connection()) }
+
+    fn effective_limit(&self, connection: &ProviderConfigConnection) -> usize {
+        if self.discover_limit {
+            if let Some((identity, limit)) = connection.discovered_limit {
+                if identity == self.account_identity {
+                    return limit;
+                }
+            }
+        }
+        self.max_connections
+    }
+
+    pub fn update_discovered_limit(&self, identity: ProviderAccountIdentity, limit: u16) -> bool {
+        if !self.discover_limit || self.account_identity != identity || limit == 0 {
+            return false;
+        }
+        let mut connection = self.write_connection();
+        let previous = self.effective_limit(&connection);
+        connection.discovered_limit = Some((identity, usize::from(limit)));
+        previous != usize::from(limit)
+    }
 
     #[inline]
-    pub fn is_unlimited(&self) -> bool { self.max_connections == 0 }
+    pub fn is_unlimited(&self) -> bool { self.max_connections() == 0 }
 
     #[inline]
     pub fn exp_date(&self) -> Option<i64> { self.exp_date }
@@ -430,20 +456,21 @@ impl ProviderConfig {
 
     #[inline]
     pub fn is_exhausted(&self) -> bool {
-        let max = self.max_connections;
+        let guard = self.read_connection();
+        let max = self.effective_limit(&guard);
         if max == 0 {
             return false;
         }
-        self.read_connection().current_connections >= max
+        guard.current_connections >= max
     }
 
     #[inline]
     pub fn is_over_limit(&self, grace_period_timeout_secs: u64) -> bool {
-        let max = self.max_connections;
+        let guard = self.read_connection();
+        let max = self.effective_limit(&guard);
         if max == 0 {
             return false;
         }
-        let guard = self.read_connection();
         if guard.current_connections > max {
             if Self::grace_is_active(&guard, Instant::now(), grace_period_timeout_secs) {
                 // Grace timeout still active, deny connection
@@ -473,17 +500,18 @@ impl ProviderConfig {
             return ProviderConfigAllocation::Exhausted;
         }
 
-        if self.max_connections == 0 {
+        let max = self.effective_limit(&guard);
+        if max == 0 {
             modify_connections!(self, guard, +1);
             return ProviderConfigAllocation::Available;
         }
         let connections = guard.current_connections;
-        if connections < self.max_connections {
+        if connections < max {
             guard.grace_started_at = None;
             modify_connections!(self, guard, +1);
             return ProviderConfigAllocation::Available;
         }
-        if !grace || connections > self.max_connections {
+        if !grace || connections > max {
             return ProviderConfigAllocation::Exhausted;
         }
 
@@ -496,7 +524,7 @@ impl ProviderConfig {
             "Provider {} granting grace allocation (current_connections={}, max_connections={})",
             sanitize_sensitive_info(&self.name),
             connections,
-            self.max_connections
+            max
         );
         guard.grace_started_at = Some(now);
         modify_connections!(self, guard, +1);
@@ -506,20 +534,21 @@ impl ProviderConfig {
     // is intended to use with redirects, to cycle through provider
     // do not increment and connection counter!
     fn get_next(&self, grace: bool, grace_period_timeout_secs: u64) -> bool {
-        if self.max_connections == 0 {
+        if self.is_unlimited() {
             // The unlimited redirect path never touches the counter, so a read lock suffices.
             return !self.is_account_blocked();
         }
         let mut guard = self.write_connection();
+        let max = self.effective_limit(&guard);
         if self.is_account_blocked_with_connection(&guard) {
             return false;
         }
         let connections = guard.current_connections;
-        if connections < self.max_connections {
+        if connections < max {
             guard.grace_started_at = None;
             return true;
         }
-        if !grace || connections > self.max_connections {
+        if !grace || connections > max {
             return false;
         }
 
@@ -540,14 +569,15 @@ impl ProviderConfig {
             return ProviderConfigAllocation::Exhausted;
         }
 
-        if self.max_connections == 0 {
+        let max = self.effective_limit(&guard);
+        if max == 0 {
             return ProviderConfigAllocation::Available;
         }
         let connections = guard.current_connections;
-        if connections < self.max_connections {
+        if connections < max {
             return ProviderConfigAllocation::Available;
         }
-        if !grace || connections > self.max_connections {
+        if !grace || connections > max {
             return ProviderConfigAllocation::Exhausted;
         }
 
@@ -562,7 +592,8 @@ impl ProviderConfig {
         let mut guard = self.write_connection();
         // Releasing while over capacity ends the single outstanding grace grant.
         // Unlimited providers do not use grace tracking.
-        if self.max_connections > 0 && guard.current_connections > self.max_connections {
+        let max = self.effective_limit(&guard);
+        if max > 0 && guard.current_connections > max {
             guard.grace_started_at = None;
         }
         if guard.current_connections > 0 {
@@ -666,6 +697,10 @@ mod tests {
             inline_batch: false,
             panel_api: None,
             provider_configs: None,
+            mirror_urls: Arc::default(),
+            primary_account_only: false,
+            mirror_account_names: Vec::new(),
+            dynamic_account_names: Vec::new(),
             playback_provider: None,
             cache_duration_seconds: 0,
             managed_channels: Vec::new(),

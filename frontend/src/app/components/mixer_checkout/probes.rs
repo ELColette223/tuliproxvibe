@@ -308,6 +308,10 @@ pub(super) fn probe_workspace(
                                 let owned = origin.clone();
                                 let action = if matches!(status, ProbeStatus::Failed(_) | ProbeStatus::Ready(_)) { "retry-probe" } else { "probe" };
                                 let label = if action == "retry-probe" { "LABEL.RETRY" } else { "MIXER_CHECKOUT.PROBE_RUN" };
+                                let primary_url = props.config.as_ref().and_then(|config| {
+                                    let input = config.sources.inputs.iter().find(|input| input.name == origin.input)?;
+                                    shared::model::mixer_primary_address(&input.url)
+                                });
                                 let details = state.origin_title(origin).map_or_else(
                                     || format!("ID {}", origin.stream_id),
                                     |title| format!("{title} · ID {}", origin.stream_id),
@@ -316,7 +320,10 @@ pub(super) fn probe_workspace(
                                     <li key={format!("{id}:{index}")} class="tp__mixer-test__origin" data-mixer-probe-input={origin.input.to_string()}>
                                         <div class="tp__mixer-test__identity">
                                             <span class="tp__mixer-test__position" aria-hidden="true">{index + 1}</span>
-                                            <div><strong>{origin.input.as_ref()}</strong><small>{details}</small></div>
+                                            <div><strong>{origin.input.as_ref()}</strong>
+                                                if let Some(url) = primary_url { <small>{url}</small> }
+                                                <small>{details}</small>
+                                            </div>
                                         </div>
                                         {outcome(translate, status, available)}
                                         <div class="tp__mixer-test__action">

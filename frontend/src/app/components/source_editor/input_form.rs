@@ -13,7 +13,7 @@ use crate::{
     app::{
         components::{
             config::HasFormData, AliasItemForm, BlockFormToken, BlockInstance, Card, EditMode, EpgSmartMatchForm,
-            EpgSourceItemForm, IconButton, Panel, ProviderItemForm, SourceEditorContext, TextButton,
+            EpgSourceItemForm, IconButton, Panel, ProviderItemForm, SourceEditorContext, TextArea, TextButton,
         },
         ConfigContext,
     },
@@ -39,11 +39,121 @@ use std::{
     str::FromStr,
     sync::Arc,
 };
-use web_sys::MouseEvent;
+use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
 use yew::{
     component, html, platform::spawn_local, use_context, use_effect_with, use_reducer, use_state, Callback, Html,
-    Properties, UseReducerHandle,
+    Properties, TargetCast, UseReducerHandle,
 };
+
+#[derive(Properties, PartialEq)]
+struct XtreamAccountsFormProps {
+    state: UseReducerHandle<ConfigInputFormState>,
+    readonly: bool,
+}
+
+#[component]
+fn XtreamAccountsForm(props: &XtreamAccountsFormProps) -> Html {
+    use shared::model::{AliasEndpointsDto, ConfigInputAccountDto};
+
+    let state = &props.state;
+    let translate = use_translation();
+    let mirrors_label = translate.t("LABEL.XTREAM_MIRROR_URLS");
+    let mirror_text = use_state(|| state.data().mirror_urls().join("\n"));
+    let update_mirrors = {
+        let state = state.clone();
+        let mirror_text = mirror_text.clone();
+        Callback::from(move |value: String| {
+            let mirrors: Vec<_> =
+                value.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+            mirror_text.set(value);
+            state.dispatch(ConfigInputFormAction::AliasEndpoints(
+                (!mirrors.is_empty()).then_some(AliasEndpointsDto::Mirrors(mirrors)),
+            ));
+        })
+    };
+    let add_account = {
+        let state = state.clone();
+        Callback::from(move |_| {
+            let mut accounts = state.data().accounts.clone();
+            accounts.push(ConfigInputAccountDto {
+                username: String::new(),
+                password: String::new(),
+                max_connections: None,
+                url: None,
+                name: None,
+                priority: 0,
+                exp_date: None,
+                enabled: true,
+            });
+            state.dispatch(ConfigInputFormAction::Accounts(accounts));
+        })
+    };
+
+    html! {
+        <>
+            if props.readonly {
+                {config_field_child!(mirrors_label, "INPUT_FORM.ALIASES", { html! { <pre>{state.data().mirror_urls().join("\n")}</pre> } })}
+            } else {
+                <TextArea label={Some(mirrors_label)} name="xtream-mirror-urls"
+                    value={(*mirror_text).clone()} on_change={update_mirrors} />
+            }
+            <h3>{translate.t("LABEL.XTREAM_ACCOUNTS")}</h3>
+            { for state.data().accounts.iter().enumerate().map(|(index, account)| {
+                let update = |change: fn(&mut ConfigInputAccountDto, String)| {
+                    let state = state.clone();
+                    Callback::from(move |event: InputEvent| {
+                        if let Some(field) = event.target_dyn_into::<HtmlInputElement>() {
+                            let mut accounts = state.data().accounts.clone();
+                            if let Some(account) = accounts.get_mut(index) {
+                                change(account, field.value());
+                                state.dispatch(ConfigInputFormAction::Accounts(accounts));
+                            }
+                        }
+                    })
+                };
+                let remove = {
+                    let state = state.clone();
+                    Callback::from(move |_| {
+                        let mut accounts = state.data().accounts.clone();
+                        if index < accounts.len() {
+                            accounts.remove(index);
+                            state.dispatch(ConfigInputFormAction::Accounts(accounts));
+                        }
+                    })
+                };
+                html! {
+                    <fieldset key={index}>
+                        <label>{translate.t(LABEL_USERNAME)}
+                            <input value={account.username.clone()} readonly={props.readonly}
+                                oninput={update(|account, value| account.username = value)} />
+                        </label>
+                        if !props.readonly {
+                            <label>{translate.t(LABEL_PASSWORD)}
+                                <input type="password" value={account.password.clone()} autocomplete="new-password"
+                                    oninput={update(|account, value| account.password = value)} />
+                            </label>
+                        }
+                        <label>{translate.t(LABEL_MAX_CONNECTIONS)}
+                            <input type="number" min="0" max="65535" readonly={props.readonly}
+                                value={account.max_connections.map(|limit| limit.to_string()).unwrap_or_default()}
+                                oninput={update(|account, value| account.max_connections = value.parse().ok())} />
+                        </label>
+                        if let Some(url) = &account.url {
+                            <p>{translate.t(LABEL_URL)}{": "}{url.as_str()}</p>
+                        }
+                        if !props.readonly {
+                            <IconButton name={index.to_string()} icon="Delete" onclick={remove} />
+                        }
+                    </fieldset>
+                }
+            }) }
+            if !props.readonly {
+                <TextButton name="add-xtream-account" icon="Add"
+                    title={translate.t("LABEL.ADD_XTREAM_ACCOUNT")} onclick={add_account} />
+            }
+        </>
+    }
+}
 
 const LABEL_NAME: &str = "LABEL.NAME";
 const LABEL_FETCH_METHOD: &str = "LABEL.METHOD";
@@ -319,6 +429,8 @@ generate_form_reducer!(
     action_name: ConfigInputFormAction,
     fields {
         InputType => input_type: shared::model::InputType,
+        AliasEndpoints => alias_endpoints: Option<shared::model::AliasEndpointsDto>,
+        Accounts => accounts: Vec<shared::model::ConfigInputAccountDto>,
         Name => name: String,
         ManagedChannels => managed_channels: Vec<shared::model::PluginRef>,
         Url => url: String,
@@ -838,6 +950,9 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
                         readonly={!props.allow_write}
                     />
               } else {
+                  if !input_form_state.data().input_type.is_batch() && aliases.is_empty() {
+                      <XtreamAccountsForm state={input_form_state.clone()} readonly={!props.allow_write} />
+                  } else {
                   { config_field_child!(translate.t(LABEL_ALIASES), "INPUT_FORM.ALIASES", {
                       let aliases_list = aliases.clone();
                       let alias_count = aliases_list.len();
@@ -910,6 +1025,7 @@ pub fn ConfigInputView(props: &ConfigInputViewProps) -> Html {
                           </div>
                       }
                   })}
+                  }
               }
             </Card>
         }

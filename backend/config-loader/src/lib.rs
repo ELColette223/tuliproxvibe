@@ -1169,7 +1169,12 @@ pub async fn replace_source_config_from_user_edit(
     source_file_path: Option<&Path>,
     doc: SourcesConfigDto,
 ) -> Result<SourcesConfigDto, TuliproxError> {
-    let source_config = sanitize_sources_for_persist(doc.clone()).await;
+    let mut source_config = sanitize_sources_for_persist(doc.clone()).await;
+    for input in &mut source_config.inputs {
+        if input.input_type.is_xtream() && !input.url.starts_with(shared::utils::BATCH_SCHEME_PREFIX) {
+            input.migrate_legacy_accounts();
+        }
+    }
     persist_sanitized_source_config(app_config, source_file_path, doc, &source_config).await
 }
 
